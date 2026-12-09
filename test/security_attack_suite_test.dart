@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sos_safe_family/data/models/chat_message.dart';
+import 'package:sos_safe_family/data/models/encrypted_sos_payload.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/replay_guard.dart';
@@ -288,6 +290,57 @@ void main() {
         throwsA(isA<ReplayAttackException>()),
       );
     });
+
+    test('timestamp trong tương lai vượt quá maxClockSkew (> 5 phút) -> bị từ chối ngay lập tức', () {
+      final guard = ReplayGuard();
+      final now = DateTime(2026, 11, 7, 10, 0);
+
+      // Sai lệch nhẹ cho phép (2 phút tương lai <= maxClockSkew 5m)
+      expect(
+        guard.check(
+          nonceBase64: 'future_tolerated',
+          timestamp: now.add(const Duration(minutes: 2)),
+          now: now,
+        ),
+        ReplayVerdict.accepted,
+      );
+
+      // Kẻ tấn công gửi gói tin với timestamp tương lai 1 giờ (+60m > 5m)
+      expect(
+        guard.check(
+          nonceBase64: 'future_exploit',
+          timestamp: now.add(const Duration(hours: 1)),
+          now: now,
+        ),
+        ReplayVerdict.expired,
+      );
+      expect(guard.hasSeen('future_exploit'), isFalse,
+          reason: 'Gói tin sai lệch clock skew không được lưu vào Nonce Registry');
+    });
+
+    test('ngăn chặn kịch bản bypass Replay bằng Future Timestamp (+1h) sau 32 phút', () {
+      final guard = ReplayGuard();
+      final t0 = DateTime(2026, 11, 7, 10, 0);
+      final forgedSentAt = t0.add(const Duration(hours: 1));
+
+      // Lần 1: gửi lúc t0 với sentAt = t0 + 1h -> Bị chặn ngay bởi maxClockSkew
+      final verdict1 = guard.check(
+        nonceBase64: 'attack_nonce_1h',
+        timestamp: forgedSentAt,
+        now: t0,
+      );
+      expect(verdict1, ReplayVerdict.expired);
+
+      // Lần 2: 32 phút sau (t0 + 32m), kẻ tấn công phát lại đúng gói tin đó
+      final t32 = t0.add(const Duration(minutes: 32));
+      final verdict2 = guard.check(
+        nonceBase64: 'attack_nonce_1h',
+        timestamp: forgedSentAt,
+        now: t32,
+      );
+      // forgedSentAt vẫn cách t32 là 28 phút (> maxClockSkew 5m) -> vẫn bị từ chối!
+      expect(verdict2, ReplayVerdict.expired);
+    });
   });
 
   // ------------------------------------------------------------------
@@ -360,6 +413,101 @@ void main() {
         ),
         throwsA(isA<ReplayAttackException>()),
       );
+    });
+
+    test('Gói tin có MAC bị can thiệp ném ngoại lệ xác thực và KHÔNG commit nonce vào ReplayGuard',
+        () async {
+      final guard = ReplayGuard();
+      final sosService = SosService(cryptoService: crypto, replayGuard: guard);
+      final wire = await sosService.encryptEvent(event: buildEvent(), key: key);
+
+      // Kẻ tấn công tạo bản tin với nonce của wire nhưng can thiệp MAC (tampered)
+      final rawBytes = base64Decode(wire.encryptedEvent);
+      final tamperedBytes = Uint8List.fromList(rawBytes);
+      tamperedBytes[20] ^= 0xFF; // Thay đổi MAC byte
+      final tamperedWire = EncryptedSosPayload(
+        event: wire.event,
+        encryptedEvent: base64Encode(tamperedBytes),
+        encryptedLocation: wire.encryptedLocation,
+        sentAt: wire.sentAt,
+      );
+
+      // Khi giải mã gói tin tampered, ném SecretBoxAuthenticationError
+      await expectLater(
+        () => sosService.handleIncomingSos(
+          encryptedPayload: tamperedWire,
+          sharedKey: SecretKey(key),
+        ),
+        throwsA(isA<SecretBoxAuthenticationError>()),
+      );
+
+      // Nonce KHÔNG bị ghi nhận vào ReplayGuard
+      expect(guard.hasSeen(wire.nonceBase64), isFalse);
+      expect(guard.trackedNonceCount, 0);
+
+      // Gói tin hợp lệ thực sự đến sau đó vẫn được chấp nhận bình thường
+      final received = await sosService.handleIncomingSos(
+        encryptedPayload: wire,
+        sharedKey: SecretKey(key),
+      );
+      expect(received.sosId, 'sos-replay-int');
+      expect(guard.hasSeen(wire.nonceBase64), isTrue);
+      expect(guard.trackedNonceCount, 1);
+    });
+
+    test('DoS Nonce Flooding: 20 gói tin có MAC bị can thiệp không làm ô nhiễm Nonce Registry và không chặn gói tin hợp lệ sau đó',
+        () async {
+      final guard = ReplayGuard();
+      final sosService = SosService(cryptoService: crypto, replayGuard: guard);
+      final authenticEvent = buildEvent();
+      final legitimateWire = await sosService.encryptEvent(event: authenticEvent, key: key);
+      final targetNonce = legitimateWire.nonceBase64;
+
+      // Kẻ tấn công cố tình gửi 20 gói tin rác có MAC sai (bao gồm cả việc tái sử dụng targetNonce)
+      for (var i = 0; i < 20; i++) {
+        final dummyEvent = SosEvent(
+          sosId: 'dos-tamper-$i',
+          senderName: 'Attacker-$i',
+          lat: 20.0 + i * 0.01,
+          lng: 105.0 + i * 0.01,
+          isMocked: false,
+          batteryLevel: 50,
+          timestamp: DateTime.now(),
+        );
+        final wire = await sosService.encryptEvent(event: dummyEvent, key: key);
+        final raw = base64Decode(wire.encryptedEvent);
+        final tampered = Uint8List.fromList(raw);
+        tampered[15] ^= 0xAA; // Bit-flip làm hỏng AEAD MAC
+
+        final fakeWire = EncryptedSosPayload(
+          event: wire.event,
+          encryptedEvent: base64Encode(tampered),
+          encryptedLocation: wire.encryptedLocation,
+          sentAt: wire.sentAt,
+        );
+
+        // Mỗi gói tin rác đều bị ném SecretBoxAuthenticationError
+        await expectLater(
+          () => sosService.handleIncomingSos(
+            encryptedPayload: fakeWire,
+            sharedKey: SecretKey(key),
+          ),
+          throwsA(isA<SecretBoxAuthenticationError>()),
+        );
+      }
+
+      // Toàn bộ 20 gói tin rác KHÔNG được phép commit vào registry
+      expect(guard.trackedNonceCount, 0);
+      expect(guard.hasSeen(targetNonce), isFalse);
+
+      // Gói tin hợp lệ thực sự mang targetNonce sau đó được tiếp nhận thành công
+      final accepted = await sosService.handleIncomingSos(
+        encryptedPayload: legitimateWire,
+        sharedKey: SecretKey(key),
+      );
+      expect(accepted.sosId, 'sos-replay-int');
+      expect(guard.hasSeen(targetNonce), isTrue);
+      expect(guard.trackedNonceCount, 1);
     });
 
     test('SosService.receiveSos: gói tin quá hạn tuổi -> ném '

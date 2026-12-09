@@ -46,8 +46,13 @@ class SecureStorageService {
     aesGcmMasterKeys: ['sos_master_key'],
   );
 
+  static const _iosOptions = IOSOptions(
+    accessibility: KeychainAccessibility.first_unlock,
+  );
+
   static const FlutterSecureStorage _defaultStorage = FlutterSecureStorage(
     aOptions: _androidOptions,
+    iOptions: _iosOptions,
   );
 
   final FlutterSecureStorage _storage;
@@ -100,12 +105,65 @@ class SecureStorageService {
     return _storage.read(key: 'private_key');
   }
 
+  @Deprecated('Do not store plaintext PINs. Use savePinHash instead.')
   Future<void> savePin(String pin) async {
     await _storage.write(key: 'pin', value: pin);
   }
 
+  @Deprecated('Do not read plaintext PINs. Use getPinHash instead.')
   Future<String?> getPin() async {
     return _storage.read(key: 'pin');
+  }
+
+  static const _pinFailedAttemptsKey = 'pin_failed_attempts';
+  static const _pinLockoutUntilKey = 'pin_lockout_until';
+
+  Future<int> getPinFailedAttempts() async {
+    try {
+      final value = await _storage.read(key: _pinFailedAttemptsKey);
+      return int.tryParse(value ?? '') ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> savePinFailedAttempts(int count) async {
+    try {
+      await _storage.write(
+        key: _pinFailedAttemptsKey,
+        value: count < 0 ? '0' : count.toString(),
+      );
+    } catch (_) {}
+  }
+
+  Future<DateTime?> getPinLockoutUntil() async {
+    try {
+      final value = await _storage.read(key: _pinLockoutUntilKey);
+      if (value == null || value.isEmpty) return null;
+      return DateTime.tryParse(value);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> savePinLockoutUntil(DateTime? time) async {
+    try {
+      if (time == null) {
+        await _storage.delete(key: _pinLockoutUntilKey);
+      } else {
+        await _storage.write(
+          key: _pinLockoutUntilKey,
+          value: time.toIso8601String(),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> clearPinLockout() async {
+    try {
+      await _storage.delete(key: _pinFailedAttemptsKey);
+      await _storage.delete(key: _pinLockoutUntilKey);
+    } catch (_) {}
   }
 
   /// Lưu chuỗi hash PIN kèm salt `pin_hash_v1` (SHA-256 + 16-byte salt).
@@ -123,6 +181,30 @@ class SecureStorageService {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<void> saveVerifiedPeerFingerprint(
+    String peerUid,
+    String fingerprint,
+  ) async {
+    await _storage.write(
+      key: 'verified_fp_$peerUid',
+      value: fingerprint.trim(),
+    );
+  }
+
+  Future<String?> getVerifiedPeerFingerprint(String peerUid) async {
+    return _storage.read(key: 'verified_fp_$peerUid');
+  }
+
+  Future<bool> isPeerFingerprintVerified(
+    String peerUid,
+    String currentFingerprint,
+  ) async {
+    final stored = await getVerifiedPeerFingerprint(peerUid);
+    return stored != null &&
+        stored.isNotEmpty &&
+        stored == currentFingerprint.trim();
   }
 
   /// Xóa hash PIN.
@@ -156,6 +238,30 @@ class SecureStorageService {
   Future<void> clearLastBiometricAuthTime() async {
     try {
       await _storage.delete(key: 'last_biometric_auth_time');
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // Khóa mã hóa Cơ sở dữ liệu cục bộ (DEK 256-bit bảo vệ bởi Android Keystore)
+  // ---------------------------------------------------------------------------
+
+  static const _localDbDekKey = 'local_db_dek_v1';
+
+  Future<void> saveLocalDbKey(String base64Key) async {
+    await _storage.write(key: _localDbDekKey, value: base64Key);
+  }
+
+  Future<String?> getLocalDbKey() async {
+    try {
+      return await _storage.read(key: _localDbDekKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> deleteLocalDbKey() async {
+    try {
+      await _storage.delete(key: _localDbDekKey);
     } catch (_) {}
   }
 

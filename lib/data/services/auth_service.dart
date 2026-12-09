@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:sos_safe_family/data/services/backend_api_client.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
+import 'package:sos_safe_family/data/services/key_backup_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
 
 /// Hồ sơ người dùng kèm thông tin an toàn & khóa mật mã X25519.
@@ -16,21 +17,21 @@ class UserSecurityProfile {
     required this.publicKeyB64,
     required this.publicKeyFingerprint,
     this.isKeystoreProtected = true,
+    this.needsKeyRecovery = false,
+    this.hasRemoteBackup = false,
+    this.hasUnrecoverableHistory = false,
   });
 
   final String uid;
   final String displayName;
   final String email;
   final String? photoUrl;
-
-  /// Khóa công khai X25519 (44 ký tự Base64, 32 byte).
   final String publicKeyB64;
-
-  /// Mã vân tay kiểm toán khóa công khai (8 cặp hex, ví dụ `A1:B2:C3:...`).
   final String publicKeyFingerprint;
-
-  /// Trạng thái bảo vệ bằng phần cứng (Android Keystore / TEE).
   final bool isKeystoreProtected;
+  final bool needsKeyRecovery;
+  final bool hasRemoteBackup;
+  final bool hasUnrecoverableHistory;
 
   UserSecurityProfile copyWith({
     String? uid,
@@ -40,6 +41,9 @@ class UserSecurityProfile {
     String? publicKeyB64,
     String? publicKeyFingerprint,
     bool? isKeystoreProtected,
+    bool? needsKeyRecovery,
+    bool? hasRemoteBackup,
+    bool? hasUnrecoverableHistory,
   }) {
     return UserSecurityProfile(
       uid: uid ?? this.uid,
@@ -49,37 +53,60 @@ class UserSecurityProfile {
       publicKeyB64: publicKeyB64 ?? this.publicKeyB64,
       publicKeyFingerprint: publicKeyFingerprint ?? this.publicKeyFingerprint,
       isKeystoreProtected: isKeystoreProtected ?? this.isKeystoreProtected,
+      needsKeyRecovery: needsKeyRecovery ?? this.needsKeyRecovery,
+      hasRemoteBackup: hasRemoteBackup ?? this.hasRemoteBackup,
+      hasUnrecoverableHistory:
+          hasUnrecoverableHistory ?? this.hasUnrecoverableHistory,
     );
   }
 }
 
-/// Dịch vụ Xác thực người dùng (Google Sign-In + Firebase Auth)
-/// kết hợp cơ chế Key Provisioning (Android Keystore + Firestore).
+/// Dịch vụ Xác thực người dùng (Google Sign-In + Firebase Auth — chỉ xác thực)
+/// kết hợp Key Provisioning (Android Keystore + Backend PostgreSQL API).
 class AuthService {
   AuthService({
     this.auth,
     GoogleSignIn? googleSignIn,
-    this.firestore,
+    this.apiClient,
     CryptoService? cryptoService,
     SecureStorageService? secureStorage,
-  })  : _googleSignIn = googleSignIn ?? GoogleSignIn(),
+    KeyBackupService? keyBackupService,
+  })  : _googleSignIn = googleSignIn ??
+            GoogleSignIn(
+              // Explicitly use the Firebase Web OAuth client as the audience
+              // for the ID token exchanged with Firebase Auth. This avoids
+              // relying on stale/generated client metadata on emulators.
+              serverClientId:
+                  '627366362598-q9po89a8uo7sqmju0ilvmngh7qsk1km3.apps.googleusercontent.com',
+            ),
         _crypto = cryptoService ?? CryptoService(),
-        _storage = secureStorage ?? SecureStorageService();
+        _storage = secureStorage ?? SecureStorageService(),
+        _customKeyBackup = keyBackupService;
 
   final fb_auth.FirebaseAuth? auth;
   final GoogleSignIn _googleSignIn;
-  final FirebaseFirestore? firestore;
+  final BackendApiClient? apiClient;
   final CryptoService _crypto;
   final SecureStorageService _storage;
+  final KeyBackupService? _customKeyBackup;
+
+  SecureStorageService get secureStorage => _storage;
+  CryptoService get crypto => _crypto;
 
   fb_auth.FirebaseAuth get _safeAuth => auth ?? fb_auth.FirebaseAuth.instance;
-  FirebaseFirestore get _safeFirestore =>
-      firestore ?? FirebaseFirestore.instance;
+  BackendApiClient get _safeApi => apiClient ?? HttpBackendApiClient.shared;
+
+  KeyBackupService get _keyBackup =>
+      _customKeyBackup ??
+      KeyBackupService(
+        apiClient: _safeApi,
+        secureStorage: _storage,
+        cryptoService: _crypto,
+      );
 
   UserSecurityProfile? _currentProfile;
   UserSecurityProfile? get currentProfile => _currentProfile;
 
-  /// Lắng nghe trạng thái đăng nhập Firebase Auth và tự động nạp khóa.
   Stream<UserSecurityProfile?> authStateChanges() {
     try {
       return _safeAuth.authStateChanges().asyncMap((fbUser) async {
@@ -87,7 +114,7 @@ class AuthService {
           _currentProfile = null;
           return null;
         }
-        return await provisionOrLoadUserKeys(
+        return provisionOrLoadUserKeys(
           uid: fbUser.uid,
           displayName: fbUser.displayName ?? 'Người dùng',
           email: fbUser.email ?? '',
@@ -96,39 +123,31 @@ class AuthService {
       });
     } catch (e) {
       debugPrint('[AuthService] authStateChanges offline fallback: $e');
-      return Stream.value(_currentProfile);
+      return Stream<UserSecurityProfile?>.value(_currentProfile);
     }
   }
 
-  /// Đăng nhập bằng tài khoản Google, xác thực qua Firebase Auth,
-  /// sau đó tự động sinh hoặc nạp khóa X25519 từ Android Keystore.
   Future<UserSecurityProfile?> signInWithGoogle() async {
     try {
-      // 1. Kích hoạt luồng OAuth Google Sign-In trên thiết bị
       final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
       if (googleUser == null) {
-        // Người dùng hủy hộp thoại đăng nhập
         return null;
       }
 
-      // 2. Lấy access token và ID token từ Google
       final GoogleSignInAuthentication googleAuth =
           await googleUser.authentication;
 
-      // 3. Tạo credential cho Firebase Auth
       final fb_auth.AuthCredential credential =
           fb_auth.GoogleAuthProvider.credential(
         accessToken: googleAuth.accessToken,
         idToken: googleAuth.idToken,
       );
 
-      // 4. Đăng nhập vào Firebase Auth
       final fb_auth.UserCredential userCredential =
           await _safeAuth.signInWithCredential(credential);
       final fbUser = userCredential.user;
       if (fbUser == null) return null;
 
-      // 5. Sinh / Nạp khóa X25519 gắn với UID người dùng
       final profile = await provisionOrLoadUserKeys(
         uid: fbUser.uid,
         displayName:
@@ -145,59 +164,90 @@ class AuthService {
     }
   }
 
-  /// Tự động sinh khóa mới hoặc nạp khóa X25519 đã có trong Android Keystore.
   Future<UserSecurityProfile> provisionOrLoadUserKeys({
     required String uid,
     required String displayName,
     required String email,
     String? photoUrl,
+    bool forceNewKey = false,
   }) async {
-    // 1. Kiểm tra Android Keystore xem đã có private key cho UID này chưa
     String? privateKeyB64 = await _storage.getUserPrivateKey(uid);
     String? publicKeyB64 = await _storage.getUserPublicKey(uid);
 
-    if (privateKeyB64 == null || publicKeyB64 == null) {
-      // CHƯA CÓ: Sinh cặp khóa X25519 mới
-      final keyPair = await _crypto.generateKeyPairX25519();
-      publicKeyB64 = await _crypto.exportPublicKey(keyPair);
-      privateKeyB64 = await _crypto.exportPrivateKey(keyPair);
-
-      // Lưu Private Key vào Android Keystore (EncryptedSharedPreferences)
-      await _storage.saveUserPrivateKey(uid, privateKeyB64);
-      await _storage.saveUserPublicKey(uid, publicKeyB64);
-      debugPrint(
-          '[AuthService] Đã sinh và lưu khóa X25519 mới vào Keystore cho UID: $uid');
-    } else {
-      debugPrint(
-          '[AuthService] Đã tìm thấy khóa X25519 sẵn có trong Keystore cho UID: $uid');
+    String? remotePubKeyB64;
+    try {
+      final resp = await _safeApi
+          .get('/api/users/$uid')
+          .timeout(const Duration(seconds: 3));
+      final userMap = resp['user'] as Map<String, dynamic>?;
+      remotePubKeyB64 = userMap?['publicKey'] as String?;
+    } catch (e) {
+      debugPrint('[AuthService] Không đọc được remote profile (offline/new): $e');
     }
 
-    // 2. Tính mã vân tay an toàn SHA-256 của Public Key
+    bool hasBackup = false;
+    try {
+      hasBackup = await _keyBackup.hasRemoteBackup(uid);
+    } catch (_) {}
+
+    bool needsRecovery = false;
+    bool hasUnrecoverable = false;
+
+    if (privateKeyB64 == null || publicKeyB64 == null) {
+      if (remotePubKeyB64 != null && remotePubKeyB64.isNotEmpty && !forceNewKey) {
+        if (hasBackup) {
+          needsRecovery = true;
+          publicKeyB64 = remotePubKeyB64;
+          debugPrint(
+            '[AuthService] ⚠️ Thiết bị mới có bản sao lưu cho UID $uid -> Kích hoạt luồng khôi phục.',
+          );
+        } else {
+          hasUnrecoverable = true;
+          final keyPair = await _crypto.generateKeyPairX25519();
+          publicKeyB64 = await _crypto.exportPublicKey(keyPair);
+          privateKeyB64 = await _crypto.exportPrivateKey(keyPair);
+          await _storage.saveUserPrivateKey(uid, privateKeyB64);
+          await _storage.saveUserPublicKey(uid, publicKeyB64);
+        }
+      } else {
+        if (remotePubKeyB64 != null && remotePubKeyB64.isNotEmpty && forceNewKey) {
+          hasUnrecoverable = true;
+        }
+        final keyPair = await _crypto.generateKeyPairX25519();
+        publicKeyB64 = await _crypto.exportPublicKey(keyPair);
+        privateKeyB64 = await _crypto.exportPrivateKey(keyPair);
+        await _storage.saveUserPrivateKey(uid, privateKeyB64);
+        await _storage.saveUserPublicKey(uid, publicKeyB64);
+      }
+    } else {
+      final isMatch = await _crypto.verifyKeyPairMatch(
+        privateKeyB64: privateKeyB64,
+        publicKeyB64: publicKeyB64,
+      );
+      if (!isMatch) {
+        publicKeyB64 = await _crypto.derivePublicKeyFromPrivateKey(privateKeyB64);
+        await _storage.saveUserPublicKey(uid, publicKeyB64);
+      }
+    }
+
     final fingerprint = await _crypto.getPublicKeyFingerprint(publicKeyB64);
 
-    // 3. Đồng bộ Public Key lên Cloud Firestore (collection `users/{uid}`)
-    try {
-      final docData = <String, dynamic>{
-        'uid': uid,
-        'displayName': displayName,
-        'email': email,
-        'publicKey': publicKeyB64,
-        'fingerprint': fingerprint,
-        'keystoreProtected': true,
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
-      if (photoUrl != null) {
-        docData['photoUrl'] = photoUrl;
+    if (!needsRecovery) {
+      try {
+        final docData = <String, dynamic>{
+          'uid': uid,
+          'displayName': displayName,
+          'email': email,
+          'publicKey': publicKeyB64,
+          'fingerprint': fingerprint,
+          'keystoreProtected': true,
+          'photoUrl': ?photoUrl,
+        };
+        await _safeApi.put('/api/users/me', docData);
+        debugPrint('[AuthService] Đã đồng bộ Public Key lên MySQL Backend `users/$uid`');
+      } catch (e) {
+        debugPrint('[AuthService] Cảnh báo đồng bộ Backend (có thể đang offline): $e');
       }
-      await _safeFirestore
-          .collection('users')
-          .doc(uid)
-          .set(docData, SetOptions(merge: true));
-      debugPrint(
-          '[AuthService] Đã đồng bộ Public Key lên Cloud Firestore `users/$uid`');
-    } catch (e) {
-      debugPrint(
-          '[AuthService] Cảnh báo đồng bộ Firestore (có thể đang offline): $e');
     }
 
     final profile = UserSecurityProfile(
@@ -208,14 +258,58 @@ class AuthService {
       publicKeyB64: publicKeyB64,
       publicKeyFingerprint: fingerprint,
       isKeystoreProtected: _storage.isKeystoreBacked,
+      needsKeyRecovery: needsRecovery,
+      hasRemoteBackup: hasBackup,
+      hasUnrecoverableHistory: hasUnrecoverable,
     );
 
     _currentProfile = profile;
     return profile;
   }
 
-  /// Đăng xuất khỏi Firebase Auth và Google Sign-In.
-  /// (Lưu ý: Khóa private trong Keystore được giữ lại an toàn cho lần đăng nhập sau).
+  Future<UserSecurityProfile> restoreUserKeyWithPassphrase({
+    required String passphrase,
+    bool overwriteExisting = false,
+  }) async {
+    final profile = _currentProfile;
+    if (profile == null) {
+      throw StateError('Chưa có thông tin phiên người dùng để khôi phục.');
+    }
+
+    final restoredPrivB64 = await _keyBackup.restoreBackup(
+      uid: profile.uid,
+      passphrase: passphrase,
+      overwriteExisting: overwriteExisting,
+      expectedPublicKey: profile.publicKeyB64,
+    );
+
+    final restoredPubB64 =
+        await _crypto.derivePublicKeyFromPrivateKey(restoredPrivB64);
+    final fingerprint = await _crypto.getPublicKeyFingerprint(restoredPubB64);
+
+    final updatedProfile = profile.copyWith(
+      publicKeyB64: restoredPubB64,
+      publicKeyFingerprint: fingerprint,
+      needsKeyRecovery: false,
+      hasUnrecoverableHistory: false,
+      isKeystoreProtected: _storage.isKeystoreBacked,
+    );
+    _currentProfile = updatedProfile;
+
+    try {
+      await _safeApi.put('/api/users/me', <String, dynamic>{
+        'uid': profile.uid,
+        'displayName': profile.displayName,
+        'email': profile.email,
+        'publicKey': restoredPubB64,
+        'fingerprint': fingerprint,
+        'keystoreProtected': true,
+      });
+    } catch (_) {}
+
+    return updatedProfile;
+  }
+
   Future<void> signOut() async {
     try {
       await _googleSignIn.signOut();

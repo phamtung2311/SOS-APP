@@ -4,7 +4,7 @@ import 'dart:typed_data';
 enum MessageType { text, image }
 
 /// Trạng thái gửi của tin nhắn trong khung chat.
-enum MessageStatus { sending, sent, failed }
+enum MessageStatus { sending, sent, delivered, read, failed }
 typedef ChatMessageStatus = MessageStatus;
 
 /// Một tin nhắn trong khung chat E2EE.
@@ -30,6 +30,13 @@ class ChatMessage {
     this.decryptedImageBytes,
     this.isEncrypted = true,
     this.status = MessageStatus.sent,
+    this.senderPhotoUrl,
+    this.deliveredAt,
+    this.readAt,
+    this.readBy,
+    this.isEphemeral = false,
+    this.ephemeralDuration,
+    this.ephemeralUntil,
   });
 
   /// UUID định danh tin nhắn.
@@ -40,6 +47,9 @@ class ChatMessage {
 
   /// Tên hiển thị của người gửi (ví dụ: "Tôi", "Bố", "Mẹ").
   final String senderName;
+
+  /// URL ảnh đại diện (Gmail/Google account) của người gửi.
+  final String? senderPhotoUrl;
 
   final DateTime timestamp;
   final MessageType type;
@@ -65,10 +75,34 @@ class ChatMessage {
   /// Cờ cho biết tin nhắn đã được mã hóa E2EE.
   final bool isEncrypted;
 
-  /// Trạng thái gửi của tin nhắn: sending (đang gửi), sent (thành công), failed (lỗi).
+  /// Trạng thái gửi của tin nhắn: sending (đang gửi), sent (đã gửi), delivered (đã nhận), read (đã xem), failed (lỗi).
   final MessageStatus status;
 
+  /// Thời điểm tin nhắn được chuyển giao đến thiết bị người nhận.
+  final DateTime? deliveredAt;
+
+  /// Thời điểm người nhận đã mở đọc tin nhắn.
+  final DateTime? readAt;
+
+  /// Danh sách UID các thành viên đã đọc tin nhắn này.
+  final List<String>? readBy;
+
+  /// Cờ xác định tin nhắn tự hủy.
+  final bool isEphemeral;
+
+  /// Thời gian đếm ngược tự hủy tính bằng giây (30s, 60s, 300s).
+  final int? ephemeralDuration;
+
+  /// Thời điểm hết hạn chính xác mà sau đó tin nhắn phải bị xóa khỏi RAM & bộ nhớ.
+  final DateTime? ephemeralUntil;
+
   bool get isMine => senderId == 'me';
+
+  /// Kiểm tra tin nhắn tự hủy đã quá hạn chưa.
+  bool get isExpired =>
+      isEphemeral &&
+      ephemeralUntil != null &&
+      DateTime.now().isAfter(ephemeralUntil!);
 
   /// Rút gọn ciphertext để hiển thị trong Crypto Inspector.
   String get shortCiphertext {
@@ -84,10 +118,18 @@ class ChatMessage {
   Map<String, dynamic> toFirestoreMap({
     String? senderEmail,
     String? senderUid,
+    String? senderPhotoUrl,
     dynamic createdAt,
+    dynamic ephemeralUntilTimestamp,
+    dynamic deliveredAtTimestamp,
+    dynamic readAtTimestamp,
   }) {
     final effectiveSenderId =
         (senderUid != null && senderUid.isNotEmpty) ? senderUid : senderId;
+    final effectivePhoto =
+        (senderPhotoUrl != null && senderPhotoUrl.isNotEmpty)
+            ? senderPhotoUrl
+            : this.senderPhotoUrl;
     final map = <String, dynamic>{
       'senderId': effectiveSenderId,
       'senderName': senderName,
@@ -96,6 +138,7 @@ class ChatMessage {
       'nonceBase64': nonceBase64 ?? '',
       'macBase64': macBase64 ?? '',
       'createdAt': createdAt,
+      'status': status == MessageStatus.sending ? 'sent' : status.name,
     };
     if (senderUid != null && senderUid.isNotEmpty) {
       map['senderUid'] = senderUid;
@@ -103,15 +146,179 @@ class ChatMessage {
     if (senderEmail != null) {
       map['senderEmail'] = senderEmail;
     }
+    if (effectivePhoto != null && effectivePhoto.isNotEmpty) {
+      map['senderPhotoUrl'] = effectivePhoto;
+    }
+    if (deliveredAtTimestamp != null) {
+      map['deliveredAt'] = deliveredAtTimestamp;
+    } else if (deliveredAt != null) {
+      map['deliveredAt'] = deliveredAt;
+    }
+    if (readAtTimestamp != null) {
+      map['readAt'] = readAtTimestamp;
+    } else if (readAt != null) {
+      map['readAt'] = readAt;
+    }
+    if (readBy != null && readBy!.isNotEmpty) {
+      map['readBy'] = readBy;
+    }
+    if (isEphemeral) {
+      map['ephemeral'] = true;
+      if (ephemeralDuration != null) {
+        map['ephemeralDuration'] = ephemeralDuration;
+      }
+      if (ephemeralUntilTimestamp != null) {
+        map['ephemeralUntil'] = ephemeralUntilTimestamp;
+      } else if (ephemeralUntil != null) {
+        map['ephemeralUntil'] = ephemeralUntil;
+      }
+    }
     return map;
   }
 
   /// Hàm serialize alias cho [toFirestoreMap] dùng trong kiểm thử và tích hợp.
   Map<String, dynamic> serializeForFirestore({
     String? senderEmail,
+    String? senderPhotoUrl,
     dynamic createdAt,
   }) =>
-      toFirestoreMap(senderEmail: senderEmail, createdAt: createdAt);
+      toFirestoreMap(
+        senderEmail: senderEmail,
+        senderPhotoUrl: senderPhotoUrl,
+        createdAt: createdAt,
+      );
+
+  /// Khởi tạo [ChatMessage] từ Map đọc từ Cloud Firestore.
+  factory ChatMessage.fromFirestoreMap(
+    Map<String, dynamic> data, {
+    required String id,
+    String? currentUid,
+    String? currentEmail,
+    String? plaintext,
+    Uint8List? decryptedImageBytes,
+    bool isEncrypted = true,
+  }) {
+    final senderEmail = (data['senderEmail'] as String? ?? '').toLowerCase().trim();
+    final senderUid = (data['senderUid'] as String? ?? '').trim();
+    final senderId = (data['senderId'] as String? ?? '').trim();
+    final myNormalizedEmail = (currentEmail ?? '').toLowerCase().trim();
+
+    final bool isMine;
+    if (senderEmail.isNotEmpty && myNormalizedEmail.isNotEmpty) {
+      isMine = senderEmail == myNormalizedEmail;
+    } else if (senderUid.isNotEmpty && currentUid != null && currentUid.isNotEmpty) {
+      isMine = senderUid == currentUid;
+    } else if (senderId.isNotEmpty && senderId != 'me' && currentUid != null && currentUid.isNotEmpty) {
+      isMine = senderId == currentUid;
+    } else {
+      isMine = senderId == 'me';
+    }
+
+    final rawCreatedAt = data['createdAt'];
+    DateTime timestamp;
+    if (rawCreatedAt is DateTime) {
+      timestamp = rawCreatedAt;
+    } else if (rawCreatedAt is String) {
+      timestamp = DateTime.tryParse(rawCreatedAt) ?? DateTime.now();
+    } else if (rawCreatedAt is int) {
+      timestamp = DateTime.fromMillisecondsSinceEpoch(rawCreatedAt);
+    } else if (rawCreatedAt != null) {
+      try {
+        timestamp = (rawCreatedAt as dynamic).toDate() as DateTime;
+      } catch (_) {
+        timestamp = DateTime.now();
+      }
+    } else {
+      timestamp = DateTime.now();
+    }
+
+    final statusStr = (data['status'] as String? ?? 'sent').toLowerCase();
+    MessageStatus parsedStatus;
+    switch (statusStr) {
+      case 'sending':
+        parsedStatus = MessageStatus.sending;
+        break;
+      case 'delivered':
+        parsedStatus = MessageStatus.delivered;
+        break;
+      case 'read':
+        parsedStatus = MessageStatus.read;
+        break;
+      case 'failed':
+        parsedStatus = MessageStatus.failed;
+        break;
+      case 'sent':
+      default:
+        parsedStatus = MessageStatus.sent;
+        break;
+    }
+
+    DateTime? parseDateTime(dynamic val) {
+      if (val == null) return null;
+      if (val is DateTime) return val;
+      if (val is String) return DateTime.tryParse(val);
+      if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
+      try {
+        return (val as dynamic).toDate() as DateTime?;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final readBy = (data['readBy'] as List?)?.map((e) => e.toString()).toList();
+    final isEphemeral = data['ephemeral'] == true;
+    final ephemeralDuration = (data['ephemeralDuration'] as num?)?.toInt();
+    final ephemeralUntil = parseDateTime(data['ephemeralUntil']);
+
+    return ChatMessage(
+      id: id,
+      senderId: isMine ? 'me' : 'other',
+      senderName: isMine ? 'Tôi' : (data['senderName'] as String? ?? ''),
+      timestamp: timestamp,
+      type: (data['type'] as String?) == 'image' ? MessageType.image : MessageType.text,
+      plaintext: plaintext,
+      ciphertextBase64: data['ciphertextBase64'] as String?,
+      nonceBase64: data['nonceBase64'] as String?,
+      macBase64: data['macBase64'] as String?,
+      decryptedImageBytes: decryptedImageBytes,
+      isEncrypted: isEncrypted,
+      status: parsedStatus,
+      senderPhotoUrl: data['senderPhotoUrl'] as String?,
+      deliveredAt: parseDateTime(data['deliveredAt']),
+      readAt: parseDateTime(data['readAt']),
+      readBy: readBy,
+      isEphemeral: isEphemeral,
+      ephemeralDuration: ephemeralDuration,
+      ephemeralUntil: ephemeralUntil,
+    );
+  }
+
+  /// Giải phóng hoàn toàn dữ liệu thô (văn bản gốc & ảnh giải mã) khỏi bộ nhớ RAM
+  /// khi tin nhắn tự hủy (ephemeral) đã hết hạn.
+  ChatMessage purgedFromMemory() {
+    return ChatMessage(
+      id: id,
+      senderId: senderId,
+      senderName: senderName,
+      timestamp: timestamp,
+      type: type,
+      plaintext: null,
+      ciphertextBase64: ciphertextBase64,
+      nonceBase64: nonceBase64,
+      macBase64: macBase64,
+      localImagePath: null,
+      decryptedImageBytes: null,
+      isEncrypted: isEncrypted,
+      status: status,
+      senderPhotoUrl: senderPhotoUrl,
+      deliveredAt: deliveredAt,
+      readAt: readAt,
+      readBy: readBy,
+      isEphemeral: isEphemeral,
+      ephemeralDuration: ephemeralDuration,
+      ephemeralUntil: ephemeralUntil,
+    );
+  }
 
   ChatMessage copyWith({
     String? id,
@@ -127,6 +334,13 @@ class ChatMessage {
     Uint8List? decryptedImageBytes,
     bool? isEncrypted,
     MessageStatus? status,
+    String? senderPhotoUrl,
+    DateTime? deliveredAt,
+    DateTime? readAt,
+    List<String>? readBy,
+    bool? isEphemeral,
+    int? ephemeralDuration,
+    DateTime? ephemeralUntil,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -142,6 +356,13 @@ class ChatMessage {
       decryptedImageBytes: decryptedImageBytes ?? this.decryptedImageBytes,
       isEncrypted: isEncrypted ?? this.isEncrypted,
       status: status ?? this.status,
+      senderPhotoUrl: senderPhotoUrl ?? this.senderPhotoUrl,
+      deliveredAt: deliveredAt ?? this.deliveredAt,
+      readAt: readAt ?? this.readAt,
+      readBy: readBy ?? this.readBy,
+      isEphemeral: isEphemeral ?? this.isEphemeral,
+      ephemeralDuration: ephemeralDuration ?? this.ephemeralDuration,
+      ephemeralUntil: ephemeralUntil ?? this.ephemeralUntil,
     );
   }
 }

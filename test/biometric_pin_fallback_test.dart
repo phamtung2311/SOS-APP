@@ -181,5 +181,50 @@ void main() {
       await bioService.lock();
       expect(bioService.isUnlockedThisSession, isFalse);
     });
+
+    test('isUnlockedThisSession tự động hết hạn và xóa storage khi quá 7 ngày TTL', () async {
+      await bioService.registerPin('123456');
+      expect(bioService.isUnlockedThisSession, isTrue);
+
+      // Giả lập thời điểm xác thực là 8 ngày trước
+      final pastTime = DateTime.now().subtract(const Duration(days: 8));
+      bioService.setLastAuthenticatedAtForTesting(pastTime);
+      await storage.saveLastBiometricAuthTime(pastTime);
+
+      // isUnlockedThisSession kiểm tra TTL, thấy quá 7 ngày nên hủy phiên và xóa storage
+      expect(bioService.isUnlockedThisSession, isFalse);
+      expect(await storage.getLastBiometricAuthTime(), isNull);
+
+      // authenticateSensitiveAccess tuân thủ isUnlockedThisSession và không bypass
+      final result = await bioService.authenticateSensitiveAccess(
+        localizedReason: 'Kiểm tra phiên hết hạn',
+      );
+      expect(result, isNot(equals(BiometricResult.success)));
+    });
+
+    test('isUnlockedThisSession kiểm tra chính xác giá trị biên 7 ngày TTL (±1 giây)', () async {
+      await bioService.registerPin('654321');
+      expect(bioService.isUnlockedThisSession, isTrue);
+
+      // Điểm biên 1: 7 ngày trừ 1 giây -> Phiên VẪN CÒN HIỆU LỰC
+      final justBeforeExpiry = DateTime.now().subtract(
+        const Duration(days: 7) - const Duration(seconds: 1),
+      );
+      bioService.setLastAuthenticatedAtForTesting(justBeforeExpiry);
+      await storage.saveLastBiometricAuthTime(justBeforeExpiry);
+
+      expect(bioService.isUnlockedThisSession, isTrue);
+      expect(await storage.getLastBiometricAuthTime(), isNotNull);
+
+      // Điểm biên 2: Đúng 7 ngày cộng 1 giây -> Phiên HẾT HẠN, storage bị dọn sạch
+      final justAfterExpiry = DateTime.now().subtract(
+        const Duration(days: 7) + const Duration(seconds: 1),
+      );
+      bioService.setLastAuthenticatedAtForTesting(justAfterExpiry);
+      await storage.saveLastBiometricAuthTime(justAfterExpiry);
+
+      expect(bioService.isUnlockedThisSession, isFalse);
+      expect(await storage.getLastBiometricAuthTime(), isNull);
+    });
   });
 }

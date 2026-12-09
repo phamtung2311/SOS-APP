@@ -7,10 +7,11 @@ plugins {
 
 android {
     namespace = "vn.atbm.sos.sos_safe_family"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -50,6 +51,7 @@ flutter {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // Bắt buộc cho BiometricPrompt (plugin local_auth): cung cấp các theme
     // AppCompat mà MainActivity kế thừa qua Theme.AppCompat.DayNight.
     implementation("androidx.appcompat:appcompat:1.6.1")

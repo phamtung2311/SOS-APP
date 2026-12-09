@@ -116,5 +116,23 @@ void main() {
       );
       expect(msg.isEncrypted, isTrue);
     });
+
+    test('senderPhotoUrl is preserved in copyWith and serialization', () {
+      final msg = ChatMessage(
+        id: '1',
+        senderId: 'other',
+        senderName: 'Tùng Phạm',
+        timestamp: DateTime.now(),
+        type: MessageType.text,
+        senderPhotoUrl: 'https://lh3.googleusercontent.com/a/avatar.jpg',
+      );
+      expect(msg.senderPhotoUrl, 'https://lh3.googleusercontent.com/a/avatar.jpg');
+
+      final map = msg.toFirestoreMap(senderEmail: 'test@gmail.com');
+      expect(map['senderPhotoUrl'], 'https://lh3.googleusercontent.com/a/avatar.jpg');
+
+      final copied = msg.copyWith(senderPhotoUrl: 'https://lh3.googleusercontent.com/a/new_avatar.jpg');
+      expect(copied.senderPhotoUrl, 'https://lh3.googleusercontent.com/a/new_avatar.jpg');
+    });
   });
 }

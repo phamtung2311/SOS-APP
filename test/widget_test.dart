@@ -4,22 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 
 import 'package:sos_safe_family/main.dart';
+import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
+import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
 
-/// Giữ nút SOS cho đến khi màn hình đếm ngược hiện ra rồi nhả tay.
-///
-/// GestureDetector bắt đầu "long press" sau ~500ms giữ; bộ đếm 2 giây kích
-/// hoạt dialog khi tổng thời gian giữ ≈ 2,5s. Pump theo từng 200ms để không
-/// phụ thuộc chính xác giờ.
-Future<void> openSosCountdown(WidgetTester tester) async {
-  final gesture =
-      await tester.startGesture(tester.getCenter(find.byIcon(Icons.sos)));
-  for (int i = 0; i < 30; i++) {
-    await tester.pump(const Duration(milliseconds: 200));
-    if (tester.any(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'))) break;
+/// Mở hộp thoại xác nhận SOS từ nút SOS trung tâm.
+Future<void> openSosConfirmDialog(WidgetTester tester) async {
+  await tester.tap(find.byKey(sosFabButtonKey));
+  for (int i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (tester.any(find.text('Phát tín hiệu khẩn cấp'))) break;
   }
-  await tester.pump();
-  expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsOneWidget);
-  await gesture.up();
+  expect(find.text('Phát tín hiệu khẩn cấp'), findsOneWidget);
 }
 
 /// Đợi cho đến khi banner khẩn cấp hiện (chống pumpAndSettle vô hạn do
@@ -39,44 +34,66 @@ void main() {
     await tester.pumpWidget(const SOSFamilyApp());
     await tester.pump();
 
-    // Thanh điều hướng dưới với các mục: Bản đồ / Vòng tròn / Cá nhân.
+    // Thanh điều hướng dưới với 4 mục chính + nút SOS trung tâm.
+    expect(find.text('Tin nhắn'), findsOneWidget);
+    expect(find.text('Danh bạ'), findsOneWidget);
     expect(find.text('Bản đồ'), findsOneWidget);
-    expect(find.text('Vòng tròn'), findsOneWidget);
     expect(find.text('Cá nhân'), findsOneWidget);
 
-    // Chạm vào mục Cá nhân để kiểm tra có mục Bảo mật
+    // Chạm vào mục Cá nhân để kiểm tra có gate Bảo mật
     await tester.tap(find.text('Cá nhân'));
     for (int i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text('Bảo mật'), findsOneWidget);
 
-    // Nút SOS nổi bật.
-    expect(find.byIcon(Icons.sos), findsOneWidget);
+    // Đóng hộp thoại PIN (Hủy) trước khi đổi tab.
+    await tester.tap(find.text('Hủy'));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    // Nút SOS nổi bật (FAB Radar) sẵn sàng ở trung tâm thanh điều hướng.
+    await tester.tap(find.text('Bản đồ'));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(radarSosFabKey), findsOneWidget);
+    expect(find.byKey(sosFabButtonKey), findsOneWidget);
   });
 
-  testWidgets('Tapping the SOS button requires a long press',
+  testWidgets('Tapping the SOS button opens confirmation dialog before sending',
       (WidgetTester tester) async {
     await tester.pumpWidget(const SOSFamilyApp());
     await tester.pump();
 
-    // Chạm ngắn không được mở màn hình đếm ngược.
-    await tester.tap(find.byIcon(Icons.sos));
-    await tester.pump();
-    expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsNothing);
-
-    // Giữ đủ lâu (≥ 2,5s) thì mở màn hình đếm ngược.
-    await openSosCountdown(tester);
-    expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsOneWidget);
+    // Chạm nút SOS mở hộp thoại xác nhận, không gửi ngay lập tức khi bấm Hủy.
+    await openSosConfirmDialog(tester);
+    await tester.tap(find.text('Hủy'));
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Phát tín hiệu khẩn cấp'), findsNothing);
+    expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsNothing);
   });
 
   testWidgets('Countdown shows 3-2-1 and HỦY', (WidgetTester tester) async {
-    await tester.pumpWidget(const SOSFamilyApp());
+    bool confirmed = false;
+    bool cancelled = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SosCountdownScreen(
+            onConfirm: () => confirmed = true,
+            onCancel: () => cancelled = true,
+          ),
+        ),
+      ),
+    );
     await tester.pump();
 
-    await openSosCountdown(tester);
-
-    // Đếm ngược bắt đầu ở 3.
+    expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
     expect(find.text('HỦY'), findsOneWidget);
 
@@ -86,28 +103,19 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('1'), findsOneWidget);
 
-    // Bấm HỦY đóng màn hình, không kích hoạt khẩn cấp.
     await tester.tap(find.text('HỦY'));
-    // Pump nhiều nhịp để animation đóng dialog hoàn tất (dialog tồn tại trong
-    // cây widget cho tới khi animation reverse kết thúc).
-    for (int i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 300));
-    }
-    expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsNothing);
-    expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsNothing);
+    await tester.pump();
+    expect(cancelled, isTrue);
+    expect(confirmed, isFalse);
   });
 
-  testWidgets('Countdown completing activates the emergency banner',
+  testWidgets('Confirming SOS activates the emergency banner',
       (WidgetTester tester) async {
     await tester.pumpWidget(const SOSFamilyApp());
     await tester.pump();
 
-    await openSosCountdown(tester);
-
-    // 3 → 2 → 1 → kích hoạt (mỗi lần một nhịp 1s).
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
+    await openSosConfirmDialog(tester);
+    await tester.tap(find.text('Xác nhận gửi'));
     await waitUntil(tester, find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'));
 
     expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsOneWidget);
@@ -119,10 +127,8 @@ void main() {
     await tester.pumpWidget(const SOSFamilyApp());
     await tester.pump();
 
-    await openSosCountdown(tester);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
+    await openSosConfirmDialog(tester);
+    await tester.tap(find.text('Xác nhận gửi'));
     await waitUntil(tester, find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'));
     expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsOneWidget);
 
@@ -136,6 +142,12 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const SOSFamilyApp());
     await tester.pump();
+
+    // Về tab Bản đồ (index 2) trước khi kiểm tra lớp geofence.
+    await tester.tap(find.text('Bản đồ'));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
 
     // Lớp vòng tròn geofence được vẽ trên bản đồ.
     expect(find.byType(CircleLayer), findsOneWidget);
@@ -168,5 +180,33 @@ void main() {
     await state.signOut();
 
     expect(state.familyMembers, isEmpty);
+  });
+
+  testWidgets('TopBar renders gracefully on narrow screens without overflow',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(320, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ZaloTopBar(
+            onSos: () {},
+            onQr: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Tìm kiếm gia đình'), findsOneWidget);
+    expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.qr_code_scanner_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

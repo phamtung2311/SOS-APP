@@ -8,6 +8,7 @@ import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
+import 'helper/firebase_live_gate.dart';
 import 'package:sos_safe_family/data/services/sos_service.dart';
 import 'package:sos_safe_family/main.dart';
 
@@ -297,5 +298,5 @@ void main() {
         expect(File(p).lengthSync(), greaterThan(1000), reason: 'File $p phải có nội dung');
       }
     });
-  });
+  }, skip: kFirebaseLiveSkip);
 }

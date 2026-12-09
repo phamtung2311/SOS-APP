@@ -3,6 +3,7 @@ import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
+import 'helper/firebase_live_gate.dart';
 
 class _InMemoryStorage extends SecureStorageService {
   final Map<String, String> _mem = {};
@@ -25,7 +26,8 @@ void main() {
     expect(AppState.isUidLike('abc_def_123'), isFalse);
   });
 
-  test('sendInvitation blocks inviting self email to avoid same-account loop', () async {
+  test('sendInvitation blocks inviting self email to avoid same-account loop',
+      () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final appState = AppState(
       authService: AuthService(
@@ -45,7 +47,7 @@ void main() {
     );
     expect(err, equals('Không thể tự kết nối với chính mình'));
     expect(appState.familyMembers, isEmpty);
-  });
+  }, skip: kFirebaseLiveSkip);
 
   test('fake member ids are rejected while real Firebase UIDs are kept', () {
     final appState = AppState();

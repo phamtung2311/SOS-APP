@@ -384,10 +384,11 @@ void main() {
         key: key,
       );
 
+      final oldChar = payload.encryptedEvent[payload.encryptedEvent.length - 2];
       final tampered = payload.encryptedEvent.replaceRange(
         payload.encryptedEvent.length - 2,
         payload.encryptedEvent.length - 1,
-        payload.encryptedEvent.endsWith('A') ? 'B' : 'A',
+        oldChar == 'A' ? 'B' : 'A',
       );
 
       expect(
@@ -422,6 +423,49 @@ void main() {
       expect(guard.trackedNonceCount, 1);
       expect(guard.hasSeen(payload.nonceBase64), isTrue);
       expect(payload.nonceBase64, isNotEmpty);
+    });
+
+    test('ReplayGuard 2 pha: gói tin sai MAC không commit nonce, gói hợp lệ kế tiếp vẫn được nhận',
+        () async {
+      final guard = ReplayGuard();
+      final guarded = SosService(cryptoService: crypto, replayGuard: guard);
+      final payload = await guarded.encryptEvent(
+        event: buildEvent(),
+        key: key,
+      );
+
+      final oldChar = payload.encryptedEvent[payload.encryptedEvent.length - 2];
+      final tampered = payload.encryptedEvent.replaceRange(
+        payload.encryptedEvent.length - 2,
+        payload.encryptedEvent.length - 1,
+        oldChar == 'A' ? 'B' : 'A',
+      );
+
+      await expectLater(
+        () => guarded.handleIncomingSos(
+          encryptedPayload: EncryptedSosPayload(
+            event: payload.event,
+            encryptedEvent: tampered,
+            encryptedLocation: payload.encryptedLocation,
+            sentAt: payload.sentAt,
+          ),
+          sharedKey: SecretKey(key),
+        ),
+        throwsA(isA<SecretBoxAuthenticationError>()),
+      );
+
+      // Nonce chưa bị ghi vào RAM khi MAC sai
+      expect(guard.hasSeen(payload.nonceBase64), isFalse);
+      expect(guard.trackedNonceCount, 0);
+
+      // Gói tin thật với đúng nonce và MAC hợp lệ đến sau vẫn được chấp nhận
+      final received = await guarded.handleIncomingSos(
+        encryptedPayload: payload,
+        sharedKey: SecretKey(key),
+      );
+      expect(received.sosId, 'sos-replay-01');
+      expect(guard.hasSeen(payload.nonceBase64), isTrue);
+      expect(guard.trackedNonceCount, 1);
     });
   });
 }

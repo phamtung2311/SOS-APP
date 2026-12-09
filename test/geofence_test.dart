@@ -339,6 +339,132 @@ void main() {
     });
   });
 
+  group('Hysteresis & Boundary Jitter Flip-Flop Prevention', () {
+    const fence = Geofence(
+      id: 'fence_hysteresis',
+      name: 'Vùng đệm trễ',
+      centerLatitude: 21.0285,
+      centerLongitude: 105.8542,
+      radiusMeters: 100,
+    );
+
+    // Điểm cách ~99.64m (ngay sát bên trong mép biên 100m)
+    final posJustInside = const LatLng(21.0285, 105.8542 + 0.000960);
+    // Điểm cách ~100.26m (ngay sát bên ngoài mép biên 100m, lệch ~0.26m)
+    final posJustOutside = const LatLng(21.0285, 105.8542 + 0.000966);
+    // Điểm cách ~114m (vượt ra ngoài ngưỡng thoát radius + hysteresis 105m)
+    final posFarOutside = const LatLng(21.0285, 105.8542 + 0.001100);
+    // Điểm cách ~83m (vượt vào trong ngưỡng vào radius - hysteresis 95m)
+    final posFarInside = const LatLng(21.0285, 105.8542 + 0.000800);
+
+    test('khoảng cách đo đạc thực tế nằm trong dải dao động mép biên (+/- 0.5m)', () {
+      final dInside = GeofenceService.distanceToFence(posJustInside, fence);
+      final dOutside = GeofenceService.distanceToFence(posJustOutside, fence);
+      expect(dInside, closeTo(99.64, 0.5));
+      expect(dOutside, closeTo(100.26, 0.5));
+      expect((dOutside - dInside).abs(), lessThan(1.0));
+    });
+
+    test('khi đang ở TRONG (isInside = true), GPS dao động ra ngoài mép biên (+0.26m) KHÔNG phát sinh EXIT', () {
+      final insideFence = fence.copyWith(isInside: true);
+
+      // Dao động ra ngoài 100.26m (nhỏ hơn 100 + 5 = 105m)
+      final transitions = GeofenceService.evaluateTransitions(
+        currentPos: posJustOutside,
+        fences: [insideFence],
+        hysteresisMeters: 5.0,
+      );
+
+      expect(transitions, isEmpty, reason: 'Hysteresis giữ trạng thái inside khi chưa vượt qua deadband');
+      expect(GeofenceService.isInsideFence(posJustOutside, insideFence, hysteresisMeters: 5.0), isTrue);
+    });
+
+    test('khi đang ở NGOÀI (isInside = false), GPS dao động vào trong mép biên (-0.36m) KHÔNG phát sinh ENTER', () {
+      final outsideFence = fence.copyWith(isInside: false);
+
+      // Dao động vào trong 99.64m (lớn hơn 100 - 5 = 95m)
+      final transitions = GeofenceService.evaluateTransitions(
+        currentPos: posJustInside,
+        fences: [outsideFence],
+        hysteresisMeters: 5.0,
+      );
+
+      expect(transitions, isEmpty, reason: 'Hysteresis giữ trạng thái outside khi chưa vượt qua deadband');
+      expect(GeofenceService.isInsideFence(posJustInside, outsideFence, hysteresisMeters: 5.0), isFalse);
+    });
+
+    test('chuỗi dao động liên tục (flip-flop jitter) quanh biên 100m không gây bão sự kiện', () {
+      var currentFence = fence.copyWith(isInside: true);
+
+      // Mô phỏng 10 lần GPS nhảy luân phiên giữa 99.64m và 100.26m
+      final points = [
+        posJustOutside,
+        posJustInside,
+        posJustOutside,
+        posJustInside,
+        posJustOutside,
+        posJustInside,
+        posJustOutside,
+        posJustInside,
+        posJustOutside,
+        posJustInside,
+      ];
+
+      final totalTransitions = <GeofenceTransition>[];
+      for (final pt in points) {
+        final update = GeofenceService.evaluateGeofenceUpdate(
+          currentPos: pt,
+          fences: [currentFence],
+          hysteresisMeters: 5.0,
+        );
+        totalTransitions.addAll(update.transitions);
+        currentFence = update.fences.first;
+      }
+
+      expect(totalTransitions, isEmpty, reason: 'Zero flip-flop transitions emitted during boundary oscillation');
+      expect(currentFence.isInside, isTrue);
+    });
+
+    test('chỉ chuyển trạng thái EXIT khi vượt hẳn ra ngoài ngưỡng trễ (distance > radius + hysteresis)', () {
+      final insideFence = fence.copyWith(isInside: true);
+
+      final transitions = GeofenceService.evaluateTransitions(
+        currentPos: posFarOutside,
+        fences: [insideFence],
+        hysteresisMeters: 5.0,
+      );
+
+      expect(transitions.length, 1);
+      expect(transitions.first.type, GeofenceTransitionType.exit);
+    });
+
+    test('chỉ chuyển trạng thái ENTER khi vượt hẳn vào trong ngưỡng trễ (distance <= radius - hysteresis)', () {
+      final outsideFence = fence.copyWith(isInside: false);
+
+      final transitions = GeofenceService.evaluateTransitions(
+        currentPos: posFarInside,
+        fences: [outsideFence],
+        hysteresisMeters: 5.0,
+      );
+
+      expect(transitions.length, 1);
+      expect(transitions.first.type, GeofenceTransitionType.enter);
+    });
+
+    test('khi hysteresisMeters = 0.0, hoạt động theo ranh giới bán kính tuyệt đối', () {
+      final insideFence = fence.copyWith(isInside: true);
+
+      final transitions = GeofenceService.evaluateTransitions(
+        currentPos: posJustOutside,
+        fences: [insideFence],
+        hysteresisMeters: 0.0,
+      );
+
+      expect(transitions.length, 1);
+      expect(transitions.first.type, GeofenceTransitionType.exit);
+    });
+  });
+
   group('Seed geofences', () {
     test('có 2 vùng mặc định với bán kính 100m và 200m', () {
       final fences = GeofenceService.seedGeofences();

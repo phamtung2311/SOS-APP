@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math';
 
@@ -34,14 +35,27 @@ enum BiometricResult {
 /// quét thành công, người dùng không bị hỏi lại liên tục. Khoá lại khi:
 ///  - phiên mở khóa quá [sessionTimeout] (7 ngày), hoặc
 ///  - người dùng đăng xuất / chủ động khoá (`lock()`).
+class PinLockoutException implements Exception {
+  const PinLockoutException(
+    this.remainingSeconds, [
+    this.message = 'Mã PIN đã bị khóa do nhập sai quá nhiều lần.',
+  ]);
+
+  final int remainingSeconds;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class BiometricService extends ChangeNotifier {
   BiometricService({
     LocalAuthentication? localAuthentication,
     SecureStorageService? secureStorage,
     CryptoService? cryptoService,
-  })  : _localAuth = localAuthentication ?? LocalAuthentication(),
-        _storage = secureStorage ?? SecureStorageService(),
-        _crypto = cryptoService ?? CryptoService() {
+  }) : _localAuth = localAuthentication ?? LocalAuthentication(),
+       _storage = secureStorage ?? SecureStorageService(),
+       _crypto = cryptoService ?? CryptoService() {
     _initPersistedSession();
   }
 
@@ -51,6 +65,8 @@ class BiometricService extends ChangeNotifier {
 
   /// Thời gian tối đa duy trì trạng thái "đã mở khoá" (1 tuần = 7 ngày).
   static const Duration sessionTimeout = Duration(days: 7);
+  static const int maxFailedPinAttempts = 5;
+  static const Duration defaultLockoutDuration = Duration(minutes: 15);
 
   bool _unlockedThisSession = false;
   DateTime? _lastAuthenticatedAt;
@@ -79,6 +95,7 @@ class BiometricService extends ChangeNotifier {
     if (last == null) return false;
     if (DateTime.now().difference(last) >= sessionTimeout) {
       _unlockedThisSession = false;
+      unawaited(_storage.clearLastBiometricAuthTime());
       return false;
     }
     return true;
@@ -95,8 +112,8 @@ class BiometricService extends ChangeNotifier {
       }
       if (!await _localAuth.isDeviceSupported()) return false;
       if (!await _localAuth.canCheckBiometrics) return false;
-      final List<BiometricType> enrolled =
-          await _localAuth.getAvailableBiometrics();
+      final List<BiometricType> enrolled = await _localAuth
+          .getAvailableBiometrics();
       return enrolled.isNotEmpty;
     } catch (_) {
       return false;
@@ -122,11 +139,17 @@ class BiometricService extends ChangeNotifier {
       throw ArgumentError('Mã PIN phải gồm đúng 6 chữ số');
     }
     final rnd = Random.secure();
-    final saltBytes = Uint8List.fromList(List<int>.generate(16, (_) => rnd.nextInt(256)));
-    final saltHex = saltBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final saltBytes = Uint8List.fromList(
+      List<int>.generate(16, (_) => rnd.nextInt(256)),
+    );
+    final saltHex = saltBytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
 
     final hashObj = await _crypto.sha256Hash('$saltHex$pin');
-    final hashHex = hashObj.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final hashHex = hashObj.bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
 
     await _storage.savePinHash('$saltHex:$hashHex');
 
@@ -139,24 +162,44 @@ class BiometricService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> isPinLockedOut() async {
+    final until = await _storage.getPinLockoutUntil();
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  Future<int> getRemainingPinLockoutSeconds() async {
+    final until = await _storage.getPinLockoutUntil();
+    if (until == null) return 0;
+    final seconds = until.difference(DateTime.now()).inSeconds;
+    return seconds > 0 ? seconds : 0;
+  }
+
+  bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var result = 0;
+    for (var i = 0; i < a.length; i++) {
+      result |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return result == 0;
+  }
+
   /// Xác minh mã PIN đã đăng ký.
   Future<bool> verifyPin(String pin) async {
-    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
-      return false;
+    if (await isPinLockedOut()) {
+      throw PinLockoutException(await getRemainingPinLockoutSeconds());
     }
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) return false;
     final stored = await _storage.getPinHash();
-    if (stored == null || !stored.contains(':')) {
-      return false;
-    }
+    if (stored == null || !stored.contains(':')) return false;
     final parts = stored.split(':');
     if (parts.length != 2) return false;
-    final saltHex = parts[0];
-    final expectedHashHex = parts[1];
+    final hashObj = await _crypto.sha256Hash('${parts[0]}$pin');
+    final calculated = hashObj.bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
 
-    final hashObj = await _crypto.sha256Hash('$saltHex$pin');
-    final calculatedHashHex = hashObj.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-
-    if (calculatedHashHex == expectedHashHex) {
+    if (_constantTimeEquals(calculated, parts[1])) {
+      await _storage.clearPinLockout();
       final now = DateTime.now();
       _unlockedThisSession = true;
       _lastAuthenticatedAt = now;
@@ -165,6 +208,14 @@ class BiometricService extends ChangeNotifier {
       } catch (_) {}
       notifyListeners();
       return true;
+    }
+
+    final attempts = await _storage.getPinFailedAttempts() + 1;
+    await _storage.savePinFailedAttempts(attempts);
+    if (attempts >= maxFailedPinAttempts) {
+      await _storage.savePinLockoutUntil(
+        DateTime.now().add(defaultLockoutDuration),
+      );
     }
     return false;
   }
@@ -178,8 +229,8 @@ class BiometricService extends ChangeNotifier {
   Future<BiometricResult> authenticateSensitiveAccess({
     required String localizedReason,
   }) async {
-    // Đã mở khoá trong phiên → không hỏi lại.
-    if (_unlockedThisSession) return BiometricResult.success;
+    // Đã mở khoá trong phiên và còn hạn TTL → không hỏi lại.
+    if (isUnlockedThisSession) return BiometricResult.success;
 
     if (!await canAuthenticate()) {
       // Không có sinh trắc học → chuyển sang luồng mã PIN fallback
@@ -256,5 +307,11 @@ class BiometricService extends ChangeNotifier {
     _unlockedThisSession = unlocked;
     _lastAuthenticatedAt = unlocked ? DateTime.now() : null;
     notifyListeners();
+  }
+
+  /// Cài đặt thời điểm xác thực (dùng cho test TTL).
+  @visibleForTesting
+  void setLastAuthenticatedAtForTesting(DateTime? time) {
+    _lastAuthenticatedAt = time;
   }
 }

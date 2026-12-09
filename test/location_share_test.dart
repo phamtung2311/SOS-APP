@@ -6,6 +6,8 @@ import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/location_share_service.dart';
 
+import 'helper/fake_backend_client.dart';
+
 void main() {
   group('M14 LocationShareService & Realtime Stream Tests', () {
     late CryptoService crypto;
@@ -16,10 +18,10 @@ void main() {
       crypto = CryptoService();
       locationService = LocationShareService(
         cryptoService: crypto,
+        apiClient: FakeBackendApiClient(),
         throttleDuration: const Duration(seconds: 30),
       );
 
-      // Tạo shared key 32-byte giả lập ECDH X25519
       final keyPairA = await crypto.generateKeyPairX25519();
       final keyPairB = await crypto.generateKeyPairX25519();
       final pubKeyB = await keyPairB.extractPublicKey();
@@ -31,8 +33,6 @@ void main() {
 
     test('1. Throttle logic: chỉ cho phép publish sau 30s nếu không có force', () {
       final t0 = DateTime(2026, 11, 8, 14, 0, 0);
-
-      // Lần đầu tiên luôn được phép
       expect(locationService.canPublish(t0), isTrue);
 
       final t10s = t0.add(const Duration(seconds: 10));
@@ -40,7 +40,6 @@ void main() {
       final t30s = t0.add(const Duration(seconds: 30));
       final t35s = t0.add(const Duration(seconds: 35));
 
-      // Kiểm tra logic thời gian khoảng cách throttle
       expect(t10s.difference(t0) >= const Duration(seconds: 30), isFalse);
       expect(t29s.difference(t0) >= const Duration(seconds: 30), isFalse);
       expect(t30s.difference(t0) >= const Duration(seconds: 30), isTrue);
@@ -51,7 +50,6 @@ void main() {
       const lat = 21.028511;
       const lng = 105.854167;
 
-      // Máy A mã hóa tọa độ bằng shared key E2EE
       final encryptedPos = await crypto.encryptLocationPayload(
         lat: lat,
         lng: lng,
@@ -59,11 +57,9 @@ void main() {
       );
 
       expect(encryptedPos, isNotEmpty);
-      // Đảm bảo không chứa tọa độ dạng văn bản rõ (plaintext)
       expect(encryptedPos.contains('21.028511'), isFalse);
       expect(encryptedPos.contains('105.854167'), isFalse);
 
-      // Giả lập dữ liệu nhận được từ document Firestore `locations/{uid}`
       final fakeDocData = <String, dynamic>{
         'uid': 'user_a_123',
         'encryptedPos': encryptedPos,
@@ -71,7 +67,6 @@ void main() {
         'battery': 95,
       };
 
-      // Máy B giải mã
       final decrypted = await locationService.decryptLocationDoc(
         docData: fakeDocData,
         key: sharedKey,
@@ -81,7 +76,10 @@ void main() {
       expect(decrypted.lng, closeTo(lng, 0.000001));
       expect(decrypted.isMocked, isFalse);
       expect(decrypted.battery, equals(95));
-      expect(decrypted.timestamp.isBefore(DateTime.now().add(const Duration(seconds: 2))), isTrue);
+      expect(
+        decrypted.timestamp.isBefore(DateTime.now().add(const Duration(seconds: 2))),
+        isTrue,
+      );
     });
 
     test('3. Fake GPS / Mock Location flag: isMocked true được truyền tải chính xác', () async {
@@ -130,6 +128,86 @@ void main() {
       expect(memberFakeGps.isMocked, isTrue);
       expect(memberFakeGps.lastUpdated, equals('Cập nhật 14:15'));
       expect(memberFakeGps.name, equals('Trang'));
+    });
+
+    test('5. LocationShareService.publishLocation writes isSharing: true to Backend', () async {
+      final store = FakeBackendStore();
+      final service = LocationShareService(
+        apiClient: store.clientFor(uid: 'user_live_1'),
+        cryptoService: crypto,
+      );
+
+      final success = await service.publishLocation(
+        uid: 'user_live_1',
+        lat: 21.0285,
+        lng: 105.8542,
+        isMocked: false,
+        key: sharedKey,
+        battery: 88,
+        senderEmail: 'trang@example.com',
+        sessionKeyId: 'circle_room_1',
+        force: true,
+      );
+
+      expect(success, isTrue);
+      final data = store.locations['user_live_1'];
+      expect(data, isNotNull);
+      expect(data!['uid'], equals('user_live_1'));
+      expect(data['isSharing'], isTrue);
+      expect(data['encryptedPos'], isNotNull);
+      expect(data['battery'], equals(88));
+      expect(data['senderEmail'], equals('trang@example.com'));
+    });
+
+    test('6. LocationShareService.pauseLocation sets isSharing: false and clears encryptedPos', () async {
+      final store = FakeBackendStore();
+      final service = LocationShareService(
+        apiClient: store.clientFor(uid: 'user_pause_1'),
+        cryptoService: crypto,
+      );
+
+      await service.publishLocation(
+        uid: 'user_pause_1',
+        lat: 21.0285,
+        lng: 105.8542,
+        isMocked: false,
+        key: sharedKey,
+        force: true,
+      );
+
+      final pauseSuccess = await service.pauseLocation(
+        uid: 'user_pause_1',
+        senderEmail: 'tung@example.com',
+        sessionKeyId: 'room_pause_1',
+      );
+
+      expect(pauseSuccess, isTrue);
+      final data = store.locations['user_pause_1']!;
+      expect(data['isSharing'], isFalse);
+      expect(data['encryptedPos'], isNull);
+      expect(data['senderEmail'], equals('tung@example.com'));
+    });
+
+    test('7. FamilyMemberItem copyWith clearLocation removes coordinates when sharing is paused', () {
+      final activeMember = FamilyMemberItem(
+        id: 'member_7',
+        name: 'Tuấn',
+        relation: 'Anh trai',
+        avatarColor: const Color(0xFF34C759),
+        isSharing: true,
+        location: const LatLng(21.03, 105.84),
+        battery: 90,
+      );
+
+      final pausedMember = activeMember.copyWith(
+        isSharing: false,
+        clearLocation: true,
+        lastUpdated: 'Đã tạm dừng chia sẻ',
+      );
+
+      expect(pausedMember.isSharing, isFalse);
+      expect(pausedMember.location, isNull);
+      expect(pausedMember.lastUpdated, equals('Đã tạm dừng chia sẻ'));
     });
   });
 }

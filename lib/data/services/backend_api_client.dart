@@ -1,0 +1,306 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:http/http.dart' as http;
+import 'package:sos_safe_family/core/backend_config.dart';
+import 'package:sos_safe_family/data/services/certificate_pinning_service.dart';
+import 'package:sos_safe_family/data/services/pinned_http_client.dart';
+
+/// Giao diện truy cập REST API của Backend Node.js + PostgreSQL.
+///
+/// Mọi yêu cầu đều tự động đính kèm `Authorization: Bearer <Firebase_ID_Token>`.
+/// Hỗ trợ tiêm fake client (`FakeBackendApiClient`) khi chạy unit/widget/e2e test offline.
+abstract interface class BackendApiClient {
+  Future<Map<String, dynamic>> get(String path);
+  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]);
+  Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]);
+  Future<Map<String, dynamic>> patch(String path, [Map<String, dynamic>? body]);
+  Future<void> delete(String path);
+}
+
+extension BackendApiClientExtensions on BackendApiClient {
+  Future<Map<String, dynamic>> updateCircleMemberSettings(
+    String memberUid, {
+    required String relation,
+    required bool isGuardian,
+    required bool alertEnabled,
+  }) => patch('/api/users/circle/$memberUid/relation', {
+    'relation': relation,
+    'isGuardian': isGuardian,
+    'alertEnabled': alertEnabled,
+  });
+
+  Future<Map<String, dynamic>> updateMemberPrivacy(
+    String memberUid, {
+    required bool canViewLocation,
+  }) => patch('/api/users/circle/$memberUid/privacy', {
+    'canViewLocation': canViewLocation,
+  });
+
+  Future<Map<String, dynamic>> requestGuardian(String targetUid) =>
+      post('/api/users/circle/$targetUid/guardian-request', {});
+
+  Future<Map<String, dynamic>> respondGuardian(
+    String guardianUid, {
+    required bool accept,
+  }) => post('/api/users/circle/$guardianUid/guardian-respond', {
+    'accept': accept,
+  });
+
+  Future<Map<String, dynamic>> listSafeZones() => get('/api/geofences/zones');
+
+  Future<Map<String, dynamic>> saveSafeZone({
+    required String targetUid,
+    required String zoneName,
+    required String encryptedZone,
+    required double radiusKm,
+    String zoneType = 'custom',
+    int cooldownMinutes = 5,
+    bool isActive = true,
+    String? zoneId,
+  }) => post('/api/geofences/zones', {
+    'zoneId': ?zoneId,
+    'targetUid': targetUid,
+    'zoneName': zoneName,
+    'zoneType': zoneType,
+    'encryptedZone': encryptedZone,
+    'radiusKm': radiusKm,
+    'cooldownMinutes': cooldownMinutes,
+    'isActive': isActive,
+  });
+
+  Future<Map<String, dynamic>> updateSafeZone(
+    String zoneId, {
+    String? zoneName,
+    String? zoneType,
+    String? encryptedZone,
+    double? radiusKm,
+    int? cooldownMinutes,
+    bool? isActive,
+  }) => patch('/api/geofences/zones/$zoneId', {
+    'zoneName': ?zoneName,
+    'zoneType': ?zoneType,
+    'encryptedZone': ?encryptedZone,
+    'radiusKm': ?radiusKm,
+    'cooldownMinutes': ?cooldownMinutes,
+    'isActive': ?isActive,
+  });
+
+  Future<void> deleteSafeZone(String zoneId) =>
+      delete('/api/geofences/zones/$zoneId');
+}
+
+class BackendApiException implements Exception {
+  const BackendApiException(this.statusCode, this.message, {this.code});
+
+  final int statusCode;
+  final String message;
+  final String? code;
+
+  @override
+  String toString() => 'BackendApiException($statusCode, $code, $message)';
+}
+
+class ConflictException extends BackendApiException {
+  const ConflictException(super.statusCode, super.message, {super.code});
+}
+
+class NotFoundException extends BackendApiException {
+  const NotFoundException(super.statusCode, super.message, {super.code});
+}
+
+class HttpBackendApiClient implements BackendApiClient {
+  HttpBackendApiClient({
+    http.Client? client,
+    FirebaseAuth? auth,
+    String? baseUrl,
+    CertificatePinningService? pinningService,
+    this.timeout = const Duration(seconds: 10),
+  }) : _ownsClient = client == null,
+       _pinningService =
+           pinningService ??
+           CertificatePinningService(
+             config: CertificatePinConfig.fromEnvironment(),
+           ),
+       _client =
+           client ??
+           createPinnedHttpClient(
+             pinningService:
+                 pinningService ??
+                 CertificatePinningService(
+                   config: CertificatePinConfig.fromEnvironment(),
+                 ),
+           ),
+       _customAuth = auth,
+       _explicitBaseUrl = baseUrl;
+
+  static final HttpBackendApiClient shared = HttpBackendApiClient();
+
+  final bool _ownsClient;
+  final CertificatePinningService _pinningService;
+  http.Client _client;
+  final FirebaseAuth? _customAuth;
+  final String? _explicitBaseUrl;
+  final Duration timeout;
+  String? _demoToken;
+
+  String get _effectiveBaseUrl =>
+      _explicitBaseUrl ?? BackendConfig.apiBaseUrl;
+
+  bool get _canFallbackDynamically =>
+      _ownsClient &&
+      _explicitBaseUrl == null &&
+      BackendConfig.hasDynamicCandidates;
+
+  bool get hasDemoToken => _demoToken != null;
+
+  void setDemoToken(String? token) {
+    _demoToken = (token == null || token.trim().isEmpty) ? null : token.trim();
+  }
+
+  FirebaseAuth? get _safeAuth {
+    if (_customAuth != null) return _customAuth;
+    try {
+      return FirebaseAuth.instance;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, String>> _headers({bool refresh = false}) async {
+    String? token;
+    try {
+      token = await _safeAuth?.currentUser?.getIdToken(refresh);
+    } catch (_) {
+      token = null;
+    }
+    if (token == null || token.isEmpty) {
+      token = _demoToken;
+    }
+    return <String, String>{
+      'Content-Type': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
+
+  Uri _uri(String baseUrl, String path) {
+    final normalized = path.startsWith('/') ? path : '/$path';
+    return Uri.parse('$baseUrl$normalized');
+  }
+
+  Future<http.Response> _sendOnce(
+    String method,
+    Uri uri,
+    Map<String, String> headers,
+    String? encoded,
+  ) {
+    final future = switch (method) {
+      'GET' => _client.get(uri, headers: headers),
+      'POST' => _client.post(uri, headers: headers, body: encoded),
+      'PUT' => _client.put(uri, headers: headers, body: encoded),
+      'PATCH' => _client.patch(uri, headers: headers, body: encoded),
+      'DELETE' => _client.delete(uri, headers: headers),
+      _ => throw ArgumentError('Unsupported HTTP method: $method'),
+    };
+    return future.timeout(timeout);
+  }
+
+  Future<http.Response> _request(
+    String method,
+    String path, [
+    Map<String, dynamic>? body,
+    bool refresh = false,
+  ]) async {
+    final headers = await _headers(refresh: refresh);
+    final encoded = body == null ? null : jsonEncode(body);
+    String activeBase = _effectiveBaseUrl;
+    final maxAttempts = _canFallbackDynamically ? 3 : (_ownsClient ? 2 : 1);
+    bool probed = false;
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
+      final uri = _uri(activeBase, path);
+      try {
+        final reqHeaders = attempt == 0
+            ? headers
+            : <String, String>{...headers, 'Connection': 'close'};
+        final response = await _sendOnce(method, uri, reqHeaders, encoded);
+        if (_canFallbackDynamically) {
+          BackendConfig.setResolvedBaseUrl(activeBase);
+        }
+        return response;
+      } catch (e) {
+        final isLast = attempt + 1 >= maxAttempts;
+        final isTransientTransport =
+            e is http.ClientException ||
+            e is TimeoutException ||
+            e.runtimeType.toString().contains('SocketException');
+        if (isLast || !isTransientTransport) rethrow;
+        // Reset socket pool khi Android Emulator / keep-alive ngắt giữa chừng trước header.
+        _client.close();
+        _client = createPinnedHttpClient(pinningService: _pinningService);
+        if (_canFallbackDynamically && !probed) {
+          probed = true;
+          activeBase = await BackendConfig.probeReachableBaseUrl();
+        } else {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        }
+      }
+    }
+    throw StateError('Unreachable');
+  }
+
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path, [
+    Map<String, dynamic>? body,
+  ]) async {
+    var response = await _request(method, path, body);
+    if (response.statusCode == 401 && _safeAuth?.currentUser != null) {
+      response = await _request(method, path, body, true);
+    }
+
+    final dynamic decoded = response.body.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(response.body);
+    final map = decoded is Map
+        ? Map<String, dynamic>.from(decoded)
+        : <String, dynamic>{'data': decoded};
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final message = '${map['message'] ?? 'Request failed'}';
+      final code = map['error']?.toString();
+      if (response.statusCode == 409) {
+        throw ConflictException(response.statusCode, message, code: code);
+      }
+      if (response.statusCode == 404) {
+        throw NotFoundException(response.statusCode, message, code: code);
+      }
+      throw BackendApiException(response.statusCode, message, code: code);
+    }
+    return map;
+  }
+
+  @override
+  Future<Map<String, dynamic>> get(String path) => _send('GET', path);
+
+  @override
+  Future<Map<String, dynamic>> post(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) => _send('POST', path, body);
+
+  @override
+  Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]) =>
+      _send('PUT', path, body);
+
+  @override
+  Future<Map<String, dynamic>> patch(
+    String path, [
+    Map<String, dynamic>? body,
+  ]) => _send('PATCH', path, body);
+
+  @override
+  Future<void> delete(String path) async {
+    await _send('DELETE', path);
+  }
+}

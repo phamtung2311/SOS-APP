@@ -13,8 +13,8 @@ import 'package:sos_safe_family/data/services/replay_guard.dart';
 /// 128 bit) → base64. Toạ độ gốc không bao giờ tồn tại trong payload gửi đi.
 class SosService {
   SosService({CryptoService? cryptoService, ReplayGuard? replayGuard})
-      : _crypto = cryptoService ?? CryptoService(),
-        _replayGuard = replayGuard ?? ReplayGuard();
+    : _crypto = cryptoService ?? CryptoService(),
+      _replayGuard = replayGuard ?? ReplayGuard();
 
   final CryptoService _crypto;
 
@@ -24,36 +24,67 @@ class SosService {
   /// Bộ nhớ chống phát lại (để lớp trên có thể theo dõi / reset nếu cần).
   ReplayGuard get replayGuard => _replayGuard;
 
-  /// Mã hóa toàn bộ sự kiện SOS.
+  /// Mã hóa toàn bộ sự kiện SOS (tùy chọn đính kèm bản ghi âm khẩn cấp E2EE).
   ///
   /// [key] là khóa phiên 32 byte đã thỏa thuận qua ECDH X25519.
   Future<EncryptedSosPayload> encryptEvent({
     required SosEvent event,
     required Uint8List key,
+    Uint8List? audioBytes,
+    int? audioDurationSec,
+    String audioMimeType = 'audio/mp4',
   }) async {
     final secretKey = SecretKey(key);
+    final effectiveEvent = (audioBytes != null && audioBytes.isNotEmpty)
+        ? event.copyWith(
+            hasAudio: true,
+            audioDurationSec: audioDurationSec ?? event.audioDurationSec ?? 15,
+            audioMimeType: audioMimeType,
+          )
+        : event;
 
     // 1) Mã hóa toàn bộ payload sự kiện.
     final encryptedEvent = await _crypto.encryptTextMessage(
-      jsonEncode(event.toJson()),
+      jsonEncode(effectiveEvent.toJson()),
       key,
     );
 
     // 2) Mã hóa riêng cặp toạ độ bằng API chuyên dụng.
     final encryptedLocation = await _crypto.encryptLocationPayload(
-      lat: event.lat,
-      lng: event.lng,
+      lat: effectiveEvent.lat,
+      lng: effectiveEvent.lng,
       key: secretKey,
     );
 
+    // 3) Mã hóa bản ghi âm SOS bằng AES-256-GCM nếu có.
+    String? encryptedAudio;
+    if (audioBytes != null && audioBytes.isNotEmpty) {
+      final encAudio = await _crypto.encryptMediaBytes(audioBytes, key);
+      encryptedAudio = base64Encode(encAudio.toTransportBytes());
+    }
+
     return EncryptedSosPayload(
-      event: event,
+      event: effectiveEvent,
       // Định dạng vận chuyển: nonce(12) || mac(16) || ciphertext — giống
       // `encryptLocationPayload`, để bên nhận có thể giải mã độc lập.
       encryptedEvent: base64Encode(encryptedEvent.toTransportBytes()),
       encryptedLocation: encryptedLocation,
+      encryptedAudio: encryptedAudio,
+      audioDurationSec: effectiveEvent.audioDurationSec,
+      audioMimeType: effectiveEvent.audioMimeType,
       sentAt: DateTime.now(),
     );
+  }
+
+  /// Giải mã bản ghi âm đính kèm SOS bằng khóa phiên E2EE.
+  Future<Uint8List> decryptSosAudio({
+    required String encryptedAudioBase64,
+    required Uint8List key,
+  }) async {
+    final wire = EncryptedPayload.fromTransportBytes(
+      base64Decode(encryptedAudioBase64),
+    );
+    return _crypto.decryptMediaBytes(wire, key);
   }
 
   /// Xử lý một gói tin SOS **đến** — điểm kiểm soát chống tấn công.
@@ -78,10 +109,7 @@ class SosService {
     final DateTime now = receiveTime ?? DateTime.now();
 
     // (1) Chống phát lại — trước khi giải mã.
-    final ReplayVerdict verdict = _replayGuard.evaluate(
-      encryptedPayload,
-      now: now,
-    );
+    final verdict = _replayGuard.checkFreshness(encryptedPayload, now: now);
     if (verdict != ReplayVerdict.accepted) {
       throw ReplayAttackException(verdict);
     }
@@ -90,7 +118,9 @@ class SosService {
     final EncryptedPayload wire = EncryptedPayload.fromTransportBytes(
       base64Decode(encryptedPayload.encryptedEvent),
     );
-    final Uint8List keyBytes = Uint8List.fromList(await sharedKey.extractBytes());
+    final Uint8List keyBytes = Uint8List.fromList(
+      await sharedKey.extractBytes(),
+    );
     final String plaintext = await _crypto.decryptTextMessage(wire, keyBytes);
     final Object? decoded = jsonDecode(plaintext);
     if (decoded is! Map<String, dynamic>) {
@@ -100,16 +130,17 @@ class SosService {
 
     // (3) Đối chiếu timestamp đã xác thực (nằm trong ciphertext) với thời
     // điểm nhận — không tin `sentAt` trên wire.
-    if (now.difference(event.timestamp) > _replayGuard.maxAge) {
+    if (now.difference(event.timestamp) > _replayGuard.maxAge ||
+        event.timestamp.difference(now) > _replayGuard.maxClockSkew) {
       throw const ReplayAttackException(ReplayVerdict.expired);
     }
 
-    // Giải mã toạ độ để bên nhận hiển thị / kích hoạt cảnh báo.
-    final Map<String, dynamic> location =
-        await _crypto.decryptLocationPayload(
+    // Decrypt location and validate all authenticated payload content before committing.
+    final Map<String, dynamic> location = await _crypto.decryptLocationPayload(
       encryptedBase64: encryptedPayload.encryptedLocation,
       key: sharedKey,
     );
+    _replayGuard.commit(encryptedPayload.nonceBase64, now: now);
 
     return event.copyWith(
       lat: (location['lat'] as num?)?.toDouble() ?? event.lat,

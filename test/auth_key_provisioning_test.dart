@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
+import 'package:sos_safe_family/data/services/key_backup_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
+
+import 'helper/fake_backend_client.dart';
 
 /// Bộ lưu trữ giả lập trong bộ nhớ để kiểm thử Key Provisioning không cần thiết bị thật.
 class FakeSecureStorageService extends SecureStorageService {
@@ -42,12 +45,15 @@ void main() {
   group('M8 Key Provisioning & Android Keystore integration tests', () {
     late CryptoService cryptoService;
     late FakeSecureStorageService fakeStorage;
+    late FakeBackendStore store;
     late AuthService authService;
 
     setUp(() {
       cryptoService = CryptoService();
       fakeStorage = FakeSecureStorageService();
+      store = FakeBackendStore();
       authService = AuthService(
+        apiClient: store.clientFor(uid: 'google_user_test_123'),
         cryptoService: cryptoService,
         secureStorage: fakeStorage,
       );
@@ -59,44 +65,39 @@ void main() {
       const displayName = 'Phạm Văn Tùng';
       const email = 'tung@example.com';
 
-      // Ban đầu trong Keystore chưa có khóa
       expect(await fakeStorage.getUserPrivateKey(uid), isNull);
       expect(await fakeStorage.getUserPublicKey(uid), isNull);
 
-      // Kích hoạt Provisioning
       final profile = await authService.provisionOrLoadUserKeys(
         uid: uid,
         displayName: displayName,
         email: email,
       );
 
-      // Kiểm tra thông tin hồ sơ
       expect(profile.uid, equals(uid));
       expect(profile.displayName, equals(displayName));
       expect(profile.email, equals(email));
       expect(profile.isKeystoreProtected, isFalse);
 
-      // Kiểm tra định dạng khóa X25519
       expect(profile.publicKeyB64, isNotEmpty);
       final pubBytes = base64Decode(profile.publicKeyB64);
-      expect(pubBytes.length, equals(32)); // Chuẩn X25519 là 32 byte
+      expect(pubBytes.length, equals(32));
 
-      // Khóa private đã được lưu trong Keystore
       final savedPrivB64 = await fakeStorage.getUserPrivateKey(uid);
       expect(savedPrivB64, isNotNull);
       final privBytes = base64Decode(savedPrivB64!);
       expect(privBytes.length, equals(32));
 
-      // Vân tay khóa công khai chuẩn 8 cụm hex (ví dụ: AA:BB:CC:DD:EE:FF:00:11)
-      expect(profile.publicKeyFingerprint, matches(r'^([0-9A-F]{2}:){7}[0-9A-F]{2}$'));
+      expect(
+        profile.publicKeyFingerprint,
+        matches(r'^([0-9A-F]{2}:){7}[0-9A-F]{2}$'),
+      );
     });
 
-    test(
-        'Tái sử dụng khóa X25519 đã có trong Keystore ở lần đăng nhập tiếp theo (Idempotent)',
+    test('Tái sử dụng khóa X25519 đã có trong Keystore ở lần đăng nhập tiếp theo (Idempotent)',
         () async {
       const uid = 'google_user_returning_456';
 
-      // Đăng nhập lần 1: sinh khóa mới
       final profile1 = await authService.provisionOrLoadUserKeys(
         uid: uid,
         displayName: 'Người Dùng Cũ',
@@ -107,14 +108,12 @@ void main() {
       final firstPub = profile1.publicKeyB64;
       final firstFingerprint = profile1.publicKeyFingerprint;
 
-      // Đăng nhập lần 2: nạp lại khóa từ Keystore
       final profile2 = await authService.provisionOrLoadUserKeys(
         uid: uid,
         displayName: 'Người Dùng Cũ (Đổi tên)',
         email: 'returning@example.com',
       );
 
-      // Khóa và vân tay phải hoàn toàn trùng khớp với lần 1, không được sinh lại
       expect(profile2.publicKeyB64, equals(firstPub));
       expect(profile2.publicKeyFingerprint, equals(firstFingerprint));
       expect(await fakeStorage.getUserPrivateKey(uid), equals(firstPriv));
@@ -122,7 +121,6 @@ void main() {
 
     test('X25519 Key Agreement (ECDH) giữa 2 người dùng tạo ra cùng Shared Secret',
         () async {
-      // User A (Alice)
       final profileA = await authService.provisionOrLoadUserKeys(
         uid: 'user_alice',
         displayName: 'Alice',
@@ -134,7 +132,6 @@ void main() {
         publicKeyB64: profileA.publicKeyB64,
       );
 
-      // User B (Bob)
       final profileB = await authService.provisionOrLoadUserKeys(
         uid: 'user_bob',
         displayName: 'Bob',
@@ -146,21 +143,20 @@ void main() {
         publicKeyB64: profileB.publicKeyB64,
       );
 
-      // Alice tính shared key với Bob's public key
-      final bobPublicKey = await cryptoService.importPublicKey(profileB.publicKeyB64);
+      final bobPublicKey =
+          await cryptoService.importPublicKey(profileB.publicKeyB64);
       final secretA = await cryptoService.deriveSharedKey(
         myKeyPair: keyPairA,
         theirPublicKey: bobPublicKey,
       );
 
-      // Bob tính shared key với Alice's public key
-      final alicePublicKey = await cryptoService.importPublicKey(profileA.publicKeyB64);
+      final alicePublicKey =
+          await cryptoService.importPublicKey(profileA.publicKeyB64);
       final secretB = await cryptoService.deriveSharedKey(
         myKeyPair: keyPairB,
         theirPublicKey: alicePublicKey,
       );
 
-      // Hai khóa bí mật dẫn xuất phải giống hệt nhau
       final bytesA = await secretA.extractBytes();
       final bytesB = await secretB.extractBytes();
       expect(bytesA, equals(bytesB));
@@ -189,8 +185,154 @@ void main() {
     });
 
     test('config mặc định trên Android phải có encryptedSharedPreferences: true', () {
-      expect(SecureStorageService.androidOptions.encryptedSharedPreferences, isTrue);
-      expect(SecureStorageService.androidOptions.aesGcmMasterKeys, contains('sos_master_key'));
+      expect(
+        SecureStorageService.androidOptions.encryptedSharedPreferences,
+        isTrue,
+      );
+      expect(
+        SecureStorageService.androidOptions.aesGcmMasterKeys,
+        contains('sos_master_key'),
+      );
+    });
+
+    test('Thiết bị mới đăng nhập: Nếu đã có Public Key và Backup trên cloud -> needsKeyRecovery = true, không tự ý ghi đè public key', () async {
+      const uid = 'user_cross_device_1';
+      const passphrase = 'MySecretPassphrase123';
+      final sharedStore = FakeBackendStore();
+      final api = sharedStore.clientFor(uid: uid, email: 'userA@family.vn');
+
+      final storageDeviceA = FakeSecureStorageService();
+      final authServiceDeviceA = AuthService(
+        apiClient: api,
+        cryptoService: cryptoService,
+        secureStorage: storageDeviceA,
+      );
+
+      final profileA = await authServiceDeviceA.provisionOrLoadUserKeys(
+        uid: uid,
+        displayName: 'User Device A',
+        email: 'userA@family.vn',
+      );
+      expect(await storageDeviceA.getUserPrivateKey(uid), isNotNull);
+      final pubA = profileA.publicKeyB64;
+
+      final backupServiceA = KeyBackupService(
+        apiClient: api,
+        secureStorage: storageDeviceA,
+        cryptoService: cryptoService,
+      );
+      await backupServiceA.createBackup(uid: uid, passphrase: passphrase);
+
+      final storageDeviceB = FakeSecureStorageService();
+      final authServiceDeviceB = AuthService(
+        apiClient: api,
+        cryptoService: cryptoService,
+        secureStorage: storageDeviceB,
+      );
+
+      final profileB = await authServiceDeviceB.provisionOrLoadUserKeys(
+        uid: uid,
+        displayName: 'User Device B',
+        email: 'userA@family.vn',
+      );
+
+      expect(profileB.needsKeyRecovery, isTrue);
+      expect(profileB.hasRemoteBackup, isTrue);
+      expect(profileB.hasUnrecoverableHistory, isFalse);
+      expect(profileB.publicKeyB64, equals(pubA));
+      expect(await storageDeviceB.getUserPrivateKey(uid), isNull);
+
+      expect(sharedStore.users[uid]!['publicKey'], equals(pubA));
+    });
+
+    test('Thiết bị mới khôi phục thành công bằng mật mã -> cập nhật hồ sơ, needsKeyRecovery = false, private key nạp vào Keystore', () async {
+      const uid = 'user_cross_device_2';
+      const passphrase = 'MySecretPassphrase456';
+      final sharedStore = FakeBackendStore();
+      final api = sharedStore.clientFor(uid: uid, email: 'user2@family.vn');
+
+      final storageDeviceA = FakeSecureStorageService();
+      final authServiceDeviceA = AuthService(
+        apiClient: api,
+        cryptoService: cryptoService,
+        secureStorage: storageDeviceA,
+      );
+
+      final profileA = await authServiceDeviceA.provisionOrLoadUserKeys(
+        uid: uid,
+        displayName: 'User 2',
+        email: 'user2@family.vn',
+      );
+      final privA = await storageDeviceA.getUserPrivateKey(uid);
+
+      final backupServiceA = KeyBackupService(
+        apiClient: api,
+        secureStorage: storageDeviceA,
+        cryptoService: cryptoService,
+      );
+      await backupServiceA.createBackup(uid: uid, passphrase: passphrase);
+
+      final storageDeviceB = FakeSecureStorageService();
+      final authServiceDeviceB = AuthService(
+        apiClient: api,
+        cryptoService: cryptoService,
+        secureStorage: storageDeviceB,
+      );
+
+      await authServiceDeviceB.provisionOrLoadUserKeys(
+        uid: uid,
+        displayName: 'User 2',
+        email: 'user2@family.vn',
+      );
+
+      final restoredProfile =
+          await authServiceDeviceB.restoreUserKeyWithPassphrase(
+        passphrase: passphrase,
+      );
+
+      expect(restoredProfile.needsKeyRecovery, isFalse);
+      expect(restoredProfile.hasUnrecoverableHistory, isFalse);
+      expect(restoredProfile.publicKeyB64, equals(profileA.publicKeyB64));
+
+      final privB = await storageDeviceB.getUserPrivateKey(uid);
+      expect(privB, equals(privA));
+    });
+
+    test('Thiết bị mới không có bản sao lưu trên cloud -> hasUnrecoverableHistory = true, sinh khóa mới', () async {
+      const uid = 'user_cross_device_no_backup';
+      final sharedStore = FakeBackendStore();
+      final api = sharedStore.clientFor(uid: uid, email: 'nobackup@family.vn');
+
+      final storageDeviceA = FakeSecureStorageService();
+      final authServiceDeviceA = AuthService(
+        apiClient: api,
+        cryptoService: cryptoService,
+        secureStorage: storageDeviceA,
+      );
+
+      await authServiceDeviceA.provisionOrLoadUserKeys(
+        uid: uid,
+        displayName: 'User No Backup',
+        email: 'nobackup@family.vn',
+      );
+
+      final storageDeviceB = FakeSecureStorageService();
+      final authServiceDeviceB = AuthService(
+        apiClient: api,
+        cryptoService: cryptoService,
+        secureStorage: storageDeviceB,
+      );
+
+      final profileB = await authServiceDeviceB.provisionOrLoadUserKeys(
+        uid: uid,
+        displayName: 'User No Backup',
+        email: 'nobackup@family.vn',
+      );
+
+      expect(profileB.needsKeyRecovery, isFalse);
+      expect(profileB.hasRemoteBackup, isFalse);
+      expect(profileB.hasUnrecoverableHistory, isTrue);
+      expect(await storageDeviceB.getUserPrivateKey(uid), isNotNull);
     });
   });
 }

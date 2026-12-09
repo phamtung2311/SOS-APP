@@ -5,6 +5,7 @@ import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
+import 'helper/firebase_live_gate.dart';
 
 class _InMemoryStorage extends SecureStorageService {
   final Map<String, String> _mem = {};
@@ -127,5 +128,7 @@ void main() {
       expect(find.textContaining('room=$expectedRoom'), findsOneWidget);
       expect(find.textContaining('kind=uid'), findsOneWidget);
     },
+    // testWidgets ở version Flutter này chỉ nhận skip: bool (không nhận reason).
+    skip: !kFirebaseLive,
   );
 }

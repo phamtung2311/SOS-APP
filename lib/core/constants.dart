@@ -43,4 +43,12 @@ class AppConstants {
   static const int maxLoginAttempts = 5;
   static const Duration loginLockout = Duration(minutes: 15);
   static const int maxShareCodeAttempts = 5;
+
+  // ---- Navigation tabs (4 tabs + center SOS button) ----
+  static const List<String> navTabs = [
+    'Tin nhắn',
+    'Danh bạ',
+    'Bản đồ',
+    'Cá nhân',
+  ];
 }

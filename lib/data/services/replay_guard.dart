@@ -1,5 +1,6 @@
 import 'package:sos_safe_family/core/constants.dart';
 import 'package:sos_safe_family/data/models/encrypted_sos_payload.dart';
+import 'package:sos_safe_family/data/services/crypto_service.dart';
 
 /// Kết quả kiểm tra chống phát lại (replay) cho một gói tin đã nhận.
 enum ReplayVerdict {
@@ -27,10 +28,16 @@ enum ReplayVerdict {
 /// Nonce được ghi nhớ trong RAM và tự động bị quên sau [maxAge] để bộ nhớ
 /// không phình vô hạn.
 class ReplayGuard {
-  ReplayGuard({this.maxAge = AppConstants.sosExpiresAfter});
+  ReplayGuard({
+    this.maxAge = AppConstants.sosExpiresAfter,
+    this.maxClockSkew = const Duration(minutes: 5),
+  });
 
   /// Tuổi tối đa được chấp nhận của một gói tin.
   final Duration maxAge;
+
+  /// Độ lệch đồng hồ tối đa về tương lai được chấp nhận (chống bypass replay bằng timestamp tương lai).
+  final Duration maxClockSkew;
 
   /// Nonce Registry — tập nonce đã được chấp nhận.
   final Set<String> _seenNonces = <String>{};
@@ -46,39 +53,52 @@ class ReplayGuard {
   ///
   /// [now] dùng cho việc kiểm thử theo thời gian giả lập; mặc định là thời
   /// điểm hiện tại.
-  ReplayVerdict evaluate(
-    EncryptedSosPayload payload, {
-    DateTime? now,
-  }) {
-    final DateTime current = now ?? DateTime.now();
-    final String nonce = payload.nonceBase64;
+  ReplayVerdict checkFreshness(dynamic payload, {DateTime? now}) {
+    final current = now ?? DateTime.now();
+    final String nonce;
+    DateTime? sentAt;
 
-    // Gói tin thiếu nonce hợp lệ -> không thể xác thực -> từ chối.
-    if (nonce.isEmpty) {
+    if (payload is EncryptedSosPayload) {
+      nonce = payload.nonceBase64;
+      sentAt = payload.sentAt ?? _authenticTimestamp(payload);
+    } else if (payload is EncryptedPayload) {
+      nonce = payload.nonceBase64;
+    } else if (payload is String) {
+      nonce = payload;
+    } else {
+      try {
+        nonce = (payload as dynamic).nonceBase64 as String;
+      } catch (_) {
+        return ReplayVerdict.expired;
+      }
+    }
+
+    if (nonce.isEmpty) return ReplayVerdict.expired;
+    if (_seenNonces.contains(nonce)) return ReplayVerdict.duplicateNonce;
+    if (sentAt != null &&
+        (sentAt.difference(current) > maxClockSkew ||
+            current.difference(sentAt) > maxAge)) {
       return ReplayVerdict.expired;
     }
-
-    // (1) Nonce đã từng thấy -> bản ghi lại (replay).
-    if (_seenNonces.contains(nonce)) {
-      return ReplayVerdict.duplicateNonce;
-    }
-
-    // (2) Gói tin quá cũ -> hết hạn.
-    //
-    // `sentAt` trên wire là metadata không mã hóa nên không đáng tin tuyệt đối;
-    // timestamp đã xác thực nằm trong ciphertext sẽ được đối chiếu thêm ở
-    // bước giải mã. Khi không có mốc thời gian nào đáng tin, bỏ qua bước này
-    // (gói tin vẫn bị chặn bởi kiểm tra timestamp đã xác thực).
-    final DateTime? sentAt = payload.sentAt ?? _authenticTimestamp(payload);
-    if (sentAt != null && current.difference(sentAt) > maxAge) {
-      return ReplayVerdict.expired;
-    }
-
-    _seenNonces.add(nonce);
-    _seenAt[nonce] = current;
-    _prune(current);
-
     return ReplayVerdict.accepted;
+  }
+
+  void commit(String nonceBase64, {DateTime? now}) {
+    if (nonceBase64.isEmpty) return;
+    final current = now ?? DateTime.now();
+    _seenNonces.add(nonceBase64);
+    _seenAt[nonceBase64] = current;
+    _prune(current);
+  }
+
+  /// Backward-compatible evaluation that commits only accepted packets.
+  ReplayVerdict evaluate(EncryptedSosPayload payload, {DateTime? now}) {
+    final DateTime current = now ?? DateTime.now();
+    final verdict = checkFreshness(payload, now: current);
+    if (verdict == ReplayVerdict.accepted) {
+      commit(payload.nonceBase64, now: current);
+    }
+    return verdict;
   }
 
   /// Đánh giá một gói tin bằng nonce & timestamp thô (API cấp thấp).
@@ -91,7 +111,8 @@ class ReplayGuard {
   }) {
     final DateTime current = now ?? DateTime.now();
 
-    if (current.difference(timestamp) > maxAge) {
+    if (timestamp.difference(current) > maxClockSkew ||
+        current.difference(timestamp) > maxAge) {
       return ReplayVerdict.expired;
     }
 
@@ -146,10 +167,10 @@ class ReplayAttackException implements Exception {
 
   /// Thông điệp mô tả lý do, dùng để ghi vào nhật ký kiểm toán.
   String get reason => switch (verdict) {
-        ReplayVerdict.expired => 'gói tin quá hạn',
-        ReplayVerdict.duplicateNonce => 'nonce trùng (gói tin bị phát lại)',
-        ReplayVerdict.accepted => 'không xác định',
-      };
+    ReplayVerdict.expired => 'gói tin quá hạn',
+    ReplayVerdict.duplicateNonce => 'nonce trùng (gói tin bị phát lại)',
+    ReplayVerdict.accepted => 'không xác định',
+  };
 
   @override
   String toString() => 'ReplayAttackException: gói tin bị từ chối ($reason)';

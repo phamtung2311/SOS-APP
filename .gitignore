@@ -46,6 +46,7 @@ app.*.map.json
 /android/build/
 .kotlin/
 android/.kotlin/
+.backup_stub_old/
 
 # Widget Preview related
 .widget_preview/

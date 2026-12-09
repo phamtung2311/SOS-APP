@@ -38,6 +38,9 @@ class SosEvent {
     required this.timestamp,
     this.status = SosStatus.active,
     this.resolvedAt,
+    this.hasAudio = false,
+    this.audioDurationSec,
+    this.audioMimeType,
   });
 
   /// Mã định danh sự kiện SOS.
@@ -67,13 +70,22 @@ class SosEvent {
   /// Thời điểm người dùng xác nhận an toàn (chỉ có khi [status] là resolved).
   final DateTime? resolvedAt;
 
+  /// Sự kiện SOS có đính kèm đoạn ghi âm khẩn cấp đã mã hóa E2EE hay không.
+  final bool hasAudio;
+
+  /// Thời lượng đoạn ghi âm (giây), mặc định tối đa 15 giây.
+  final int? audioDurationSec;
+
+  /// Định dạng âm thanh (ví dụ `audio/mp4`).
+  final String? audioMimeType;
+
   bool get isActive => status == SosStatus.active;
   bool get isResolved => status == SosStatus.resolved;
 
   /// Đóng gói sự kiện thành payload JSON để mã hóa.
   ///
   /// Khóa: `sosId`, `senderName`, `lat`, `lng`, `isMocked`, `batteryLevel` (tùy chọn),
-  /// `timestamp`, `status`.
+  /// `timestamp`, `status`, `hasAudio`, `audioDurationSec`, `audioMimeType`.
   Map<String, dynamic> toJson() => {
         'sosId': sosId,
         'senderName': senderName,
@@ -85,6 +97,9 @@ class SosEvent {
         'status': status.wireName,
         if (resolvedAt != null)
           'resolvedAt': resolvedAt!.millisecondsSinceEpoch,
+        if (hasAudio) 'hasAudio': true,
+        if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+        if (audioMimeType != null) 'audioMimeType': audioMimeType,
       };
 
   factory SosEvent.fromJson(Map<String, dynamic> json) {
@@ -104,6 +119,9 @@ class SosEvent {
           : DateTime.fromMillisecondsSinceEpoch(
               (json['resolvedAt'] as num).toInt(),
             ),
+      hasAudio: json['hasAudio'] as bool? ?? false,
+      audioDurationSec: (json['audioDurationSec'] as num?)?.toInt(),
+      audioMimeType: json['audioMimeType'] as String?,
     );
   }
 
@@ -128,6 +146,9 @@ class SosEvent {
     DateTime? timestamp,
     SosStatus? status,
     DateTime? resolvedAt,
+    bool? hasAudio,
+    int? audioDurationSec,
+    String? audioMimeType,
   }) {
     return SosEvent(
       sosId: sosId ?? this.sosId,
@@ -139,6 +160,9 @@ class SosEvent {
       timestamp: timestamp ?? this.timestamp,
       status: status ?? this.status,
       resolvedAt: resolvedAt ?? this.resolvedAt,
+      hasAudio: hasAudio ?? this.hasAudio,
+      audioDurationSec: audioDurationSec ?? this.audioDurationSec,
+      audioMimeType: audioMimeType ?? this.audioMimeType,
     );
   }
 

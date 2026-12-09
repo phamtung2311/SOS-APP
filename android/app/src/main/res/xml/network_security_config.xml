@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cấu hình Bảo mật Mạng & Ghim Chứng Chỉ (Network Security Config)
+  Đề tài: Ứng dụng SOS & An toàn gia đình (Nhóm 17 - ATBM)
+
+  Nguyên tắc:
+  1. Mặc định cấm toàn bộ lưu lượng HTTP không mã hóa (cleartextTrafficPermitted="false").
+  2. Chỉ tin cậy chứng chỉ hệ thống (system CA) — chặn CA do người dùng cài (MITM proxy).
+  3. Ghim chứng chỉ (Certificate Pinning SHA-256 SPKI) cho các dịch vụ Firebase/Google
+     và máy chủ backend HTTPS kèm backup pin để xoay vòng khóa an toàn.
+  4. Chỉ mở ngoại lệ cleartext cho địa chỉ loopback/emulator/LAN nội bộ phục vụ demo cục bộ.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Ghim chứng chỉ cho Firebase Auth & Google APIs (GTS Root R1 + GlobalSign Root backup) -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">googleapis.com</domain>
+        <domain includeSubdomains="true">firebaseapp.com</domain>
+        <pin-set expiration="2028-12-31">
+            <!-- Google Trust Services Root R1 -->
+            <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>
+            <!-- GlobalSign Root CA (Backup Pin) -->
+            <pin digest="SHA-256">K87oWBWM9UZfyddvDfoxL+8lpNyoUB2ptGtn0fv6G2Q=</pin>
+        </pin-set>
+    </domain-config>
+
+    <!-- Ghim chứng chỉ cho Backend HTTPS production (ISRG Root X1 + GTS Root R1 backup) -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">sos-api.atbm.vn</domain>
+        <pin-set expiration="2028-12-31">
+            <!-- Let's Encrypt ISRG Root X1 -->
+            <pin digest="SHA-256">C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</pin>
+            <!-- Google Trust Services Root R1 (Backup Pin) -->
+            <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>
+        </pin-set>
+    </domain-config>
+
+    <!-- Ngoại lệ hẹp chỉ cho máy chủ dev/demo cục bộ (adb reverse / Android Emulator / LAN) -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">192.168.0.102</domain>
+    </domain-config>
+</network-security-config>

@@ -1,5 +1,7 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
+import 'package:sos_safe_family/data/services/secure_storage_service.dart';
 
 void main() {
   group('CryptoService offline security', () {
@@ -130,6 +132,30 @@ void main() {
       }
 
       expect(ciphertexts.toSet().length, 100);
+    });
+
+    test('OOB fingerprint verification detects peer public key changes', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final crypto = CryptoService();
+      final storage = SecureStorageService();
+
+      final bobPair1 = await crypto.generateKeyPairX25519();
+      final bobPub1 = await crypto.exportPublicKey(bobPair1);
+      final fp1 = await crypto.getPublicKeyFingerprint(bobPub1);
+
+      final bobPair2 = await crypto.generateKeyPairX25519();
+      final bobPub2 = await crypto.exportPublicKey(bobPair2);
+      final fp2 = await crypto.getPublicKeyFingerprint(bobPub2);
+
+      // Chưa đối chiếu OOB -> false
+      expect(await storage.isPeerFingerprintVerified('uid_bob', fp1), isFalse);
+
+      // Sau khi đối chiếu OOB -> true
+      await storage.saveVerifiedPeerFingerprint('uid_bob', fp1);
+      expect(await storage.isPeerFingerprintVerified('uid_bob', fp1), isTrue);
+
+      // Nếu khóa công khai bị thay đổi -> fingerprint mới không khớp -> false
+      expect(await storage.isPeerFingerprintVerified('uid_bob', fp2), isFalse);
     });
   });
 }

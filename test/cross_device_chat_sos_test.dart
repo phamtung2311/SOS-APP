@@ -3,6 +3,7 @@ import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
+import 'helper/firebase_live_gate.dart';
 
 class FakeSecureStorageService extends SecureStorageService {
   final Map<String, String> _memory = {};
@@ -302,5 +303,5 @@ void main() {
       expect(bobState.isMySos, isFalse);
       expect(bobState.activeSos?.sosId, equals(eventA.sosId));
     });
-  });
+  }, skip: kFirebaseLiveSkip);
 }

@@ -5,6 +5,7 @@ import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
+import 'helper/firebase_live_gate.dart';
 
 class FakeSecureStorageService extends SecureStorageService {
   final Map<String, String> _memory = {};
@@ -307,5 +308,5 @@ void main() {
       expect(decryptedGeo.lat, equals(lat));
       expect(decryptedGeo.lng, equals(lng));
     });
-  });
+  }, skip: kFirebaseLiveSkip);
 }

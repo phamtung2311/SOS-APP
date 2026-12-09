@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:sos_safe_family/data/services/backend_api_client.dart';
 
-/// Dịch vụ tích hợp thông báo đẩy Firebase Cloud Messaging (FCM)
-/// cho nhận cảnh báo khẩn cấp và Geofence ngay cả khi ứng dụng đang chạy nền.
+/// Dịch vụ nhận thông báo đẩy FCM; token được lưu vào bảng `user_fcm_tokens` trên MySQL Backend.
 class PushService {
   final FirebaseMessaging? _customFcm;
-  final FirebaseFirestore? _customFirestore;
+  final BackendApiClient _apiClient;
 
   StreamSubscription<RemoteMessage>? _messageSub;
   StreamSubscription<String>? _tokenRefreshSub;
@@ -17,14 +16,12 @@ class PushService {
 
   PushService({
     FirebaseMessaging? firebaseMessaging,
-    FirebaseFirestore? firestore,
+    BackendApiClient? apiClient,
   })  : _customFcm = firebaseMessaging,
-        _customFirestore = firestore;
+        _apiClient = apiClient ?? HttpBackendApiClient.shared;
 
   FirebaseMessaging get _fcm => _customFcm ?? FirebaseMessaging.instance;
-  FirebaseFirestore get _firestore => _customFirestore ?? FirebaseFirestore.instance;
 
-  /// Yêu cầu quyền và thiết lập các listeners cho FCM.
   Future<void> initialize({
     required String? currentUserUid,
     void Function(RemoteMessage message)? onForegroundMessage,
@@ -35,26 +32,30 @@ class PushService {
         badge: true,
         sound: true,
       );
-      debugPrint('[PushService] User permission status: ${settings.authorizationStatus}');
+      debugPrint(
+        '[PushService] User permission status: ${settings.authorizationStatus}',
+      );
 
       // ignore: deprecated_member_use
       _fcmToken = await _fcm.getToken();
       if (_fcmToken != null && currentUserUid != null) {
-        await saveTokenToFirestore(currentUserUid, _fcmToken!);
+        await saveTokenToBackend(currentUserUid, _fcmToken!);
       }
 
-      _tokenRefreshSub?.cancel();
+      await _tokenRefreshSub?.cancel();
       // ignore: deprecated_member_use
       _tokenRefreshSub = _fcm.onTokenRefresh.listen((newToken) async {
         _fcmToken = newToken;
         if (currentUserUid != null) {
-          await saveTokenToFirestore(currentUserUid, newToken);
+          await saveTokenToBackend(currentUserUid, newToken);
         }
       });
 
-      _messageSub?.cancel();
+      await _messageSub?.cancel();
       _messageSub = FirebaseMessaging.onMessage.listen((message) {
-        debugPrint('[PushService] Received foreground message: ${message.messageId}');
+        debugPrint(
+          '[PushService] Received foreground message: ${message.messageId}',
+        );
         onForegroundMessage?.call(message);
       });
     } catch (e) {
@@ -62,13 +63,12 @@ class PushService {
     }
   }
 
-  /// Cập nhật token FCM của thiết bị vào document `users/{uid}`
-  Future<void> saveTokenToFirestore(String uid, String token) async {
+  /// Lưu FCM token của thiết bị vào bảng `user_fcm_tokens` (owner-only trên Backend).
+  Future<void> saveTokenToBackend(String uid, String token) async {
     try {
-      await _firestore.collection('users').doc(uid).set({
+      await _apiClient.put('/api/users/me/fcm-token', <String, dynamic>{
         'fcmToken': token,
-        'fcmUpdatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      });
     } catch (e) {
       debugPrint('[PushService] Save token failed: $e');
     }

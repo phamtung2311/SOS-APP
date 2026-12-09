@@ -78,6 +78,13 @@ class CryptoService {
     return _x25519.newKeyPair();
   }
 
+  /// Sinh cặp khóa X25519 cố định (deterministic) cho tài khoản demo `demo_m1..demo_m50`
+  /// khớp 100% với khóa công khai đã seed trong PostgreSQL.
+  Future<SimpleKeyPair> generateDeterministicDemoKeyPair(String uid) async {
+    final hash = await sha256Hash('sos_safe_family_demo_x25519_v1:$uid');
+    return _x25519.newKeyPairFromSeed(hash.bytes);
+  }
+
   Future<String> exportPublicKey(SimpleKeyPair keyPair) async {
     final publicKey = await keyPair.extractPublicKey();
     return base64Encode(publicKey.bytes);
@@ -101,6 +108,30 @@ class CryptoService {
       publicKey: SimplePublicKey(pubBytes, type: KeyPairType.x25519),
       type: KeyPairType.x25519,
     );
+  }
+
+  /// Dẫn xuất Khóa công khai X25519 từ Khóa riêng X25519 (32 byte Base64).
+  Future<String> derivePublicKeyFromPrivateKey(String privateKeyB64) async {
+    final privBytes = base64Decode(privateKeyB64);
+    if (privBytes.length != 32) {
+      throw const FormatException('Invalid X25519 private key length (must be 32 bytes).');
+    }
+    final keyPair = await _x25519.newKeyPairFromSeed(privBytes);
+    final publicKey = await keyPair.extractPublicKey();
+    return base64Encode(publicKey.bytes);
+  }
+
+  /// Kiểm tra tính khớp nhau về mặt mật mã giữa Khóa riêng và Khóa công khai X25519.
+  Future<bool> verifyKeyPairMatch({
+    required String privateKeyB64,
+    required String publicKeyB64,
+  }) async {
+    try {
+      final derivedPubB64 = await derivePublicKeyFromPrivateKey(privateKeyB64);
+      return derivedPubB64 == publicKeyB64;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Tính mã vân tay an toàn SHA-256 (Security Fingerprint) của Khóa công khai.
@@ -188,11 +219,13 @@ class CryptoService {
     required double lat,
     required double lng,
     required SecretKey key,
+    Map<String, dynamic>? extra,
   }) async {
-    final payload = {
+    final payload = <String, dynamic>{
       'lat': lat,
       'lng': lng,
       'timestamp': DateTime.now().millisecondsSinceEpoch,
+      if (extra != null) ...extra,
     };
 
     final plaintext = utf8.encode(jsonEncode(payload));
