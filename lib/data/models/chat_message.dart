@@ -217,14 +217,14 @@ class ChatMessage {
     final rawCreatedAt = data['createdAt'];
     DateTime timestamp;
     if (rawCreatedAt is DateTime) {
-      timestamp = rawCreatedAt;
+      timestamp = rawCreatedAt.toLocal();
     } else if (rawCreatedAt is String) {
-      timestamp = DateTime.tryParse(rawCreatedAt) ?? DateTime.now();
+      timestamp = (DateTime.tryParse(rawCreatedAt) ?? DateTime.now()).toLocal();
     } else if (rawCreatedAt is int) {
-      timestamp = DateTime.fromMillisecondsSinceEpoch(rawCreatedAt);
+      timestamp = DateTime.fromMillisecondsSinceEpoch(rawCreatedAt).toLocal();
     } else if (rawCreatedAt != null) {
       try {
-        timestamp = (rawCreatedAt as dynamic).toDate() as DateTime;
+        timestamp = ((rawCreatedAt as dynamic).toDate() as DateTime).toLocal();
       } catch (_) {
         timestamp = DateTime.now();
       }

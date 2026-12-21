@@ -21,6 +21,7 @@ class SafeZonePickerResult {
     required this.zoneType,
     required this.center,
     required this.radiusKm,
+    this.maxOutsideMinutes = 0,
     this.targetUid,
   });
 
@@ -28,6 +29,7 @@ class SafeZonePickerResult {
   final String zoneType; // 'home' | 'school' | 'custom'
   final LatLng center;
   final double radiusKm;
+  final int maxOutsideMinutes;
   final String? targetUid;
 }
 
@@ -43,6 +45,7 @@ Future<SafeZonePickerResult?> showSafeZonePickerSheet({
   String initialName = '',
   String initialZoneType = 'home',
   double initialRadiusKm = 0.3,
+  int initialMaxOutsideMinutes = 5,
 }) {
   return showModalBottomSheet<SafeZonePickerResult>(
     context: context,
@@ -62,6 +65,7 @@ Future<SafeZonePickerResult?> showSafeZonePickerSheet({
       initialName: initialName,
       initialZoneType: initialZoneType,
       initialRadiusKm: initialRadiusKm,
+      initialMaxOutsideMinutes: initialMaxOutsideMinutes,
     ),
   );
 }
@@ -77,6 +81,7 @@ class _SafeZonePickerSheet extends StatefulWidget {
     required this.initialName,
     required this.initialZoneType,
     required this.initialRadiusKm,
+    required this.initialMaxOutsideMinutes,
   });
 
   final String targetName;
@@ -88,6 +93,7 @@ class _SafeZonePickerSheet extends StatefulWidget {
   final String initialName;
   final String initialZoneType;
   final double initialRadiusKm;
+  final int initialMaxOutsideMinutes;
 
   @override
   State<_SafeZonePickerSheet> createState() => _SafeZonePickerSheetState();
@@ -99,6 +105,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
   late String _zoneType;
   late LatLng _center;
   late double _radiusKm;
+  late int _maxOutsideMinutes;
   String? _selectedTargetUid;
 
   @override
@@ -107,6 +114,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
     _zoneType = widget.initialZoneType;
     _center = widget.initialCenter;
     _radiusKm = widget.initialRadiusKm.clamp(0.1, 30.0);
+    _maxOutsideMinutes = widget.initialMaxOutsideMinutes.clamp(0, 1440);
     _selectedTargetUid =
         widget.initialTargetUid ??
         (widget.targetOptions != null && widget.targetOptions!.isNotEmpty
@@ -485,6 +493,57 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE5E5EA)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Thời gian ngoài vùng trước khi báo:',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            Text(
+                              _maxOutsideMinutes == 0
+                                  ? 'Ngay lập tức'
+                                  : '$_maxOutsideMinutes phút',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14.5,
+                                color: Color(0xFFFF9500),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [0, 1, 3, 5, 10, 15, 30].map((mins) {
+                            final selected = _maxOutsideMinutes == mins;
+                            return ChoiceChip(
+                              label: Text(mins == 0 ? 'Ngay' : '${mins}p'),
+                              selected: selected,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) =>
+                                  setState(() => _maxOutsideMinutes = mins),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -521,6 +580,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                         zoneType: _zoneType,
                         center: _center,
                         radiusKm: _radiusKm,
+                        maxOutsideMinutes: _maxOutsideMinutes,
                         targetUid: _selectedTargetUid,
                       ),
                     );

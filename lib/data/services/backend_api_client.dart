@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/services/certificate_pinning_service.dart';
@@ -48,6 +49,9 @@ extension BackendApiClientExtensions on BackendApiClient {
     'accept': accept,
   });
 
+  Future<Map<String, dynamic>> revokeGuardian(String targetUid) =>
+      post('/api/users/circle/$targetUid/guardian-revoke', {});
+
   Future<Map<String, dynamic>> listSafeZones() => get('/api/geofences/zones');
 
   Future<Map<String, dynamic>> saveSafeZone({
@@ -57,6 +61,7 @@ extension BackendApiClientExtensions on BackendApiClient {
     required double radiusKm,
     String zoneType = 'custom',
     int cooldownMinutes = 5,
+    int maxOutsideMinutes = 0,
     bool isActive = true,
     String? zoneId,
   }) => post('/api/geofences/zones', {
@@ -67,6 +72,7 @@ extension BackendApiClientExtensions on BackendApiClient {
     'encryptedZone': encryptedZone,
     'radiusKm': radiusKm,
     'cooldownMinutes': cooldownMinutes,
+    'maxOutsideMinutes': maxOutsideMinutes,
     'isActive': isActive,
   });
 
@@ -77,6 +83,7 @@ extension BackendApiClientExtensions on BackendApiClient {
     String? encryptedZone,
     double? radiusKm,
     int? cooldownMinutes,
+    int? maxOutsideMinutes,
     bool? isActive,
   }) => patch('/api/geofences/zones/$zoneId', {
     'zoneName': ?zoneName,
@@ -84,6 +91,7 @@ extension BackendApiClientExtensions on BackendApiClient {
     'encryptedZone': ?encryptedZone,
     'radiusKm': ?radiusKm,
     'cooldownMinutes': ?cooldownMinutes,
+    'maxOutsideMinutes': ?maxOutsideMinutes,
     'isActive': ?isActive,
   });
 
@@ -108,6 +116,10 @@ class ConflictException extends BackendApiException {
 
 class NotFoundException extends BackendApiException {
   const NotFoundException(super.statusCode, super.message, {super.code});
+}
+
+class AccountLockedException extends BackendApiException {
+  const AccountLockedException(super.statusCode, super.message, {super.code});
 }
 
 class HttpBackendApiClient implements BackendApiClient {
@@ -144,6 +156,7 @@ class HttpBackendApiClient implements BackendApiClient {
   final String? _explicitBaseUrl;
   final Duration timeout;
   String? _demoToken;
+  void Function(String message)? onAccountLocked;
 
   String get _effectiveBaseUrl =>
       _explicitBaseUrl ?? BackendConfig.apiBaseUrl;
@@ -156,6 +169,10 @@ class HttpBackendApiClient implements BackendApiClient {
   bool get hasDemoToken => _demoToken != null;
 
   void setDemoToken(String? token) {
+    if (kReleaseMode) {
+      _demoToken = null;
+      return;
+    }
     _demoToken = (token == null || token.trim().isEmpty) ? null : token.trim();
   }
 
@@ -170,10 +187,16 @@ class HttpBackendApiClient implements BackendApiClient {
 
   Future<Map<String, String>> _headers({bool refresh = false}) async {
     String? token;
-    try {
-      token = await _safeAuth?.currentUser?.getIdToken(refresh);
-    } catch (_) {
-      token = null;
+    final user = _safeAuth?.currentUser;
+    if (user != null) {
+      try {
+        token = await user
+            .getIdToken(refresh)
+            .timeout(const Duration(seconds: 6));
+      } catch (e) {
+        debugPrint('[BackendApiClient] getIdToken(refresh=$refresh) failed: $e');
+        token = null;
+      }
     }
     if (token == null || token.isEmpty) {
       token = _demoToken;
@@ -256,6 +279,7 @@ class HttpBackendApiClient implements BackendApiClient {
   ]) async {
     var response = await _request(method, path, body);
     if (response.statusCode == 401 && _safeAuth?.currentUser != null) {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
       response = await _request(method, path, body, true);
     }
 
@@ -269,6 +293,10 @@ class HttpBackendApiClient implements BackendApiClient {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final message = '${map['message'] ?? 'Request failed'}';
       final code = map['error']?.toString();
+      if (response.statusCode == 403 && code == 'ACCOUNT_LOCKED') {
+        onAccountLocked?.call(message);
+        throw AccountLockedException(response.statusCode, message, code: code);
+      }
       if (response.statusCode == 409) {
         throw ConflictException(response.statusCode, message, code: code);
       }

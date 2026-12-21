@@ -1,12 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
+import { ensureFirebaseAdmin } from '../src/middleware/auth.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
+import { createFcmService } from '../src/services/fcmService.js';
 
 const TOKENS = {
   'token-alice': { uid: 'AliceUid00000000000001', email: 'alice@example.com' },
   'token-bob': { uid: 'BobUid0000000000000002', email: 'bob@example.com' },
+  'token-charlie': { uid: 'CharlieUid000000000004', email: 'charlie@example.com' },
   'token-eve': { uid: 'EveUid0000000000000003', email: 'eve@example.com' },
 };
 
@@ -16,8 +23,8 @@ const tokenVerifier = async (token) => {
   return user;
 };
 
-function setupApp({ enableRateLimit = true, sosRateLimitOptions } = {}) {
-  const repos = createMemoryRepositories();
+function setupApp({ enableRateLimit = true, sosRateLimitOptions, fcmService, repos: customRepos } = {}) {
+  const repos = customRepos ?? createMemoryRepositories();
   const emitted = [];
   const realtime = {
     emitToUsers(uids, event, payload) {
@@ -29,6 +36,7 @@ function setupApp({ enableRateLimit = true, sosRateLimitOptions } = {}) {
   const app = createApp({
     repos,
     realtime,
+    fcmService,
     tokenVerifier,
     enableRateLimit,
     sosRateLimitOptions,
@@ -194,4 +202,294 @@ test('SOS encrypted audio attachment enforces sender-only write and circle-only 
         e.payload.encryptedAudio === 'base64-aes256gcm-audio-blob',
     ),
   );
+});
+
+test('POST /api/sos-events dispatches Zero-Knowledge FCM multicast excluding sender and non-circle tokens', async () => {
+  const multicastPayloads = [];
+  const fcmService = createFcmService({
+    messagingFactory: () => ({
+      async sendEachForMulticast(payload) {
+        multicastPayloads.push(payload);
+        return { successCount: payload.tokens.length, failureCount: 0 };
+      },
+    }),
+  });
+
+  const { app, repos, emitted } = setupApp({
+    enableRateLimit: false,
+    fcmService,
+  });
+
+  await repos.users.upsertProfile('AliceUid00000000000001', {
+    email: 'alice@example.com',
+    displayName: 'Alice',
+  });
+  await repos.users.upsertProfile('BobUid0000000000000002', {
+    email: 'bob@example.com',
+    displayName: 'Bob',
+  });
+  await repos.users.upsertProfile('CharlieUid000000000004', {
+    email: 'charlie@example.com',
+    displayName: 'Charlie',
+  });
+  await repos.users.upsertProfile('EveUid0000000000000003', {
+    email: 'eve@example.com',
+    displayName: 'Eve',
+  });
+
+  await repos.users.addCircleMember(
+    'AliceUid00000000000001',
+    'BobUid0000000000000002',
+    { bidirectional: true },
+  );
+  await repos.users.addCircleMember(
+    'AliceUid00000000000001',
+    'CharlieUid000000000004',
+    { bidirectional: true },
+  );
+
+  await repos.users.saveFcmToken('AliceUid00000000000001', 'fcm-token-alice');
+  await repos.users.saveFcmToken('BobUid0000000000000002', 'fcm-token-bob');
+  await repos.users.saveFcmToken('CharlieUid000000000004', 'fcm-token-charlie');
+  await repos.users.saveFcmToken('EveUid0000000000000003', 'fcm-token-eve');
+
+  const res = await request(app)
+    .post('/api/sos-events')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      sosId: 'sos-fcm-1',
+      senderName: 'Alice',
+      encryptedEvent: 'cipher-evt-fcm',
+      encryptedLocation: 'cipher-loc-fcm',
+      nonce: 'nonce-fcm-1',
+    });
+
+  assert.equal(res.status, 201);
+  assert.equal(multicastPayloads.length, 1);
+
+  const sent = multicastPayloads[0];
+  assert.deepEqual(sent.tokens.sort(), ['fcm-token-bob', 'fcm-token-charlie']);
+  assert.ok(!sent.tokens.includes('fcm-token-alice'));
+  assert.ok(!sent.tokens.includes('fcm-token-eve'));
+
+  assert.equal(sent.notification.title, '🚨 CẢNH BÁO KHẨN CẤP SOS');
+  assert.equal(sent.notification.body, 'Alice vừa phát tín hiệu SOS!');
+  assert.deepEqual(sent.data, {
+    type: 'sos',
+    sosId: 'sos-fcm-1',
+    senderUid: 'AliceUid00000000000001',
+    senderName: 'Alice',
+    status: 'active',
+  });
+  assert.deepEqual(sent.android, { priority: 'high' });
+
+  // Zero-Knowledge invariant: no plaintext lat/lng anywhere in FCM payload
+  const serialized = JSON.stringify(sent).toLowerCase();
+  assert.ok(!serialized.includes('"lat"'));
+  assert.ok(!serialized.includes('"lng"'));
+  assert.ok(!serialized.includes('latitude'));
+  assert.ok(!serialized.includes('longitude'));
+
+  assert.ok(
+    emitted.some(
+      (e) => e.target === 'user:BobUid0000000000000002' && e.event === 'sos:updated',
+    ),
+  );
+});
+
+test('FCM service deduplicates tokens and excludes sender rows defensively', async () => {
+  const multicastPayloads = [];
+  const fcmService = createFcmService({
+    messagingFactory: () => ({
+      async sendEachForMulticast(payload) {
+        multicastPayloads.push(payload);
+        return { successCount: payload.tokens.length, failureCount: 0 };
+      },
+    }),
+  });
+
+  const baseRepos = createMemoryRepositories();
+  // Simulate a repository returning sender row + duplicate tokens
+  baseRepos.users.listCircleMemberUids = async () => [
+    'AliceUid00000000000001',
+    'BobUid0000000000000002',
+  ];
+  baseRepos.users.getFcmTokensByUids = async () => [
+    { uid: 'AliceUid00000000000001', fcmToken: 'fcm-token-alice' },
+    { uid: 'BobUid0000000000000002', fcmToken: 'fcm-token-bob' },
+    { uid: 'CharlieUid000000000004', fcmToken: 'fcm-token-bob' },
+    { uid: 'EmptyUid', fcmToken: '   ' },
+  ];
+
+  const { app } = setupApp({
+    enableRateLimit: false,
+    fcmService,
+    repos: baseRepos,
+  });
+
+  const res = await request(app)
+    .post('/api/sos-events')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      sosId: 'sos-fcm-dedupe-1',
+      senderName: 'Alice',
+      encryptedEvent: 'cipher-evt',
+      encryptedLocation: 'cipher-loc',
+      nonce: 'nonce-fcm-dedupe-1',
+    });
+
+  assert.equal(res.status, 201);
+  assert.equal(multicastPayloads.length, 1);
+  assert.deepEqual(multicastPayloads[0].tokens, ['fcm-token-bob']);
+});
+
+test('POST /api/sos-events succeeds gracefully when Firebase Admin is not configured or messaging throws', async () => {
+  // 1. Unconfigured Firebase Admin (default fcmService without messagingFactory)
+  const unconfiguredService = createFcmService();
+  const skipResult = await unconfiguredService.sendSosNotification({
+    tokens: ['fcm-token-bob'],
+    event: { sosId: 'sos-skip-unit', senderName: 'Alice', status: 'active' },
+    senderUid: 'AliceUid00000000000001',
+  });
+  assert.deepEqual(skipResult, {
+    sent: 0,
+    skipped: true,
+    reason: 'firebase_admin_not_configured',
+  });
+
+  const { app: appUnconfigured, repos: reposUnconfigured } = setupApp({
+    enableRateLimit: false,
+    fcmService: unconfiguredService,
+  });
+  await reposUnconfigured.users.addCircleMember(
+    'AliceUid00000000000001',
+    'BobUid0000000000000002',
+    { bidirectional: true },
+  );
+  await reposUnconfigured.users.saveFcmToken('BobUid0000000000000002', 'fcm-token-bob');
+
+  const resUnconfigured = await request(appUnconfigured)
+    .post('/api/sos-events')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      sosId: 'sos-fcm-unconfigured',
+      senderName: 'Alice',
+      encryptedEvent: 'cipher-evt',
+      encryptedLocation: 'cipher-loc',
+      nonce: 'nonce-fcm-unconfigured',
+    });
+  assert.equal(resUnconfigured.status, 201);
+
+  // 2. Messaging throws an error at send time
+  const failingService = createFcmService({
+    messagingFactory: () => ({
+      async sendEachForMulticast() {
+        throw new Error('FCM upstream outage');
+      },
+    }),
+  });
+  const { app: appFailing, repos: reposFailing, emitted } = setupApp({
+    enableRateLimit: false,
+    fcmService: failingService,
+  });
+  await reposFailing.users.addCircleMember(
+    'AliceUid00000000000001',
+    'BobUid0000000000000002',
+    { bidirectional: true },
+  );
+  await reposFailing.users.saveFcmToken('BobUid0000000000000002', 'fcm-token-bob');
+
+  const resFailing = await request(appFailing)
+    .post('/api/sos-events')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      sosId: 'sos-fcm-fail',
+      senderName: 'Alice',
+      encryptedEvent: 'cipher-evt',
+      encryptedLocation: 'cipher-loc',
+      nonce: 'nonce-fcm-fail',
+    });
+  assert.equal(resFailing.status, 201);
+  assert.ok(
+    emitted.some(
+      (e) => e.target === 'user:BobUid0000000000000002' && e.event === 'sos:updated',
+    ),
+  );
+});
+
+test('POST /api/sos-events remains compatible with minimal mock repo lacking getFcmTokensByUids', async () => {
+  const repos = createMemoryRepositories();
+  delete repos.users.getFcmTokensByUids;
+  await repos.users.addCircleMember(
+    'AliceUid00000000000001',
+    'BobUid0000000000000002',
+    { bidirectional: true },
+  );
+
+  const { app } = setupApp({
+    enableRateLimit: false,
+    repos,
+  });
+
+  const res = await request(app)
+    .post('/api/sos-events')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      sosId: 'sos-minimal-repo',
+      encryptedEvent: 'cipher-evt',
+      encryptedLocation: 'cipher-loc',
+      nonce: 'nonce-minimal-repo',
+    });
+  assert.equal(res.status, 201);
+});
+
+test('ensureFirebaseAdmin handles malformed service account JSON without throwing', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sos-sa-test-'));
+  const badJsonPath = path.join(tmpDir, 'bad-service-account.json');
+  fs.writeFileSync(badJsonPath, '{not-valid-json', 'utf8');
+
+  const prev = process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
+  process.env.FIREBASE_SERVICE_ACCOUNT_PATH = badJsonPath;
+  try {
+    assert.equal(ensureFirebaseAdmin(), false);
+  } finally {
+    if (prev === undefined) {
+      delete process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
+    } else {
+      process.env.FIREBASE_SERVICE_ACCOUNT_PATH = prev;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('postgresRepositories.users.getFcmTokensByUids queries parameterized ANY($1)', async () => {
+  const queries = [];
+  const mockDb = {
+    async ping() {
+      return true;
+    },
+    async query(sql, params) {
+      queries.push({ sql, params });
+      return [
+        { uid: 'BobUid', fcm_token: 'tok-bob' },
+        { uid: 'CharlieUid', fcm_token: 'tok-charlie' },
+      ];
+    },
+    async withTransaction(fn) {
+      return fn(mockDb);
+    },
+  };
+
+  const pgRepos = createPostgresRepositories(mockDb);
+  assert.deepEqual(await pgRepos.users.getFcmTokensByUids([]), []);
+  assert.equal(queries.length, 0);
+
+  const rows = await pgRepos.users.getFcmTokensByUids(['BobUid', 'CharlieUid', 'BobUid']);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0].sql, /SELECT uid, fcm_token FROM user_fcm_tokens WHERE uid = ANY\(\$1\)/i);
+  assert.deepEqual(queries[0].params, [['BobUid', 'CharlieUid']]);
+  assert.deepEqual(rows, [
+    { uid: 'BobUid', fcmToken: 'tok-bob' },
+    { uid: 'CharlieUid', fcmToken: 'tok-charlie' },
+  ]);
 });

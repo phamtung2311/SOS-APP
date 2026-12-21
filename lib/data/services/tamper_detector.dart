@@ -1,12 +1,13 @@
 import 'package:geolocator/geolocator.dart';
 import 'package:sos_safe_family/data/services/native_security_service.dart';
 
-/// Kết quả kiểm tra toàn vẹn thiết bị.
+/// Kết quả kiểm tra toàn vẹn thiết bị (kết hợp RASP native & chống giả mạo GPS).
 class TamperReport {
   const TamperReport({
     required this.isRooted,
     required this.isMockLocation,
     required this.isScreenCaptureProtected,
+    this.integrityReport,
   });
 
   /// Thiết bị đã root hay chưa.
@@ -18,10 +19,21 @@ class TamperReport {
   /// Cờ `FLAG_SECURE` đang bật (chống chụp/quay màn hình).
   final bool isScreenCaptureProtected;
 
+  /// Chi tiết báo cáo RASP từ tầng native (Frida, Debugger, APK Tampered, Emulator...).
+  final DeviceIntegrityReport? integrityReport;
+
+  bool get isFridaDetected => integrityReport?.frida ?? false;
+  bool get isDebuggerAttached => integrityReport?.debugger ?? false;
+  bool get isApkTampered => integrityReport?.tampered ?? false;
+  bool get isEmulator => integrityReport?.emulator ?? false;
+
   /// Thiết bị có đáng tin cậy hay không.
-  ///
-  /// Chỉ bị coi là không đáng tin khi phát hiện root hoặc GPS giả lập.
-  bool get isTrusted => !isRooted && !isMockLocation;
+  bool get isTrusted =>
+      !isRooted &&
+      !isMockLocation &&
+      !isFridaDetected &&
+      !isDebuggerAttached &&
+      !isApkTampered;
 
   /// Tóm tắt ngắn gọn để hiển thị trên UI.
   String get rootLabel =>
@@ -34,25 +46,36 @@ class TamperReport {
       : 'Chưa bảo vệ (FLAG_SECURE tắt)';
 }
 
-/// Phát hiện các dấu hiệu can thiệp: root, GPS giả lập và trạng thái chống
-/// chụp màn hình.
+/// Phát hiện các dấu hiệu can thiệp: root, RASP (Frida/Debugger/Tamper), GPS giả lập
+/// và trạng thái chống chụp màn hình.
 class TamperDetector {
-  TamperDetector({NativeSecurityService? nativeService})
-      : _native = nativeService ?? const NativeSecurityService();
+  TamperDetector({
+    NativeSecurityService? nativeService,
+    this.onFakeGpsDetected,
+  }) : _native = nativeService ?? const NativeSecurityService();
 
   final NativeSecurityService _native;
 
+  /// Hook telemetry khi phát hiện GPS giả lập (`isMocked == true`).
+  void Function()? onFakeGpsDetected;
+
   /// Vị trí GPS hiện tại có phải mock hay không.
-  ///
-  /// `Position.isMocked` do Android cung cấp — bật khi ứng dụng giả lập vị trí
-  /// qua Developer Options hoặc app giả định vị.
   bool isMockLocation(Position position) {
-    return position.isMocked;
+    if (position.isMocked) {
+      onFakeGpsDetected?.call();
+      return true;
+    }
+    return false;
   }
 
   /// Kiểm tra thiết bị đã root hay không (gọi xuống native).
   Future<bool> checkRoot() async {
     return _native.checkDeviceIntegrity();
+  }
+
+  /// Kiểm tra đầy đủ RASP từ tầng native.
+  Future<DeviceIntegrityReport> checkIntegrityReport() async {
+    return _native.checkDeviceIntegrityReport();
   }
 
   /// Bật/tắt chống chụp màn hình (native `FLAG_SECURE`).
@@ -61,20 +84,21 @@ class TamperDetector {
   }
 
   /// Thu thập toàn bộ trạng thái toàn vẹn thiết bị.
-  ///
-  /// [position] có thể là `null` nếu chưa có GPS — khi đó phần GPS được coi là
-  /// an toàn (chưa có bằng chứng giả lập).
   Future<TamperReport> inspect({
     Position? position,
     bool screenCaptureProtected = true,
   }) async {
-    final bool rooted = await checkRoot();
+    final DeviceIntegrityReport integrity =
+        await _native.checkDeviceIntegrityReport();
+    // Giữ tương thích với các mock chỉ override `checkDeviceIntegrity()`.
+    final bool rooted = integrity.rooted || await checkRoot();
     final bool mocked = position != null && isMockLocation(position);
 
     return TamperReport(
       isRooted: rooted,
       isMockLocation: mocked,
       isScreenCaptureProtected: screenCaptureProtected,
+      integrityReport: integrity,
     );
   }
 }

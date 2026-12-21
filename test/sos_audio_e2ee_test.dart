@@ -1,8 +1,8 @@
-import 'dart:typed_data';
-
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sos_safe_family/core/app_state.dart';
+import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
 import 'package:sos_safe_family/data/services/sos_audio_service.dart';
 import 'package:sos_safe_family/data/services/sos_service.dart';
@@ -17,6 +17,16 @@ class _FakeAudioHardware implements SosAudioHardwareBackend {
   bool recording = false;
   Uint8List? lastPlayedBytes;
   int stopPlaybackCalls = 0;
+  VoidCallback? onPlaybackCompleted;
+
+  @override
+  void setOnPlaybackCompleted(VoidCallback? callback) {
+    onPlaybackCompleted = callback;
+  }
+
+  void simulatePlaybackCompleted() {
+    onPlaybackCompleted?.call();
+  }
 
   @override
   Future<bool> startRecording({required int maxSeconds}) async {
@@ -141,6 +151,132 @@ void main() {
 
       await receiverState.stopIncomingSosAudio();
       expect(fakeHw.stopPlaybackCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('native playback completion callback resets isPlayingSosAudio and notifies listeners', () async {
+      final rawAudio = Uint8List.fromList(<int>[11, 22, 33, 44, 55]);
+      final fakeHw = _FakeAudioHardware(fakeRecordedBytes: rawAudio);
+      final audioService = SosAudioService(backend: fakeHw);
+      final localDb = EncryptedLocalDbService(
+        backend: InMemoryEncryptedDbBackend(),
+        fixedKeyForTesting: Uint8List.fromList(List<int>.filled(32, 12)),
+      );
+      final receiverState = AppState(
+        sosAudioService: audioService,
+        encryptedLocalDb: localDb,
+      );
+
+      final sessionKey = Uint8List.fromList(List<int>.generate(32, (i) => i + 5));
+      final payload = await SosService().encryptEvent(
+        event: SosEvent(
+          sosId: 'sos-audio-complete-1',
+          senderName: 'Tùng Gửi',
+          lat: 21.0285,
+          lng: 105.8542,
+          isMocked: false,
+          timestamp: DateTime.now(),
+        ),
+        key: sessionKey,
+        audioBytes: rawAudio,
+        audioDurationSec: 15,
+      );
+
+      await receiverState.receiveIncomingSos(
+        encryptedEventBase64: payload.encryptedEvent,
+        encryptedLocationBase64: payload.encryptedLocation,
+        key: sessionKey,
+        encryptedAudioBase64: payload.encryptedAudio,
+        audioDurationSec: payload.audioDurationSec,
+        audioMimeType: payload.audioMimeType,
+      );
+
+      int notifyCount = 0;
+      receiverState.addListener(() {
+        notifyCount++;
+      });
+
+      final played = await receiverState.playIncomingSosAudio();
+      expect(played, isTrue);
+      expect(audioService.isPlaying, isTrue);
+      expect(receiverState.isPlayingSosAudio, isTrue);
+      final countAfterPlay = notifyCount;
+
+      // Mô phỏng Android MediaPlayer.setOnCompletionListener gửi onSosAudioCompleted về Flutter.
+      fakeHw.simulatePlaybackCompleted();
+
+      expect(audioService.isPlaying, isFalse);
+      expect(receiverState.isPlayingSosAudio, isFalse);
+      expect(notifyCount, greaterThan(countAfterPlay));
+
+      receiverState.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeHw.onPlaybackCompleted, isNull);
+    });
+
+    test('overlapping AppState lifecycles preserve newer AppState onSosAudioCompleted handler', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('vn.atbm.sos/audio');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'playSosAudio') return true;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final localDb = EncryptedLocalDbService(
+        backend: InMemoryEncryptedDbBackend(),
+        fixedKeyForTesting: Uint8List.fromList(List<int>.filled(32, 19)),
+      );
+      final state1 = AppState(encryptedLocalDb: localDb);
+      final state2 = AppState(encryptedLocalDb: localDb);
+
+      final sessionKey = Uint8List.fromList(List<int>.generate(32, (i) => i + 7));
+      final rawAudio = Uint8List.fromList(<int>[9, 8, 7, 6, 5]);
+      final payload = await SosService().encryptEvent(
+        event: SosEvent(
+          sosId: 'sos-overlap-1',
+          senderName: 'Overlap Sender',
+          lat: 21.0285,
+          lng: 105.8542,
+          isMocked: false,
+          timestamp: DateTime.now(),
+        ),
+        key: sessionKey,
+        audioBytes: rawAudio,
+        audioDurationSec: 5,
+      );
+      await state2.receiveIncomingSos(
+        encryptedEventBase64: payload.encryptedEvent,
+        encryptedLocationBase64: payload.encryptedLocation,
+        key: sessionKey,
+        encryptedAudioBase64: payload.encryptedAudio,
+        audioDurationSec: payload.audioDurationSec,
+        audioMimeType: payload.audioMimeType,
+      );
+      expect(await state2.playIncomingSosAudio(), isTrue);
+      expect(state2.isPlayingSosAudio, isTrue);
+
+      // Disposing older state1 must NOT clear state2's MethodChannel handler.
+      state1.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      var notified = false;
+      state2.addListener(() => notified = true);
+
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('onSosAudioCompleted'),
+        ),
+        (_) {},
+      );
+
+      expect(state2.isPlayingSosAudio, isFalse);
+      expect(notified, isTrue);
+
+      state2.dispose();
+      await Future<void>.delayed(Duration.zero);
     });
   });
 }

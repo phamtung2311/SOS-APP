@@ -57,7 +57,9 @@ class _CallScreenState extends State<CallScreen> {
     if (!widget.isIncoming) {
       // Bên gọi (Caller): Đổ âm chuông chờ & phát khởi tạo WebRTC offer
       await _ringtoneService.playOutgoingDialTone();
+      if (_isDisposed || !mounted) return;
       await _webRtcService.startAsCaller(_session.callId);
+      if (_isDisposed || !mounted) return;
       _webRtcInitialized = true;
 
       // Hết 40s không ai bắt máy -> tự động dập máy
@@ -71,11 +73,14 @@ class _CallScreenState extends State<CallScreen> {
       if (_session.isLive) {
         // Đã bấm nhận (từ banner hoặc notification)
         await _ringtoneService.stop();
+        if (_isDisposed || !mounted) return;
         await _webRtcService.answerCall(_session.callId);
+        if (_isDisposed || !mounted) return;
         _webRtcInitialized = true;
       } else {
         // Đang rung/chuông chờ người dùng bấm nhận
         await _ringtoneService.playIncomingRingtone();
+        if (_isDisposed || !mounted) return;
       }
     }
   }
@@ -210,9 +215,13 @@ class _CallScreenState extends State<CallScreen> {
                 const SizedBox(height: 20),
                 _TopBar(session: session),
                 const Spacer(),
-                _AvatarBlock(session: session, isRinging: !isConnected),
+                _AvatarBlock(
+                  session: session,
+                  isIncoming: widget.isIncoming,
+                  isRinging: !isConnected,
+                ),
                 const SizedBox(height: 22),
-                _CallerName(session: session),
+                _CallerName(session: session, isIncoming: widget.isIncoming),
                 const SizedBox(height: 8),
                 _StatusLabel(session: session, isConnected: isConnected),
                 const SizedBox(height: 14),
@@ -270,9 +279,14 @@ class _TopBar extends StatelessWidget {
 
 /// Avatar lớn 110dp + hiệu ứng sóng âm lan tỏa nhẹ (AnimatedContainer).
 class _AvatarBlock extends StatefulWidget {
-  const _AvatarBlock({required this.session, required this.isRinging});
+  const _AvatarBlock({
+    required this.session,
+    required this.isIncoming,
+    required this.isRinging,
+  });
 
   final CallSession session;
+  final bool isIncoming;
   final bool isRinging;
 
   @override
@@ -300,8 +314,13 @@ class _AvatarBlockState extends State<_AvatarBlock>
 
   @override
   Widget build(BuildContext context) {
-    final photoUrl = widget.session.callerPhotoUrl;
-    final hasPhoto = photoUrl != null && photoUrl.isNotEmpty;
+    final peerPhotoUrl = widget.isIncoming
+        ? widget.session.callerPhotoUrl
+        : widget.session.receiverPhotoUrl;
+    final peerName = widget.isIncoming
+        ? widget.session.callerName
+        : widget.session.receiverName;
+    final hasPhoto = peerPhotoUrl != null && peerPhotoUrl.isNotEmpty;
 
     return SizedBox(
       width: 200,
@@ -352,14 +371,12 @@ class _AvatarBlockState extends State<_AvatarBlock>
               radius: 55,
               backgroundColor: const Color(0xFF1E293B),
               foregroundColor: Colors.white,
-              backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
+              backgroundImage: hasPhoto ? NetworkImage(peerPhotoUrl) : null,
               onBackgroundImageError: hasPhoto ? (e, s) {} : null,
               child: hasPhoto
                   ? null
                   : Text(
-                      widget.session.callerName.isNotEmpty
-                          ? widget.session.callerName.characters.first
-                          : '?',
+                      peerName.isNotEmpty ? peerName.characters.first : '?',
                       style: const TextStyle(
                         fontSize: 42,
                         fontWeight: FontWeight.w700,
@@ -376,14 +393,16 @@ class _AvatarBlockState extends State<_AvatarBlock>
 
 /// Tên hiển thị của đối phương.
 class _CallerName extends StatelessWidget {
-  const _CallerName({required this.session});
+  const _CallerName({required this.session, required this.isIncoming});
 
   final CallSession session;
+  final bool isIncoming;
 
   @override
   Widget build(BuildContext context) {
+    final peerName = isIncoming ? session.callerName : session.receiverName;
     return Text(
-      session.callerName.isEmpty ? 'Người dùng không xác định' : session.callerName,
+      peerName.isEmpty ? 'Người dùng không xác định' : peerName,
       textAlign: TextAlign.center,
       style: const TextStyle(
         color: Colors.white,
@@ -452,7 +471,7 @@ class _EncryptionBadge extends StatelessWidget {
       child: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('🔒', style: TextStyle(fontSize: 12)),
+          Icon(Icons.lock_rounded, size: 13, color: Color(0xFF34D399)),
           SizedBox(width: 6),
           Text(
             'Cuộc gọi mã hóa E2EE',
@@ -570,23 +589,29 @@ class _RoundButton extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          width: size,
-          height: size,
-          child: Material(
-            color: color,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: Icon(icon, color: Colors.white, size: size * 0.42),
+        Semantics(
+          button: true,
+          label: label,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Material(
+              color: color,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onTap,
+                child: Icon(icon, color: Colors.white, size: size * 0.42),
+              ),
             ),
           ),
         ),
         const SizedBox(height: 8),
-        Text(
-          label,
-          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+        ExcludeSemantics(
+          child: Text(
+            label,
+            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+          ),
         ),
       ],
     );

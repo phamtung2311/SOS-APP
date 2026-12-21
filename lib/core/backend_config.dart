@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode;
 import 'package:http/http.dart' as http;
 import 'package:sos_safe_family/data/services/pinned_http_client.dart';
 
@@ -8,6 +8,20 @@ class BackendConfig {
   const BackendConfig._();
 
   static const _envApiBaseUrl = String.fromEnvironment('API_BASE_URL');
+
+  /// Task 4.2: Cờ cho phép Demo Auth mặc định TẮT (`false`) theo nguyên tắc Fail-Closed.
+  /// Bản release (`kReleaseMode`) luôn cưỡng chế `false` kể cả khi truyền `--dart-define`.
+  static const bool _envAllowDemoAuth = bool.fromEnvironment(
+    'ALLOW_DEMO_AUTH',
+    defaultValue: false,
+  );
+  static const bool _envEnableDemoMode = bool.fromEnvironment(
+    'ENABLE_DEMO_MODE',
+    defaultValue: false,
+  );
+
+  static bool get allowDemoAuth =>
+      !kReleaseMode && (_envAllowDemoAuth || _envEnableDemoMode);
 
   static const List<String> _nativeCandidates = <String>[
     'http://127.0.0.1:3001',

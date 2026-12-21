@@ -18,8 +18,8 @@ void main() {
 
     test('Zero Barrier: Bản đồ & SOS luôn mở khẩn cấp mà không bị chặn',
         () async {
-      // Mặc định tính năng khoá nhạy cảm bật
-      expect(appState.sensitiveDataLockEnabled, isTrue);
+      // Mặc định không bật khóa app bằng mã PIN/sinh trắc học
+      expect(appState.sensitiveDataLockEnabled, isFalse);
 
       // Trạng thái SOS ban đầu chưa kích hoạt
       expect(appState.isSosActive, isFalse);
@@ -41,12 +41,12 @@ void main() {
 
     test('Scoped Gate: Cho phép bật/tắt khoá nhạy cảm và cờ FLAG_SECURE',
         () async {
-      expect(appState.sensitiveDataLockEnabled, isTrue);
-      appState.setSensitiveDataLock(false);
       expect(appState.sensitiveDataLockEnabled, isFalse);
-
       appState.setSensitiveDataLock(true);
       expect(appState.sensitiveDataLockEnabled, isTrue);
+
+      appState.setSensitiveDataLock(false);
+      expect(appState.sensitiveDataLockEnabled, isFalse);
 
       expect(appState.flagSecureEnabled, isTrue);
       await appState.setFlagSecure(false);

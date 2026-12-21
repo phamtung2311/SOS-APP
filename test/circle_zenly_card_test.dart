@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
+import 'package:sos_safe_family/core/theme/app_colors.dart';
 
 import 'package:sos_safe_family/presentation/screens/contacts_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/location_sharing_banner.dart';
@@ -52,8 +53,8 @@ void main() {
 
   group('MemberZenlyCard — chip pin thông minh', () {
     test('màu chip pin theo ngưỡng: >50 xanh lá, >20 cam, <=20 đỏ', () {
-      expect(MemberZenlyCard.batteryColor(80), const Color(0xFF10B981));
-      expect(MemberZenlyCard.batteryColor(51), const Color(0xFF10B981));
+      expect(MemberZenlyCard.batteryColor(80), AppColors.emeraldGreen);
+      expect(MemberZenlyCard.batteryColor(51), AppColors.emeraldGreen);
       expect(MemberZenlyCard.batteryColor(30), const Color(0xFFF59E0B));
       expect(MemberZenlyCard.batteryColor(21), const Color(0xFFF59E0B));
       expect(MemberZenlyCard.batteryColor(20), const Color(0xFFEF4444));

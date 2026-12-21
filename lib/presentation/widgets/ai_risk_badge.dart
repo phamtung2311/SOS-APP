@@ -140,7 +140,7 @@ class _AiRiskBadgeState extends State<AiRiskBadge>
         borderRadius: BorderRadius.circular(20),
         child: Container(
           padding: widget.compact
-              ? const EdgeInsets.symmetric(horizontal: 8, vertical: 4)
+              ? const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5)
               : const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
             color: color.withValues(
@@ -159,23 +159,33 @@ class _AiRiskBadgeState extends State<AiRiskBadge>
             children: [
               Icon(_icon, size: widget.compact ? 13 : 15, color: color),
               const SizedBox(width: 4),
-              if (!widget.compact) ...[
-                Text(
-                  _label,
+              Text(
+                _label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: widget.compact ? 10.5 : 11,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.compact ? 5 : 6,
+                  vertical: 1,
+                ),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$scorePercent%',
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: widget.compact ? 9.5 : 10.5,
                     fontWeight: FontWeight.w800,
                     color: color,
                   ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              Text(
-                '$scorePercent%',
-                style: TextStyle(
-                  fontSize: widget.compact ? 10.5 : 11,
-                  fontWeight: FontWeight.w700,
-                  color: color,
                 ),
               ),
               if (!widget.compact) ...[
@@ -333,9 +343,21 @@ class _AiRiskDetailSheet extends StatelessWidget {
           if (assessment.contributingFactors.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 4),
-              child: Text(
-                '✅ Không phát hiện yếu tố bất thường. Thông số an toàn.',
-                style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.check_circle_rounded,
+                    size: 16,
+                    color: AppColors.safeGreen,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Không phát hiện yếu tố bất thường. Thông số an toàn.',
+                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                ],
               ),
             )
           else

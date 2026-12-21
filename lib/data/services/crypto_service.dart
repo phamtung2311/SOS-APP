@@ -3,6 +3,26 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
+
+/// Ngoại lệ Fail-Closed khi không thể thiết lập khóa phiên ECDH X25519
+/// (ví dụ thiếu khóa công khai X25519 của thành viên hoặc khóa riêng cục bộ).
+///
+/// Theo nguyên tắc ATBM chống Cryptographic Downgrade, ứng dụng tuyệt đối không
+/// tự hạ cấp sang khóa phòng yếu/cố định mà buộc dừng luồng mã hóa và thông báo UI.
+class MissingPeerPublicKeyException implements Exception {
+  const MissingPeerPublicKeyException({
+    this.peerUid,
+    this.message =
+        'Chưa đồng bộ được khóa bảo mật E2EE X25519 của thành viên. Vui lòng thử lại sau khi đồng bộ khóa.',
+  });
+
+  final String? peerUid;
+  final String message;
+
+  @override
+  String toString() => 'MissingPeerPublicKeyException(peerUid: $peerUid, $message)';
+}
 
 /// Dữ liệu mã hóa chuẩn (gồm ciphertext, nonce, mac) — dùng chung cho
 /// tin nhắn văn bản và dữ liệu nhị phân (ảnh).
@@ -171,10 +191,16 @@ class CryptoService {
     );
   }
 
-  /// Dẫn xuất khóa phiên 32-byte (AES-256) chuẩn cho một phòng chat định danh.
-  /// Đảm bảo hai bên cùng tham gia phòng chat đều tính ra đúng cùng một khóa phiên
-  /// để mã hóa và giải mã E2EE qua lại thành công.
+  /// [CHỈ DÙNG TRONG UNIT TEST] Khóa tĩnh theo roomId để đối chứng trong test bảo mật
+  /// rằng khóa E2EE X25519 thật hoàn toàn khác biệt.
+  /// Bản release cưỡng chế Fail-Closed (ném [UnsupportedError]).
+  @visibleForTesting
   Future<Uint8List> deriveRoomKey(String roomId) async {
+    if (kReleaseMode) {
+      throw UnsupportedError(
+        'deriveRoomKey is disabled in release builds (Fail-Closed E2EE)',
+      );
+    }
     final bytes = utf8.encode('sos_chat_room_key_salt_$roomId');
     final hash = await Sha256().hash(bytes);
     return Uint8List.fromList(hash.bytes);
@@ -225,7 +251,7 @@ class CryptoService {
       'lat': lat,
       'lng': lng,
       'timestamp': DateTime.now().millisecondsSinceEpoch,
-      if (extra != null) ...extra,
+      ...?extra,
     };
 
     final plaintext = utf8.encode(jsonEncode(payload));

@@ -4,9 +4,11 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
+import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/services/directions_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
@@ -20,6 +22,9 @@ const Key findMyHandleKey = Key('find_my_handle');
 const Key findMyTabMembersKey = Key('find_my_tab_members');
 const Key findMyTabGeofencesKey = Key('find_my_tab_geofences');
 const Key findMyTabJourneyKey = Key('find_my_tab_journey');
+const Key findMyQuickGuideButtonKey = Key('find_my_quick_guide_button');
+const Key findMyStartJourneyButtonKey = Key('find_my_start_journey_button');
+const Key findMyLookupTripCodeButtonKey = Key('find_my_lookup_trip_code_button');
 
 Key findMyMemberCardKey(String memberId) => Key('find_my_member_$memberId');
 Key findMyMemberLocateKey(String memberId) => Key('find_my_locate_$memberId');
@@ -30,6 +35,10 @@ Key findMyMemberCallKey(String memberId) => Key('find_my_call_$memberId');
 Key findMyGeofenceTileKey(String fenceId) => Key('find_my_geofence_$fenceId');
 Key findMyGeofenceSwitchKey(String fenceId) =>
     Key('find_my_geofence_switch_$fenceId');
+Key findMyGeofenceEditKey(String fenceId) =>
+    Key('find_my_geofence_edit_$fenceId');
+Key findMyGeofenceDeleteKey(String fenceId) =>
+    Key('find_my_geofence_delete_$fenceId');
 
 /// Bảng trượt Find My (Apple Maps & Zenly style) với hiệu ứng kính mờ glassmorphism.
 ///
@@ -76,16 +85,18 @@ class FindMyDraggableSheet extends StatefulWidget {
 }
 
 class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
-  static const List<double> _snapSizes = <double>[0.14, 0.48, 0.88];
+  static const List<double> _snapSizes = <double>[0.23, 0.54, 0.86];
 
   int _selectedTab = 0; // 0: Người thân, 1: Vùng an toàn, 2: Hành trình
   DraggableScrollableController? _internalController;
+  late double _currentExtent;
+  late final ValueNotifier<bool> _showTabsNotifier;
 
   int? _activePointer;
   VelocityTracker? _velocityTracker;
   double? _dragStartSize;
-  double _maxReachedSize = 0.14;
-  double _minReachedSize = 0.88;
+  double _maxReachedSize = 0.23;
+  double _minReachedSize = 0.86;
   bool _didDragSheet = false;
   Offset? _headerTapDownPos;
 
@@ -93,18 +104,59 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       widget.sheetController ??
       (_internalController ??= DraggableScrollableController());
 
+  double get _resolvedInitialChildSize =>
+      widget.initialChildSize ??
+      (widget.appState.isJourneyActive ? 0.54 : 0.23);
+
+  @override
+  void initState() {
+    super.initState();
+    _currentExtent = _resolvedInitialChildSize;
+    _showTabsNotifier = ValueNotifier<bool>(_currentExtent >= 0.30);
+    _effectiveController.addListener(_onControllerExtentChanged);
+  }
+
+  void _onControllerExtentChanged() {
+    if (!_effectiveController.isAttached) return;
+    _updateExtent(_effectiveController.size);
+  }
+
+  void _updateExtent(double extent) {
+    _currentExtent = extent;
+    final bool showTabs = _currentExtent >= 0.30;
+    if (_showTabsNotifier.value == showTabs) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _showTabsNotifier.value != showTabs) {
+          _showTabsNotifier.value = showTabs;
+        }
+      });
+    } else {
+      _showTabsNotifier.value = showTabs;
+    }
+  }
+
   @override
   void didUpdateWidget(covariant FindMyDraggableSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.sheetController != null && _internalController != null) {
-      _internalController!.dispose();
-      _internalController = null;
+    if (oldWidget.sheetController != widget.sheetController) {
+      oldWidget.sheetController?.removeListener(_onControllerExtentChanged);
+      if (widget.sheetController != null && _internalController != null) {
+        _internalController!.removeListener(_onControllerExtentChanged);
+        _internalController!.dispose();
+        _internalController = null;
+      }
+      _effectiveController.addListener(_onControllerExtentChanged);
     }
   }
 
   @override
   void dispose() {
+    widget.sheetController?.removeListener(_onControllerExtentChanged);
+    _internalController?.removeListener(_onControllerExtentChanged);
     _internalController?.dispose();
+    _showTabsNotifier.dispose();
     super.dispose();
   }
 
@@ -251,143 +303,160 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
   @override
   Widget build(BuildContext context) {
     final appState = widget.appState;
-    final acceptedMembers =
-        widget.members ??
-        appState.familyMembers
-            .where((m) => m.isAccepted && m.isSharing)
-            .toList();
-    final guardianZonesList = widget.appState.guardianSafeZones;
-    final geofencesList = widget.geofences ?? appState.geofences;
-    final totalZonesCount = geofencesList.length + guardianZonesList.length;
 
-    return DraggableScrollableSheet(
-      key: findMySheetKey,
-      controller: _effectiveController,
-      initialChildSize:
-          widget.initialChildSize ?? (appState.isJourneyActive ? 0.48 : 0.14),
-      minChildSize: 0.14,
-      maxChildSize: 0.88,
-      snap: true,
-      snapSizes: _snapSizes,
-      snapAnimationDuration: const Duration(milliseconds: 260),
-      builder: (context, scrollController) {
-        return RepaintBoundary(
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: _handlePointerDown,
-            onPointerMove: _handlePointerMove,
-            onPointerUp: (e) => _handlePointerUp(e, scrollController),
-            onPointerCancel: _handlePointerCancel,
-            child: Container(
-              decoration: const BoxDecoration(
-                color: Color(0xFAFFFFFF),
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(24),
-                ),
-                border: Border(
-                  top: BorderSide(color: Color(0xFFE2E8F0), width: 1.0),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Color(0x1A000000),
-                    blurRadius: 20,
-                    offset: Offset(0, -4),
-                  ),
-                ],
-              ),
-              clipBehavior: Clip.hardEdge,
-              child: ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(
-                  dragDevices: const {
-                    PointerDeviceKind.touch,
-                    PointerDeviceKind.mouse,
-                    PointerDeviceKind.trackpad,
-                    PointerDeviceKind.stylus,
-                    PointerDeviceKind.unknown,
-                  },
-                ),
-                child: ListView(
-                  controller: scrollController,
-                  physics: const ClampingScrollPhysics(),
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 96),
-                  children: [
-                    // 1 & 2. Drag handle + Peek Header: dùng Listener thay vì GestureDetector
-                    // để không tranh chấp GestureArena -> vuốt ăn ngay từ pixel đầu tiên (0px touch-slop).
-                    Listener(
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: (e) => _headerTapDownPos = e.position,
-                      onPointerUp: (e) {
-                        final downPos = _headerTapDownPos;
-                        _headerTapDownPos = null;
-                        if (downPos == null || _didDragSheet) return;
-                        if ((e.position - downPos).distance > 10.0) return;
-                        final ctrl = _effectiveController;
-                        if (!ctrl.isAttached) return;
-                        final double nextSize = ctrl.size < 0.30
-                            ? 0.48
-                            : (ctrl.size < 0.70 ? 0.88 : 0.14);
-                        ctrl.animateTo(
-                          nextSize,
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.easeOutCubic,
-                        );
-                      },
-                      onPointerCancel: (_) => _headerTapDownPos = null,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+    return NotificationListener<DraggableScrollableNotification>(
+      onNotification: (notification) {
+        _updateExtent(notification.extent);
+        return false;
+      },
+      child: DraggableScrollableSheet(
+        key: findMySheetKey,
+        controller: _effectiveController,
+        initialChildSize: _resolvedInitialChildSize,
+        minChildSize: 0.23,
+        maxChildSize: 0.86,
+        snap: true,
+        snapSizes: _snapSizes,
+        snapAnimationDuration: const Duration(milliseconds: 260),
+        builder: (context, scrollController) {
+          return AnimatedBuilder(
+            animation: appState,
+            builder: (context, _) {
+              final acceptedMembers =
+                  widget.members ??
+                  appState.familyMembers
+                      .where((m) => m.isAccepted && m.isSharing)
+                      .toList();
+              final guardianZonesList = appState.guardianSafeZones;
+              final geofencesList = widget.geofences ?? appState.geofences;
+              final totalZonesCount =
+                  geofencesList.length + guardianZonesList.length;
+
+              return RepaintBoundary(
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: _handlePointerDown,
+                  onPointerMove: _handlePointerMove,
+                  onPointerUp: (e) => _handlePointerUp(e, scrollController),
+                  onPointerCancel: _handlePointerCancel,
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(AppColors.sheetRadius),
+                      ),
+                      boxShadow: AppColors.dockShadow,
+                    ),
+                    clipBehavior: Clip.hardEdge,
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(
+                        dragDevices: const {
+                          PointerDeviceKind.touch,
+                          PointerDeviceKind.mouse,
+                          PointerDeviceKind.trackpad,
+                          PointerDeviceKind.stylus,
+                          PointerDeviceKind.unknown,
+                        },
+                      ),
+                      child: ListView(
+                        controller: scrollController,
+                        physics: const ClampingScrollPhysics(),
+                        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 112),
                         children: [
-                          Center(
-                            child: Container(
-                              key: findMyHandleKey,
-                              width: 38,
-                              height: 5,
-                              margin: const EdgeInsets.only(top: 4, bottom: 8),
-                              decoration: BoxDecoration(
-                                color: Colors.grey.shade400,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
+                          // 1 & 2. Drag handle + Peek Header: dùng Listener thay vì GestureDetector
+                          // để không tranh chấp GestureArena -> vuốt ăn ngay từ pixel đầu tiên (0px touch-slop).
+                          Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (e) => _headerTapDownPos = e.position,
+                            onPointerUp: (e) {
+                              final downPos = _headerTapDownPos;
+                              _headerTapDownPos = null;
+                              if (downPos == null || _didDragSheet) return;
+                              if ((e.position - downPos).distance > 10.0) return;
+                              final ctrl = _effectiveController;
+                              if (!ctrl.isAttached) return;
+                              final double nextSize = ctrl.size < 0.36
+                                  ? 0.54
+                                  : (ctrl.size < 0.72 ? 0.86 : 0.23);
+                              ctrl.animateTo(
+                                nextSize,
+                                duration: const Duration(milliseconds: 260),
+                                curve: Curves.easeOutCubic,
+                              );
+                            },
+                            onPointerCancel: (_) => _headerTapDownPos = null,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Center(
+                                  child: Container(
+                                    key: findMyHandleKey,
+                                    width: 36,
+                                    height: 4,
+                                    margin: const EdgeInsets.only(top: 4, bottom: 8),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFCBD5E1),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                ),
+                                _buildPeekHeader(acceptedMembers),
+                              ],
                             ),
                           ),
-                          _buildPeekHeader(acceptedMembers),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: _showTabsNotifier,
+                            builder: (context, showTabs, _) {
+                              if (!showTabs) {
+                                return const SizedBox.shrink();
+                              }
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const SizedBox(height: 12),
+
+                                  // 3. Segmented Tab Bar ("Người thân", "Vùng an toàn", "Hành trình")
+                                  _buildSegmentedTabs(
+                                    acceptedMembers.length,
+                                    totalZonesCount,
+                                    appState.isJourneyActive,
+                                  ),
+                                  const SizedBox(height: 12),
+
+                                  // 4. Nếu có hành trình đang kích hoạt -> Hero JourneyTrackerSheet
+                                  if (appState.isJourneyActive &&
+                                      appState.currentJourney != null) ...[
+                                    JourneyTrackerSheet(
+                                      journey: appState.currentJourney!,
+                                      onComplete: () => appState.completeJourney(),
+                                      onCancel: () => appState.cancelJourney(),
+                                    ),
+                                    const SizedBox(height: 12),
+                                  ],
+
+                                  // 5. Nội dung tab được chọn
+                                  if (_selectedTab == 0)
+                                    ..._buildMembersTab(acceptedMembers)
+                                  else if (_selectedTab == 1)
+                                    ..._buildGeofencesTab(geofencesList)
+                                  else
+                                    ..._buildJourneyTab(appState),
+                                ],
+                              );
+                            },
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 10),
-
-                    // 3. Segmented Tab Bar ("Người thân", "Vùng an toàn", "Hành trình")
-                    _buildSegmentedTabs(
-                      acceptedMembers.length,
-                      totalZonesCount,
-                      appState.isJourneyActive,
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 4. Nếu có hành trình đang kích hoạt -> Hero JourneyTrackerSheet
-                    if (appState.isJourneyActive &&
-                        appState.currentJourney != null) ...[
-                      JourneyTrackerSheet(
-                        journey: appState.currentJourney!,
-                        onComplete: () => appState.completeJourney(),
-                        onCancel: () => appState.cancelJourney(),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-
-                    // 5. Nội dung tab được chọn
-                    if (_selectedTab == 0)
-                      ..._buildMembersTab(acceptedMembers)
-                    else if (_selectedTab == 1)
-                      ..._buildGeofencesTab(geofencesList)
-                    else
-                      ..._buildJourneyTab(appState),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ),
-        );
-      },
+              );
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -398,11 +467,23 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       (m) => m.battery != null && m.battery! <= 20,
     );
 
+    final bool hasGeofenceExitAlert =
+        appState.lastGeofenceAlert != null &&
+        appState.lastGeofenceAlert!.isExit;
+
     String statusLabel = 'Tất cả an toàn';
     Color statusColor = AppColors.emeraldGreen;
     IconData statusIcon = Icons.shield_rounded;
 
-    if (appState.isJourneyActive) {
+    if (appState.isSosActive) {
+      statusLabel = 'Cảnh báo SOS';
+      statusColor = const Color(0xFFDC2626);
+      statusIcon = Icons.sos_rounded;
+    } else if (hasGeofenceExitAlert) {
+      statusLabel = 'Rời vùng an toàn';
+      statusColor = const Color(0xFFDC2626);
+      statusIcon = Icons.warning_amber_rounded;
+    } else if (appState.isJourneyActive) {
       statusLabel = 'Đang theo dõi lộ trình';
       statusColor = const Color(0xFF007AFF);
       statusIcon = Icons.directions_car_rounded;
@@ -447,38 +528,239 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
         ),
         const SizedBox(width: 8),
         Flexible(
-          child: Container(
+          child: StatusPill(
+            label: statusLabel,
+            icon: statusIcon,
+            foregroundColor: statusColor,
+            backgroundColor: statusColor.withValues(alpha: 0.12),
+            borderColor: statusColor.withValues(alpha: 0.25),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: statusColor.withValues(alpha: 0.25),
-                width: 1,
+            iconSize: 14,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Tooltip(
+          message: 'Hướng dẫn sử dụng Bản đồ gia đình',
+          child: Material(
+            color: const Color(0x14007AFF),
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: findMyQuickGuideButtonKey,
+              onTap: _showQuickGuideSheet,
+              customBorder: const CircleBorder(),
+              child: const SizedBox(
+                width: 30,
+                height: 30,
+                child: Icon(
+                  Icons.help_outline_rounded,
+                  size: 18,
+                  color: Color(0xFF007AFF),
+                ),
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(statusIcon, size: 14, color: statusColor),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    statusLabel,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: statusColor,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Mở bảng hướng dẫn nhanh các biểu tượng & chức năng trên màn hình Bản đồ.
+  void _showQuickGuideSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.82,
+        ),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 38,
+                height: 4.5,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD1D1D6),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF007AFF).withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.menu_book_rounded,
+                        color: Color(0xFF007AFF),
+                        size: 20,
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Hướng dẫn dùng Bản đồ gia đình',
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Giải thích nhanh các nút & chức năng an toàn',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+                  children: [
+                    _buildGuideItem(
+                      icon: Icons.groups_rounded,
+                      color: const Color(0xFF007AFF),
+                      title: 'Nút nhóm người (góc trên phải)',
+                      desc:
+                          'Thu phóng bản đồ để xem vị trí của toàn bộ thành viên gia đình cùng lúc.',
+                    ),
+                    _buildGuideItem(
+                      icon: Icons.near_me_rounded,
+                      color: const Color(0xFF007AFF),
+                      title: 'Nút mũi tên định vị (góc trên phải)',
+                      desc:
+                          'Cập nhật GPS thực tế của bạn và đồng bộ vị trí mới nhất của người thân.',
+                    ),
+                    _buildGuideItem(
+                      icon: Icons.notifications_outlined,
+                      color: const Color(0xFFEF6C00),
+                      title: 'Nút chuông thông báo',
+                      desc:
+                          'Xem lại nhật ký cảnh báo SOS, sự kiện ra/vào vùng an toàn và lời mời kết nối.',
+                    ),
+                    _buildGuideItem(
+                      icon: Icons.shield_rounded,
+                      color: AppColors.emeraldGreen,
+                      title: 'Tab Vùng an toàn (Geofence)',
+                      desc:
+                          'Khoanh vùng Nhà riêng, Trường học... Chạm tên vùng để xem trên bản đồ, gạt công tắc để bật/tắt cảnh báo tự động, bấm biểu tượng Sửa hoặc Xóa ở bên phải.',
+                    ),
+                    _buildGuideItem(
+                      icon: Icons.alt_route_rounded,
+                      color: const Color(0xFF2E7D32),
+                      title: 'Tab Hành trình',
+                      desc:
+                          'Chia sẻ chuyến đi theo thời gian thực hoặc tạo mã 6 số có thời hạn (60 phút) để người thân theo dõi đến khi bạn tới nơi an toàn.',
+                    ),
+                    _buildGuideItem(
+                      icon: Icons.sos_rounded,
+                      color: const Color(0xFFDC2626),
+                      title: 'Nút đỏ SOS ở thanh dưới',
+                      desc:
+                          'Gửi cảnh báo khẩn cấp kèm vị trí GPS & ghi âm ngắn được mã hóa đầu cuối (E2EE) tới toàn bộ vòng tròn gia đình.',
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Đã hiểu'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGuideItem({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String desc,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 18, color: color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  desc,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: AppColors.textSecondary,
                   ),
                 ),
               ],
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -490,8 +772,8 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(16),
+        color: AppColors.surfaceSubtle,
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         children: [
@@ -531,12 +813,12 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             color: isSelected ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(11),
             boxShadow: isSelected
                 ? const [
                     BoxShadow(
-                      color: Color(0x0F000000),
-                      blurRadius: 4,
+                      color: Color(0x140F172A),
+                      blurRadius: 8,
                       offset: Offset(0, 2),
                     ),
                   ]
@@ -759,7 +1041,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   children: [
                     Row(
                       children: [
-                        Flexible(
+                        Expanded(
                           child: Text(
                             member.displayName,
                             style: const TextStyle(
@@ -771,17 +1053,23 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        Flexible(
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                           child: Text(
-                            '(${member.relationLabel})',
+                            member.relationLabel,
                             style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 11,
                               fontWeight: FontWeight.w600,
                               color: Color(0xFF475569),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         if (member.isMocked) ...[
@@ -856,23 +1144,22 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           ),
           const SizedBox(height: 10),
 
-          // Nút hành động nhanh (Định vị, Nhắn tin, Gọi thoại)
-          SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                if (member.location != null && member.isSharing) ...[
-                  _buildActionPill(
+          // Hàng 4 nút hành động nhanh trên đúng 1 hàng ngang đều nhau
+          Row(
+            children: [
+              if (member.location != null && member.isSharing) ...[
+                Expanded(
+                  child: _buildActionPill(
                     key: findMyMemberLocateKey(member.id),
                     icon: Icons.my_location_rounded,
                     label: 'Định vị',
                     color: AppColors.emeraldGreen,
                     onTap: () => widget.onMemberLocate?.call(member),
                   ),
-                  _buildActionPill(
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildActionPill(
                     key: findMyMemberDirectionKey(member.id),
                     icon: Icons.alt_route_rounded,
                     label: 'Chỉ đường',
@@ -924,23 +1211,29 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                       }
                     },
                   ),
-                ],
-                _buildActionPill(
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: _buildActionPill(
                   key: findMyMemberChatKey(member.id),
                   icon: Icons.chat_bubble_rounded,
-                  label: 'Chat E2EE',
+                  label: 'Nhắn tin',
                   color: AppColors.accentBlue,
                   onTap: () => widget.onMemberChat?.call(member),
                 ),
-                _buildActionPill(
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildActionPill(
                   key: findMyMemberCallKey(member.id),
                   icon: Icons.call_rounded,
-                  label: 'Gọi thoại',
+                  label: 'Gọi',
                   color: const Color(0xFF0068FF),
                   onTap: () => widget.onMemberCall?.call(member),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
@@ -962,16 +1255,18 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 14, color: color),
-              const SizedBox(width: 4),
+              Icon(icon, size: 18, color: color),
+              const SizedBox(height: 3),
               Text(
                 label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w700,
                   color: color,
                 ),
@@ -983,23 +1278,97 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
     );
   }
 
+  static const String _personalTargetUid = '__personal_self__';
+
+  Future<bool> _confirmDeleteGeofence(String name) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa vùng an toàn?'),
+        content: Text(
+          'Bạn có chắc muốn xóa vùng an toàn "$name"? '
+          'Ứng dụng sẽ ngừng cảnh báo tự động cho khu vực này.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _openEditPersonalGeofence(Geofence fence) async {
+    final appState = widget.appState;
+    final picked = await showSafeZonePickerSheet(
+      context: context,
+      targetName: 'Cá nhân (Thiết bị này)',
+      initialCenter: fence.center,
+      myLocation: widget.myLocation ?? appState.currentLocation,
+      initialName: fence.name,
+      initialZoneType: fence.zoneType,
+      initialRadiusKm: fence.effectiveRadiusKm,
+      initialMaxOutsideMinutes: fence.maxOutsideMinutes,
+    );
+    if (picked == null || !mounted) return;
+
+    final updated = fence.copyWith(
+      name: picked.name,
+      zoneType: picked.zoneType,
+      centerLatitude: picked.center.latitude,
+      centerLongitude: picked.center.longitude,
+      radiusMeters: picked.radiusKm * 1000.0,
+      radiusKm: picked.radiusKm,
+      maxOutsideMinutes: picked.maxOutsideMinutes,
+    );
+    appState.updateGeofence(updated);
+
+    final radiusStr = _formatZoneRadius(updated);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(
+              Icons.check_circle_rounded,
+              color: Colors.white,
+              size: 18,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Đã cập nhật vùng an toàn "${updated.name}" ($radiusStr)',
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: AppColors.safeGreen,
+      ),
+    );
+    widget.onGeofenceTap?.call(updated);
+  }
+
   Future<void> _openCreateOrEditSafeZone({Geofence? existingZone}) async {
     final appState = widget.appState;
     final accepted = appState.familyMembers
         .where((m) => m.isAccepted)
         .toList();
-    if (accepted.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Vui lòng kết nối với ít nhất 1 người thân trong Danh bạ để thiết lập vùng an toàn.',
-          ),
-        ),
-      );
-      return;
-    }
 
-    final options = accepted
+    final personalOption = SafeZoneTargetOption(
+      uid: _personalTargetUid,
+      name: 'Cá nhân (Thiết bị này)',
+      location: widget.myLocation ?? appState.currentLocation,
+    );
+
+    final memberOptions = accepted
         .map(
           (m) => SafeZoneTargetOption(
             uid: m.id,
@@ -1009,17 +1378,26 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
         )
         .toList();
 
-    final initialTargetUid = existingZone?.targetUid ?? options.first.uid;
-    final matchedOpt = options.firstWhere(
+    // Khi tạo mới: cho phép chọn cả Cá nhân lẫn các người thân đã kết nối.
+    final allOptions = existingZone == null
+        ? <SafeZoneTargetOption>[...memberOptions, personalOption]
+        : memberOptions;
+
+    final initialTargetUid =
+        existingZone?.targetUid ??
+        (allOptions.isNotEmpty ? allOptions.first.uid : _personalTargetUid);
+    final matchedOpt = allOptions.firstWhere(
       (o) => o.uid == initialTargetUid,
-      orElse: () => options.first,
+      orElse: () => personalOption,
     );
 
     final picked = await showSafeZonePickerSheet(
       context: context,
       targetName: matchedOpt.name,
       initialTargetUid: matchedOpt.uid,
-      targetOptions: existingZone == null ? options : null,
+      targetOptions: existingZone == null && allOptions.length > 1
+          ? allOptions
+          : null,
       initialCenter: existingZone?.center,
       targetMemberLocation: matchedOpt.location,
       myLocation: widget.myLocation ?? appState.currentLocation,
@@ -1030,6 +1408,44 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
 
     if (picked == null || !mounted) return;
     final targetUid = picked.targetUid ?? matchedOpt.uid;
+
+    if (existingZone == null && targetUid == _personalTargetUid) {
+      final created = Geofence(
+        id: 'fence_${DateTime.now().millisecondsSinceEpoch}',
+        name: picked.name,
+        zoneType: picked.zoneType,
+        centerLatitude: picked.center.latitude,
+        centerLongitude: picked.center.longitude,
+        radiusMeters: picked.radiusKm * 1000.0,
+        radiusKm: picked.radiusKm,
+        isEnabled: true,
+      );
+      appState.addGeofence(created);
+      final radiusStr = _formatZoneRadius(created);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(
+                Icons.check_circle_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Đã thêm vùng an toàn "${created.name}" ($radiusStr)',
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: AppColors.safeGreen,
+        ),
+      );
+      widget.onGeofenceTap?.call(created);
+      return;
+    }
+
     final member = appState.findMemberById(targetUid);
     try {
       if (member != null && !member.isGuardian) {
@@ -1047,6 +1463,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
         lat: picked.center.latitude,
         lng: picked.center.longitude,
         radiusKm: picked.radiusKm,
+        maxOutsideMinutes: picked.maxOutsideMinutes,
         zoneId: existingZone?.id,
         isActive: existingZone?.isEnabled ?? true,
       );
@@ -1056,8 +1473,20 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           : '${picked.radiusKm.toStringAsFixed(1)}km';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('✅ Đã lưu vùng an toàn "${picked.name}" ($radiusStr)'),
-          backgroundColor: const Color(0xFF2E7D32),
+          content: Row(
+            children: [
+              const Icon(
+                Icons.check_circle_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('Đã lưu vùng an toàn "${picked.name}" ($radiusStr)'),
+              ),
+            ],
+          ),
+          backgroundColor: AppColors.safeGreen,
         ),
       );
       widget.onGeofenceTap?.call(
@@ -1074,8 +1503,18 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('⚠️ Không thể lưu vùng an toàn: $e'),
-          backgroundColor: const Color(0xFFDC2626),
+          content: Row(
+            children: [
+              const Icon(
+                Icons.warning_amber_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Không thể lưu vùng an toàn: $e')),
+            ],
+          ),
+          backgroundColor: AppColors.danger,
         ),
       );
     }
@@ -1089,6 +1528,39 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
 
   List<Widget> _buildGeofencesTab(List<Geofence> geofences) {
     final appState = widget.appState;
+    final hintBanner = Container(
+      margin: const EdgeInsets.only(top: 10, bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.info_outline_rounded,
+              size: 16,
+              color: Color(0xFF1D4ED8),
+            ),
+          ),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Chạm tên vùng để xem trên bản đồ. Gạt công tắc để bật/tắt cảnh báo tự động khi ra/vào vùng, dùng nút Sửa hoặc Xóa ở bên phải.',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: Color(0xFF1E3A8A),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
     final addButton = Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: FilledButton.icon(
@@ -1102,7 +1574,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       return [
         addButton,
         const Padding(
-          padding: EdgeInsets.symmetric(vertical: 32),
+          padding: EdgeInsets.symmetric(vertical: 20),
           child: Center(
             child: Text(
               'Chưa thiết lập vùng an toàn nào.',
@@ -1110,6 +1582,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
             ),
           ),
         ),
+        hintBanner,
       ];
     }
 
@@ -1220,14 +1693,18 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                       size: 18,
                       color: Color(0xFFEF4444),
                     ),
-                    onPressed: () => appState.deleteGuardianSafeZone(z.id),
+                    onPressed: () async {
+                      final ok = await _confirmDeleteGeofence(z.name);
+                      if (ok) {
+                        await appState.deleteGuardianSafeZone(z.id);
+                      }
+                    },
                   ),
-                  Switch.adaptive(
+                  AppUiKit.adaptiveSwitch(
                     key: findMyGeofenceSwitchKey(z.id),
                     value: z.isEnabled,
                     onChanged: (v) =>
                         appState.toggleGuardianSafeZoneActive(z.id, v),
-                    activeTrackColor: const Color(0xFF007AFF),
                   ),
                 ] else
                   const Tooltip(
@@ -1263,10 +1740,14 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
 
     tiles.addAll(
       geofences.map((fence) {
+        final radiusStr = _formatZoneRadius(fence);
+        final statusText = !fence.isEnabled
+            ? 'Đã tắt cảnh báo'
+            : (fence.isInside ? 'Đang ở trong vùng' : 'Ở ngoài vùng');
         return Container(
           key: findMyGeofenceTileKey(fence.id),
           margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
@@ -1278,21 +1759,25 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color:
-                      (fence.isInside
-                              ? AppColors.emeraldGreen
-                              : const Color(0xFFFF9800))
+                      (!fence.isEnabled
+                              ? const Color(0xFF94A3B8)
+                              : (fence.isInside
+                                    ? AppColors.emeraldGreen
+                                    : const Color(0xFFFF9800)))
                           .withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
                   fence.isInside ? Icons.shield_rounded : Icons.shield_outlined,
-                  color: fence.isInside
-                      ? AppColors.emeraldGreen
-                      : const Color(0xFFEF6C00),
+                  color: !fence.isEnabled
+                      ? const Color(0xFF94A3B8)
+                      : (fence.isInside
+                            ? AppColors.emeraldGreen
+                            : const Color(0xFFEF6C00)),
                   size: 20,
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -1304,7 +1789,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                         fence.name,
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
-                          fontSize: 14.5,
+                          fontSize: 14,
                           color: AppColors.textPrimary,
                         ),
                         maxLines: 1,
@@ -1312,13 +1797,15 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Bán kính: ${fence.radiusMeters.round()}m • ${fence.isInside ? "Đang ở trong vùng" : "Ở ngoài vùng"}',
+                        'Bán kính: $radiusStr • $statusText',
                         style: TextStyle(
                           fontSize: 12,
-                          color: fence.isInside
-                              ? AppColors.emeraldGreen
-                              : AppColors.textSecondary,
-                          fontWeight: fence.isInside
+                          color: !fence.isEnabled
+                              ? AppColors.textSecondary
+                              : (fence.isInside
+                                    ? AppColors.emeraldGreen
+                                    : AppColors.textSecondary),
+                          fontWeight: fence.isEnabled && fence.isInside
                               ? FontWeight.w600
                               : FontWeight.normal,
                         ),
@@ -1329,23 +1816,214 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   ),
                 ),
               ),
-              Switch.adaptive(
+              IconButton(
+                key: findMyGeofenceEditKey(fence.id),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                tooltip: 'Chỉnh sửa vùng an toàn',
+                icon: const Icon(
+                  Icons.edit_outlined,
+                  size: 18,
+                  color: Color(0xFF007AFF),
+                ),
+                onPressed: () => _openEditPersonalGeofence(fence),
+              ),
+              IconButton(
+                key: findMyGeofenceDeleteKey(fence.id),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                tooltip: 'Xóa vùng an toàn',
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  size: 18,
+                  color: Color(0xFFEF4444),
+                ),
+                onPressed: () async {
+                  final ok = await _confirmDeleteGeofence(fence.name);
+                  if (!ok || !mounted) return;
+                  widget.appState.deleteGeofence(fence.id);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Row(
+                        children: [
+                          const Icon(
+                            Icons.delete_outline_rounded,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text('Đã xóa vùng an toàn "${fence.name}"'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              AppUiKit.adaptiveSwitch(
                 key: findMyGeofenceSwitchKey(fence.id),
                 value: fence.isEnabled,
                 onChanged: (_) => widget.appState.toggleGeofence(fence.id),
-                activeTrackColor: AppColors.emeraldGreen,
               ),
             ],
           ),
         );
       }),
     );
+    tiles.add(hintBanner);
     return tiles;
   }
 
+  Future<void> _openStartJourneyDialog(AppState appState) async {
+    final origin =
+        widget.myLocation ??
+        appState.currentLocation ??
+        const LatLng(21.0285, 105.8542);
+    final zones = [...appState.guardianSafeZones, ...appState.geofences];
+
+    final picked = await showDialog<({String name, double lat, double lng})>(
+      context: context,
+      builder: (_) => _StartJourneyDialog(origin: origin, zones: zones),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await appState.startJourney(
+        destinationName: picked.name,
+        destLatitude: picked.lat,
+        destLongitude: picked.lng,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(
+                Icons.alt_route_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Đã bật theo dõi hành trình E2EE tới "${picked.name}"',
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: AppColors.accentBlue,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Không thể bắt đầu hành trình: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _openLookupTripCodeDialog(AppState appState) async {
+    final code = await showDialog<String>(
+      context: context,
+      builder: (_) => const _LookupTripCodeDialog(),
+    );
+    if (code == null || !mounted) return;
+    try {
+      final session = await appState.lookupSharedJourneyByCode(code);
+      if (!mounted) return;
+      if (session == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Mã không hợp lệ hoặc đã hết hạn.'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(
+                Icons.check_circle_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Đã kết nối tới hành trình: ${session.destinationName}',
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: AppColors.safeGreen,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Không tìm thấy hành trình: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
   List<Widget> _buildJourneyTab(AppState appState) {
+    final partnerCards = appState.circleJourneys
+        .map(
+          (j) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: JourneyTrackerSheet(
+              journey: j,
+              onComplete: null,
+              onCancel: null,
+            ),
+          ),
+        )
+        .toList();
+
     if (appState.isJourneyActive && appState.currentJourney != null) {
-      return [const SizedBox.shrink()];
+      return [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: widget.onTripShareTap,
+              icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+              label: const Text('Tạo mã 6 số (60 phút)'),
+            ),
+            OutlinedButton.icon(
+              key: findMyLookupTripCodeButtonKey,
+              onPressed: () => _openLookupTripCodeDialog(appState),
+              icon: const Icon(Icons.search_rounded, size: 17),
+              label: const Text('Xem bằng mã 6 số'),
+            ),
+          ],
+        ),
+        if (partnerCards.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const Text(
+            'HÀNH TRÌNH CỦA NGƯỜI THÂN',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF64748B),
+              letterSpacing: 0.4,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ...partnerCards,
+        ],
+      ];
     }
 
     return [
@@ -1380,21 +2058,250 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
             ),
             const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: widget.onTripShareTap,
-              icon: const Icon(Icons.share_location_rounded, size: 18),
-              label: const Text('Chia sẻ hành trình mới'),
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF2E7D32),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  key: findMyStartJourneyButtonKey,
+                  onPressed: () => _openStartJourneyDialog(appState),
+                  icon: const Icon(Icons.navigation_rounded, size: 18),
+                  label: const Text('Bắt đầu hành trình E2EE'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF007AFF),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
                 ),
-              ),
+                FilledButton.icon(
+                  onPressed: widget.onTripShareTap,
+                  icon: const Icon(Icons.share_location_rounded, size: 18),
+                  label: const Text('Chia sẻ hành trình mới'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7D32),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: findMyLookupTripCodeButtonKey,
+                  onPressed: () => _openLookupTripCodeDialog(appState),
+                  icon: const Icon(Icons.pin_outlined, size: 17),
+                  label: const Text('Nhập mã 6 số'),
+                ),
+              ],
             ),
           ],
         ),
       ),
+      if (partnerCards.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        const Text(
+          'HÀNH TRÌNH CỦA NGƯỜI THÂN',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF64748B),
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...partnerCards,
+      ],
     ];
+  }
+}
+
+class _StartJourneyDialog extends StatefulWidget {
+  const _StartJourneyDialog({required this.origin, required this.zones});
+
+  final LatLng origin;
+  final List<Geofence> zones;
+
+  @override
+  State<_StartJourneyDialog> createState() => _StartJourneyDialogState();
+}
+
+class _StartJourneyDialogState extends State<_StartJourneyDialog> {
+  late final TextEditingController _destCtrl;
+  late double _destLat;
+  late double _destLng;
+  String _selectedPresetId = '_custom';
+
+  @override
+  void initState() {
+    super.initState();
+    _destCtrl = TextEditingController(text: 'Nhà riêng');
+    _destLat = widget.origin.latitude + 0.01;
+    _destLng = widget.origin.longitude + 0.01;
+  }
+
+  @override
+  void dispose() {
+    _destCtrl.dispose();
+    super.dispose();
+  }
+
+  void _close([({String name, double lat, double lng})? result]) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Bắt đầu hành trình E2EE'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Tuyến đường và điểm đến được mã hóa đầu cuối AES-256-GCM trước khi truyền lên máy chủ.',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _destCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Tên điểm đến',
+                prefixIcon: Icon(Icons.flag_outlined),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (widget.zones.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _selectedPresetId,
+                decoration: const InputDecoration(
+                  labelText: 'Chọn nhanh từ Vùng an toàn',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem(
+                    value: '_custom',
+                    child: Text('Điểm đến cách hiện tại ~1.5 km'),
+                  ),
+                  ...widget.zones.map(
+                    (z) => DropdownMenuItem(value: z.id, child: Text(z.name)),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(() {
+                    _selectedPresetId = val;
+                    if (val != '_custom') {
+                      final z = widget.zones.firstWhere((e) => e.id == val);
+                      _destCtrl.text = z.name;
+                      _destLat = z.center.latitude;
+                      _destLng = z.center.longitude;
+                    } else {
+                      _destLat = widget.origin.latitude + 0.01;
+                      _destLng = widget.origin.longitude + 0.01;
+                    }
+                  });
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => _close(), child: const Text('Hủy')),
+        FilledButton.icon(
+          onPressed: () {
+            final destName = _destCtrl.text.trim().isEmpty
+                ? 'Điểm đến an toàn'
+                : _destCtrl.text.trim();
+            _close((name: destName, lat: _destLat, lng: _destLng));
+          },
+          icon: const Icon(Icons.alt_route_rounded, size: 18),
+          label: const Text('Bắt đầu'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LookupTripCodeDialog extends StatefulWidget {
+  const _LookupTripCodeDialog();
+
+  @override
+  State<_LookupTripCodeDialog> createState() => _LookupTripCodeDialogState();
+}
+
+class _LookupTripCodeDialogState extends State<_LookupTripCodeDialog> {
+  late final TextEditingController _codeCtrl;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _codeCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _close([String? code]) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Theo dõi bằng mã 6 số'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Nhập mã 6 số do người thân chia sẻ. Ứng dụng chỉ gửi mã băm SHA-256 lên máy chủ.',
+            style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _codeCtrl,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: const InputDecoration(
+              labelText: 'Mã 6 chữ số',
+              counterText: '',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: const TextStyle(color: Colors.red, fontSize: 12),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => _close(), child: const Text('Đóng')),
+        FilledButton(
+          onPressed: () {
+            final code = _codeCtrl.text.trim();
+            if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+              setState(() => _error = 'Vui lòng nhập đúng 6 chữ số.');
+              return;
+            }
+            _close(code);
+          },
+          child: const Text('Xem hành trình'),
+        ),
+      ],
+    );
   }
 }

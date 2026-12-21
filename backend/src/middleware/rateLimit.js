@@ -11,16 +11,39 @@ export const apiRateLimit = rateLimit({
   },
 });
 
-export const sensitiveRateLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    error: 'RATE_LIMITED',
-    message: 'Too many sensitive security attempts, please wait.',
-  },
-});
+export function createSensitiveRateLimit({
+  windowMs = 15 * 60 * 1000,
+  max = 30,
+  telemetry = null,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.uid || req.ip || 'anonymous',
+    validate: false,
+    handler: async (req, res) => {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'MEDIUM',
+        ipAddress: req.ip ?? null,
+        metadata: {
+          limiter: 'sensitive',
+          method: req.method,
+          path: req.originalUrl,
+        },
+      });
+      res.status(429).json({
+        error: 'RATE_LIMITED',
+        message: 'Too many sensitive security attempts, please wait.',
+      });
+    },
+  });
+}
+
+export const sensitiveRateLimit = createSensitiveRateLimit();
 
 /**
  * Giới hạn tần suất riêng cho API kích hoạt SOS (`POST /api/sos-events`).
@@ -32,6 +55,7 @@ export const sensitiveRateLimit = rateLimit({
 export function createSosRateLimit({
   windowMs = 5 * 60 * 1000,
   max = 5,
+  telemetry = null,
 } = {}) {
   return rateLimit({
     windowMs,
@@ -40,14 +64,100 @@ export function createSosRateLimit({
     legacyHeaders: false,
     keyGenerator: (req) => req.uid || req.ip || 'anonymous',
     validate: false,
-    message: {
-      error: 'SOS_RATE_LIMITED',
-      message: 'Too many SOS alerts sent in a short period. Please wait before retrying.',
+    handler: async (req, res) => {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'MEDIUM',
+        ipAddress: req.ip ?? null,
+        metadata: {
+          limiter: 'sos',
+          method: req.method,
+          path: req.originalUrl,
+        },
+      });
+      res.status(429).json({
+        error: 'SOS_RATE_LIMITED',
+        message: 'Too many SOS alerts sent in a short period. Please wait before retrying.',
+      });
     },
   });
 }
 
 export const sosRateLimit = createSosRateLimit();
+
+/**
+ * Giới hạn tần suất chặt cho API tra cứu hành trình công khai (`POST /api/public/journeys/lookup`)
+ * nhằm chống vét cạn mã chia sẻ 6 chữ số (Anti-Brute-Force).
+ * Mặc định: tối đa 10 lần / 15 phút / IP.
+ */
+export function createGuestLookupRateLimit({
+  windowMs = 15 * 60 * 1000,
+  max = 10,
+  telemetry = null,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.ip || 'anonymous',
+    validate: false,
+    handler: async (req, res) => {
+      await telemetry?.recordEvent?.({
+        uid: null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'HIGH',
+        ipAddress: req.ip ?? null,
+        metadata: {
+          limiter: 'guest_journey_lookup',
+          method: req.method,
+          path: req.originalUrl,
+        },
+      });
+      res.status(429).json({
+        error: 'GUEST_LOOKUP_RATE_LIMITED',
+        message: 'Quá nhiều lượt tra cứu mã hành trình. Vui lòng thử lại sau 15 phút.',
+      });
+    },
+  });
+}
+
+/**
+ * Giới hạn tần suất gửi báo cáo điểm rủi ro cộng đồng (`POST /api/community-risks`)
+ * nhằm chống spam / Map Poisoning. Mặc định: tối đa 5 báo cáo / 15 phút / UID hoặc IP.
+ */
+export function createCommunityRiskRateLimit({
+  windowMs = 15 * 60 * 1000,
+  max = 5,
+  telemetry = null,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.uid || req.ip || 'anonymous',
+    validate: false,
+    handler: async (req, res) => {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'MEDIUM',
+        ipAddress: req.ip ?? null,
+        metadata: {
+          limiter: 'community_risk_submit',
+          method: req.method,
+          path: req.originalUrl,
+        },
+      });
+      res.status(429).json({
+        error: 'COMMUNITY_RISK_RATE_LIMITED',
+        message: 'Bạn đã gửi quá nhiều báo cáo rủi ro. Vui lòng thử lại sau 15 phút.',
+      });
+    },
+  });
+}
 
 /**
  * Middleware chống lạm dụng API SOS:
@@ -59,6 +169,7 @@ export function createSosAbuseGuard({
   maxEventChars = 64 * 1024,
   maxLocationChars = 16 * 1024,
   maxAudioChars = 4 * 1024 * 1024,
+  telemetry = null,
 } = {}) {
   const seenNonces = new Map();
 
@@ -70,12 +181,23 @@ export function createSosAbuseGuard({
     }
   }
 
-  return function sosAbuseGuard(req, res, next) {
+  return async function sosAbuseGuard(req, res, next) {
     const body = req.body ?? {};
     if (
       typeof body.encryptedEvent === 'string' &&
       body.encryptedEvent.length > maxEventChars
     ) {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'MEDIUM',
+        ipAddress: req.ip ?? null,
+        metadata: {
+          reason: 'encryptedEvent_too_large',
+          length: body.encryptedEvent.length,
+          maxAllowed: maxEventChars,
+        },
+      });
       return res.status(413).json({
         error: 'PAYLOAD_TOO_LARGE',
         message: 'encryptedEvent exceeds maximum allowed size.',
@@ -85,6 +207,17 @@ export function createSosAbuseGuard({
       typeof body.encryptedLocation === 'string' &&
       body.encryptedLocation.length > maxLocationChars
     ) {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'MEDIUM',
+        ipAddress: req.ip ?? null,
+        metadata: {
+          reason: 'encryptedLocation_too_large',
+          length: body.encryptedLocation.length,
+          maxAllowed: maxLocationChars,
+        },
+      });
       return res.status(413).json({
         error: 'PAYLOAD_TOO_LARGE',
         message: 'encryptedLocation exceeds maximum allowed size.',
@@ -94,6 +227,17 @@ export function createSosAbuseGuard({
       typeof body.encryptedAudio === 'string' &&
       body.encryptedAudio.length > maxAudioChars
     ) {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'MEDIUM',
+        ipAddress: req.ip ?? null,
+        metadata: {
+          reason: 'encryptedAudio_too_large',
+          length: body.encryptedAudio.length,
+          maxAllowed: maxAudioChars,
+        },
+      });
       return res.status(413).json({
         error: 'PAYLOAD_TOO_LARGE',
         message: 'encryptedAudio exceeds maximum allowed size.',
@@ -106,6 +250,16 @@ export function createSosAbuseGuard({
       pruneExpired(now);
       const scopedNonce = `${req.uid || 'anon'}:${nonce}`;
       if (seenNonces.has(scopedNonce)) {
+        await telemetry?.recordEvent?.({
+          uid: req.uid ?? null,
+          eventType: 'REPLAY_BLOCKED',
+          severity: 'HIGH',
+          ipAddress: req.ip ?? null,
+          metadata: {
+            source: 'sos_abuse_guard',
+            sosId: body.sosId ?? null,
+          },
+        });
         return res.status(409).json({
           error: 'DUPLICATE_SOS_NONCE',
           message: 'Duplicate SOS nonce detected (potential replay attack).',

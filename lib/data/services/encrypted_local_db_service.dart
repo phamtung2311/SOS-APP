@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
@@ -228,9 +227,26 @@ class EncryptedLocalDbService {
   final SecureStorageService _secureStorage;
   final EncryptedLocalDbBackend _backend;
   Uint8List? _cachedKey;
+  Future<Uint8List>? _pendingDekFuture;
 
   /// Lấy hoặc khởi tạo khóa DEK 256-bit được bảo vệ bởi Android Keystore.
-  Future<Uint8List> _getOrCreateDek() async {
+  Future<Uint8List> _getOrCreateDek() {
+    if (_cachedKey != null && _cachedKey!.length == 32) {
+      return Future<Uint8List>.value(_cachedKey!);
+    }
+    final existing = _pendingDekFuture;
+    if (existing != null) return existing;
+    final future = _resolveOrCreateDekInternal();
+    _pendingDekFuture = future;
+    future.whenComplete(() {
+      if (identical(_pendingDekFuture, future)) {
+        _pendingDekFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<Uint8List> _resolveOrCreateDekInternal() async {
     if (_cachedKey != null && _cachedKey!.length == 32) {
       return _cachedKey!;
     }

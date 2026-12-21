@@ -78,6 +78,16 @@ export function createInvitationsRouter({ repos, realtime }) {
       if (!canAccessInvitation(existing, req.uid, req.email)) {
         return next(httpError(403, 'FORBIDDEN', 'Not authorized to update this invitation'));
       }
+      if ((status === 'accepted' || status === 'rejected') && existing.senderUid === req.uid) {
+        return next(
+          httpError(403, 'FORBIDDEN', 'Sender cannot accept or reject their own invitation'),
+        );
+      }
+      if (status === 'cancelled' && existing.senderUid !== req.uid) {
+        return next(
+          httpError(403, 'FORBIDDEN', 'Only sender can cancel this invitation'),
+        );
+      }
 
       const updated = await repos.invitations.updateStatus(id, status, req.uid);
       const targets = [updated.senderUid];

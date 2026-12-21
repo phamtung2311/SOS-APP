@@ -144,7 +144,7 @@ void main() {
       expect(find.text('Đang chỉ đường tới Thu Trang'), findsOneWidget);
       expect(find.text('~6 phút'), findsOneWidget);
       expect(find.text('• 1.5 km'), findsOneWidget);
-      expect(find.text('Mở Maps'), findsOneWidget);
+      expect(find.text('Bắt đầu đi'), findsOneWidget);
       expect(find.text('Kết thúc'), findsOneWidget);
 
       // Chạm nút đóng (Kết thúc)

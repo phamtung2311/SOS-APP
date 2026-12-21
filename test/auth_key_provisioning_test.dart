@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
@@ -184,14 +185,16 @@ void main() {
       expect(realStorage.isKeystoreBacked, isTrue);
     });
 
-    test('config mặc định trên Android phải có encryptedSharedPreferences: true', () {
+    test('config mặc định trên Android sử dụng AndroidOptions chuẩn v11 với RSA OAEP + AES-GCM', () {
+      final opts = SecureStorageService.androidOptions.toMap();
+      expect(opts['resetOnError'], equals('true'));
       expect(
-        SecureStorageService.androidOptions.encryptedSharedPreferences,
-        isTrue,
+        opts['keyCipherAlgorithm'],
+        equals(KeyCipherAlgorithm.RSA_ECB_OAEPwithSHA_256andMGF1Padding.name),
       );
       expect(
-        SecureStorageService.androidOptions.aesGcmMasterKeys,
-        contains('sos_master_key'),
+        opts['storageCipherAlgorithm'],
+        equals(StorageCipherAlgorithm.AES_GCM_NoPadding.name),
       );
     });
 

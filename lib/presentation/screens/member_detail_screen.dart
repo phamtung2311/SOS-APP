@@ -1,11 +1,13 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
+import 'package:sos_safe_family/core/theme/app_colors.dart';
+import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/services/directions_service.dart';
+import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
@@ -63,7 +65,16 @@ class MemberDetailScreen extends StatelessWidget {
                               found.location ??
                               (found.isSharing ? member.location : null),
                         );
-                  return _CupertinoMemberHeader(member: live);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _CupertinoMemberHeader(member: live),
+                      _OutsideSafeZoneAlertBanner(
+                        appState: appState,
+                        member: live,
+                      ),
+                    ],
+                  );
                 },
               ),
               const SizedBox(height: 18),
@@ -276,6 +287,116 @@ class _CupertinoMemberHeader extends StatelessWidget {
   }
 }
 
+/// Banner cảnh báo ngay đầu màn hình Thông tin thành viên khi Con/người được giám hộ
+/// đang ở ngoài tất cả vùng an toàn đã kích hoạt.
+class _OutsideSafeZoneAlertBanner extends StatelessWidget {
+  const _OutsideSafeZoneAlertBanner({
+    required this.appState,
+    required this.member,
+  });
+
+  final AppState appState;
+  final FamilyMemberItem member;
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = member.location;
+    if (loc == null) return const SizedBox.shrink();
+    final activeZones = appState
+        .safeZonesForMember(member.id)
+        .where((z) => z.isEnabled)
+        .toList();
+    if (activeZones.isEmpty) return const SizedBox.shrink();
+
+    Geofence? nearestZone;
+    double nearestDistKm = double.infinity;
+    for (final z in activeZones) {
+      final d = GeofenceService.distanceKm(loc, z);
+      if (d <= z.effectiveRadiusKm) {
+        // Đang ở trong ít nhất 1 vùng an toàn -> không cảnh báo rời vùng.
+        return const SizedBox.shrink();
+      }
+      if (d < nearestDistKm) {
+        nearestDistKm = d;
+        nearestZone = z;
+      }
+    }
+    if (nearestZone == null) return const SizedBox.shrink();
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFCA5A5), width: 1.2),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            color: Color(0xFFDC2626),
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${member.displayName} đang ở ngoài vùng an toàn!',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF991B1B),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Cách "${nearestZone.name}" ${nearestDistKm.toStringAsFixed(1)} km (giới hạn ${nearestZone.effectiveRadiusKm.toStringAsFixed(1)} km).',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFFB91C1C),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 32,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      appState.focusLocation(
+                        loc,
+                        memberId: member.id,
+                        isolateMember: true,
+                      );
+                    },
+                    icon: const Icon(Icons.map_rounded, size: 15),
+                    label: const Text(
+                      'Xem vị trí & Bắt đầu đi',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFDC2626),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Hàng 4 phím tắt tròn chuẩn Apple iOS Contacts: [Nhắn tin], [Gọi thoại], [Định vị], [Biệt danh].
 class _CupertinoQuickActionsRow extends StatelessWidget {
   const _CupertinoQuickActionsRow({
@@ -475,23 +596,32 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                     : const Color(0xFF34C759),
                 title: 'Cho phép xem vị trí của tôi',
                 subtitle: isGuardedByMember
-                    ? '🔒 Bắt buộc chia sẻ (Đang được Bố/Mẹ giám hộ)'
+                    ? 'Bắt buộc chia sẻ (Đang được Bố/Mẹ giám hộ)'
                     : (liveMember.canViewMyLocation
                           ? 'Thành viên này có thể xem vị trí của bạn'
                           : 'Đã chặn thành viên này xem vị trí của bạn'),
-                trailing: CupertinoSwitch(
+                trailing: AppUiKit.adaptiveSwitch(
                   value: isGuardedByMember
                       ? true
                       : liveMember.canViewMyLocation,
-                  activeTrackColor: isGuardedByMember
-                      ? const Color(0xFF007AFF)
-                      : const Color(0xFF34C759),
                   onChanged: (value) async {
                     if (isGuardedByMember && !value) {
-                      ScaffoldMessenger.of(rootContext).showSnackBar(
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                         const SnackBar(
-                          content: Text(
-                            '🔒 Không thể tắt chia sẻ vị trí với Phụ huynh đang giám hộ',
+                          content: Row(
+                            children: [
+                              Icon(
+                                Icons.lock_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Không thể tắt chia sẻ vị trí với Phụ huynh đang giám hộ',
+                                ),
+                              ),
+                            ],
                           ),
                           backgroundColor: Color(0xFFD97706),
                         ),
@@ -502,8 +632,8 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                       liveMember.id,
                       value,
                     );
-                    if (!ok && rootContext.mounted) {
-                      ScaffoldMessenger.of(rootContext).showSnackBar(
+                    if (!ok && context.mounted) {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                         const SnackBar(
                           content: Text(
                             'Không thể thay đổi quyền chia sẻ với thành viên này',
@@ -531,9 +661,8 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                   color: Color(0xFFC7C7CC),
                 ),
                 onTap: () {
-                  Navigator.of(context).pop();
                   if (liveMember.location == null || !liveMember.isSharing) {
-                    ScaffoldMessenger.of(rootContext).showSnackBar(
+                    ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
                           !liveMember.isSharing
@@ -545,12 +674,13 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                     return;
                   }
                   showDirectionChoiceModal(
-                    context: rootContext,
+                    context: context,
                     member: liveMember,
                     myLocation: appState.currentLocation,
                     onInAppDirections: () async {
                       if (appState.currentLocation == null) {
-                        ScaffoldMessenger.of(rootContext).showSnackBar(
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
                               'Vui lòng bật quyền truy cập vị trí để chỉ đường',
@@ -567,7 +697,9 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                         targetMemberName: liveMember.displayName,
                       );
                       appState.setDirectionRoute(route);
-                      Navigator.of(rootContext).popUntil((r) => r.isFirst);
+                      if (context.mounted) {
+                        Navigator.of(context).popUntil((r) => r.isFirst);
+                      }
                     },
                     onGoogleMapsDirections: () {
                       final directionsService = DirectionsService();
@@ -588,7 +720,7 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                 iconBgColor: const Color(0xFF007AFF),
                 title: 'Thông tin thiết bị',
                 subtitle: liveMember.isMocked
-                    ? '⚠️ Phát hiện Fake GPS / Mock Location'
+                    ? 'Phát hiện Fake GPS / Mock Location'
                     : _deviceSubtitle(),
                 trailing: const Icon(
                   CupertinoIcons.chevron_forward,
@@ -596,18 +728,16 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                   color: Color(0xFFC7C7CC),
                 ),
                 onTap: () {
-                  Navigator.of(context).pop();
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (!rootContext.mounted) return;
-                    _showDeviceDetails(rootContext, liveMember);
-                  });
+                  _showDeviceDetails(context, liveMember);
                 },
               ),
               const _CupertinoRowDivider(),
 
               // 3. Ngắt kết nối bảo mật (khóa nếu đang bị Phụ huynh giám hộ)
               _CupertinoListRow(
-                leadingIcon: CupertinoIcons.person_badge_minus,
+                leadingIcon: isGuardedByMember
+                    ? Icons.lock_rounded
+                    : CupertinoIcons.person_badge_minus,
                 iconBgColor: isGuardedByMember
                     ? const Color(0xFF94A3B8)
                     : const Color(0xFFFF3B30),
@@ -616,7 +746,7 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                     ? const Color(0xFF94A3B8)
                     : const Color(0xFFFF3B30),
                 subtitle: isGuardedByMember
-                    ? '🔒 Bị khóa khi đang được Bố/Mẹ giám hộ'
+                    ? 'Bị khóa khi đang được Bố/Mẹ giám hộ'
                     : 'Thu hồi khóa vị trí & kênh chat E2EE',
                 trailing: const Icon(
                   CupertinoIcons.chevron_forward,
@@ -625,21 +755,29 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                 ),
                 onTap: () {
                   if (isGuardedByMember) {
-                    ScaffoldMessenger.of(rootContext).showSnackBar(
+                    ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text(
-                          '🔒 Không thể tự ngắt kết nối với Phụ huynh đang giám hộ',
+                        content: Row(
+                          children: [
+                            Icon(
+                              Icons.lock_rounded,
+                              color: Colors.white,
+                              size: 18,
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Không thể tự ngắt kết nối với Phụ huynh đang giám hộ',
+                              ),
+                            ),
+                          ],
                         ),
                         backgroundColor: Color(0xFFD97706),
                       ),
                     );
                     return;
                   }
-                  Navigator.of(context).pop();
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (!rootContext.mounted) return;
-                    _confirmDisconnect(rootContext, appState, liveMember);
-                  });
+                  _confirmDisconnect(context, appState, liveMember);
                 },
               ),
             ],
@@ -698,10 +836,12 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
   late String _relation = widget.member.relation.isNotEmpty
       ? widget.member.relation
       : 'Người thân';
+  late String _syncedMemberRelation = _relation;
   late bool _isGuardian = widget.member.isGuardian;
   late bool _alertEnabled = widget.member.alertEnabled;
   bool _saving = false;
   bool _requestingGuardian = false;
+  bool _revokingGuardian = false;
   String? _lastError;
   String? _lastSuccess;
   Timer? _successTimer;
@@ -712,6 +852,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
     final live =
         widget.appState.findMemberById(widget.member.id) ?? widget.member;
     _relation = live.relation.isNotEmpty ? live.relation : 'Người thân';
+    _syncedMemberRelation = _relation;
     _isGuardian = live.isGuardian;
     _alertEnabled = live.alertEnabled;
   }
@@ -740,6 +881,19 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
   void _clearInlineSuccess() {
     _successTimer?.cancel();
     _lastSuccess = null;
+  }
+
+  void _showSafeSnackBar(SnackBar snackBar) {
+    if (mounted) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger != null) {
+        messenger.showSnackBar(snackBar);
+        return;
+      }
+    }
+    if (widget.rootContext.mounted) {
+      ScaffoldMessenger.maybeOf(widget.rootContext)?.showSnackBar(snackBar);
+    }
   }
 
   Future<void> _saveRelationAndSettings() async {
@@ -772,7 +926,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
         _lastError = null;
       });
       _showInlineSuccess('Đã lưu mối quan hệ "$_relation" thành công!');
-      ScaffoldMessenger.of(widget.rootContext).showSnackBar(
+      _showSafeSnackBar(
         SnackBar(
           content: Text('Đã lưu mối quan hệ "$_relation"'),
           backgroundColor: const Color(0xFF2E7D32),
@@ -825,6 +979,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
         lat: picked.center.latitude,
         lng: picked.center.longitude,
         radiusKm: picked.radiusKm,
+        maxOutsideMinutes: picked.maxOutsideMinutes,
         zoneId: existingZone?.id,
         isActive: existingZone?.isEnabled ?? true,
       );
@@ -833,12 +988,24 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
       _showInlineSuccess(
         'Đã lưu vùng an toàn "${picked.name}" (${picked.radiusKm.toStringAsFixed(1)} km)!',
       );
-      ScaffoldMessenger.of(widget.rootContext).showSnackBar(
+      _showSafeSnackBar(
         SnackBar(
-          content: Text(
-            '✅ Đã lưu vùng "${picked.name}" (${picked.radiusKm.toStringAsFixed(1)} km) mã hóa E2EE',
+          content: Row(
+            children: [
+              const Icon(
+                Icons.check_circle_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Đã lưu vùng "${picked.name}" (${picked.radiusKm.toStringAsFixed(1)} km) mã hóa E2EE',
+                ),
+              ),
+            ],
           ),
-          backgroundColor: const Color(0xFF2E7D32),
+          backgroundColor: AppColors.safeGreen,
         ),
       );
     } catch (e) {
@@ -851,6 +1018,13 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
   }
 
   Future<void> _sendGuardianRequest(FamilyMemberItem liveMember) async {
+    if (liveMember.isGuardedByMember) {
+      setState(() {
+        _lastError =
+            'Không thể gửi yêu cầu giám hộ ngược lại cho ${liveMember.displayName} khi người này đang giám hộ bạn.';
+      });
+      return;
+    }
     setState(() {
       _requestingGuardian = true;
       _lastError = null;
@@ -867,14 +1041,15 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
       setState(() {
         _requestingGuardian = false;
         _isGuardian = true;
+        _lastError = null;
       });
       _showInlineSuccess(
         'Đã gửi yêu cầu khóa giám hộ tới ${liveMember.displayName}!',
       );
-      ScaffoldMessenger.of(widget.rootContext).showSnackBar(
+      _showSafeSnackBar(
         SnackBar(
           content: Text(
-            'Đã gửi yêu cầu khóa Giám hộ tới ${liveMember.displayName}. Hãy bấm "Chấp nhận" trên máy Con.',
+            'Đã gửi yêu cầu khóa Giám hộ tới ${liveMember.displayName}. Hãy bấm "Chấp nhận giám hộ" trên máy ${liveMember.displayName}.',
           ),
           backgroundColor: const Color(0xFF007AFF),
         ),
@@ -884,6 +1059,72 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
       setState(() {
         _requestingGuardian = false;
         _lastError = 'Gửi yêu cầu thất bại: $e';
+      });
+    }
+  }
+
+  Future<void> _confirmAndRevokeGuardian(FamilyMemberItem liveMember) async {
+    final isPending =
+        !liveMember.outgoingGuardianLocked &&
+        liveMember.outgoingGuardianStatus == 'pending';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          isPending ? 'Hủy yêu cầu giám hộ?' : 'Hủy tư cách người giám hộ?',
+        ),
+        content: Text(
+          isPending
+              ? 'Bạn muốn hủy yêu cầu khóa giám hộ đã gửi tới ${liveMember.displayName}?'
+              : 'Bạn sẽ ngừng làm người giám hộ của ${liveMember.displayName}. '
+                    'Khóa vị trí và các vùng an toàn bạn đã thiết lập cho ${liveMember.displayName} '
+                    'sẽ được gỡ bỏ để ${liveMember.displayName} tự quản lý quyền chia sẻ vị trí.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Giữ nguyên'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(isPending ? 'Hủy yêu cầu' : 'Xác nhận hủy'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _revokingGuardian = true;
+      _lastError = null;
+    });
+    try {
+      await widget.appState.revokeGuardianRole(liveMember.id);
+      if (!mounted) return;
+      setState(() {
+        _revokingGuardian = false;
+        _isGuardian = false;
+        _alertEnabled = false;
+        _lastError = null;
+      });
+      final msg = isPending
+          ? 'Đã hủy yêu cầu giám hộ gửi tới ${liveMember.displayName}.'
+          : 'Đã hủy tư cách người giám hộ cho ${liveMember.displayName}.';
+      _showInlineSuccess(msg);
+      _showSafeSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: const Color(0xFF2E7D32),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _revokingGuardian = false;
+        _lastError = 'Không thể hủy tư cách người giám hộ: $e';
       });
     }
   }
@@ -901,6 +1142,13 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
       builder: (context, _) {
         final liveMember =
             widget.appState.findMemberById(widget.member.id) ?? widget.member;
+        final liveRel = liveMember.relation.isNotEmpty
+            ? liveMember.relation
+            : 'Người thân';
+        if (liveRel != _syncedMemberRelation) {
+          _syncedMemberRelation = liveRel;
+          _relation = liveRel;
+        }
         final isFriendMode = _isNonGuardianRelation(_relation);
         final myUid = widget.appState.currentUserUid;
         final memberZones = widget.appState.safeZonesForMember(liveMember.id);
@@ -935,7 +1183,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    value: _relations.contains(_relation)
+                    initialValue: _relations.contains(_relation)
                         ? _relation
                         : 'Người thân',
                     decoration: const InputDecoration(
@@ -963,55 +1211,61 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                   ),
                   const SizedBox(height: 10),
 
-                  if (isFriendMode) ...[
+                  // Nếu thành viên này ĐANG giám hộ tôi -> luôn hiển thị thẻ khóa rõ ràng
+                  // (kể cả khi chưa tạo vùng an toàn hay chọn quan hệ Bạn bè).
+                  // Người được giám hộ KHÔNG có nút hủy tư cách của Người giám hộ.
+                  if (liveMember.isGuardedByMember) ...[
                     Container(
+                      key: const Key('guarded_by_member_lock_card'),
                       width: double.infinity,
-                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(11),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
+                        color: const Color(0xFFEFF6FF),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: const Color(0xFF93C5FD)),
                       ),
-                      child: const Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            Icons.info_outline_rounded,
-                            size: 18,
-                            color: Color(0xFF64748B),
-                          ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Quan hệ Bạn bè không cần kiểm soát vùng an toàn. Đôi bên có thể bật/tắt quyền xem vị trí ở mục phía trên.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF475569),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.verified_user_rounded,
+                                size: 18,
+                                color: Color(0xFF1D4ED8),
                               ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '${liveMember.displayName} đang là Người giám hộ của bạn',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF1D4ED8),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Bạn không thể tự hủy tư cách giám hộ, tắt chia sẻ vị trí hoặc ngắt kết nối. Chỉ người giám hộ mới có quyền hủy.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFF1E40AF),
+                              height: 1.35,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ] else ...[
-                    if (liveMember.isGuardedByMember &&
-                        zonesForMeByThisParent.isNotEmpty) ...[
-                      Container(
-                        width: double.infinity,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEFF6FF),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFBFDBFE)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
+                          if (zonesForMeByThisParent.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            const Divider(height: 1, color: Color(0xFFBFDBFE)),
+                            const SizedBox(height: 8),
                             Text(
-                              '🔒 Vùng an toàn do ${liveMember.displayName} thiết lập cho bạn:',
+                              'Vùng an toàn do ${liveMember.displayName} thiết lập:',
                               style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
                                 color: Color(0xFF1D4ED8),
                               ),
                             ),
@@ -1048,11 +1302,113 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                               ),
                             ),
                           ],
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // Nếu TÔI đang là người giám hộ (hoặc đã gửi yêu cầu) cho thành viên này,
+                  // luôn hiện khung quản lý & nút "Hủy tư cách người giám hộ" kể cả khi vừa đổi dropdown sang Bạn bè.
+                  if (isFriendMode &&
+                      (liveMember.outgoingGuardianLocked ||
+                          liveMember.outgoingGuardianStatus == 'pending')) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: liveMember.outgoingGuardianLocked
+                            ? const Color(0xFFECFDF5)
+                            : const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: liveMember.outgoingGuardianLocked
+                              ? const Color(0xFFA7F3D0)
+                              : const Color(0xFFFDE68A),
                         ),
                       ),
-                    ],
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            liveMember.outgoingGuardianLocked
+                                ? 'Bạn đang là Người giám hộ của ${liveMember.displayName}'
+                                : 'Đang có yêu cầu giám hộ gửi tới ${liveMember.displayName}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: liveMember.outgoingGuardianLocked
+                                  ? const Color(0xFF065F46)
+                                  : const Color(0xFF92400E),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              key: const Key('revoke_guardian_button'),
+                              icon: const Icon(
+                                Icons.lock_open_rounded,
+                                size: 16,
+                              ),
+                              label: Text(
+                                _revokingGuardian
+                                    ? 'Đang hủy tư cách giám hộ...'
+                                    : (liveMember.outgoingGuardianLocked
+                                          ? 'Hủy tư cách người giám hộ'
+                                          : 'Hủy yêu cầu giám hộ'),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFDC2626),
+                                side: const BorderSide(
+                                  color: Color(0xFFFCA5A5),
+                                ),
+                              ),
+                              onPressed: _revokingGuardian
+                                  ? null
+                                  : () => _confirmAndRevokeGuardian(liveMember),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
 
-                    SwitchListTile(
+                  if (isFriendMode) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 18,
+                            color: Color(0xFF64748B),
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Quan hệ Bạn bè không cần kiểm soát vùng an toàn. Đôi bên có thể bật/tắt quyền xem vị trí ở mục phía trên.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF475569),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Tôi là người giám hộ'),
                       subtitle: const Text(
@@ -1066,22 +1422,31 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                           if (v) _alertEnabled = true;
                         });
                       },
-                      activeColor: const Color(0xFF34C759),
+                      activeThumbColor: Colors.white,
+                      activeTrackColor: AppUiKit.switchActiveColor,
+                      inactiveThumbColor: Colors.white,
+                      inactiveTrackColor: AppColors.borderLight,
                     ),
 
-                    if (_isGuardian) ...[
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Bật cảnh báo rời vùng'),
-                        value: _alertEnabled,
-                        onChanged: (v) {
-                          _clearInlineSuccess();
-                          setState(() => _alertEnabled = v);
-                        },
-                        activeColor: const Color(0xFF007AFF),
-                      ),
+                    if (_isGuardian ||
+                        liveMember.outgoingGuardianLocked ||
+                        liveMember.outgoingGuardianStatus == 'pending') ...[
+                      if (_isGuardian)
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Bật cảnh báo rời vùng'),
+                          value: _alertEnabled,
+                          onChanged: (v) {
+                            _clearInlineSuccess();
+                            setState(() => _alertEnabled = v);
+                          },
+                          activeThumbColor: Colors.white,
+                          activeTrackColor: AppUiKit.switchActiveColor,
+                          inactiveThumbColor: Colors.white,
+                          inactiveTrackColor: AppColors.borderLight,
+                        ),
 
-                      // Trạng thái khóa giám hộ (chống Con tự tắt chia sẻ vị trí)
+                      // Trạng thái khóa giám hộ (chống Con tự tắt chia sẻ vị trí; chỉ Người giám hộ được hủy)
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(10),
@@ -1115,7 +1480,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                 Expanded(
                                   child: Text(
                                     liveMember.outgoingGuardianLocked
-                                        ? 'Đã khóa giám hộ (Con không thể tắt chia sẻ vị trí)'
+                                        ? 'Đã khóa giám hộ (${liveMember.displayName} không thể tắt chia sẻ vị trí hoặc tự hủy giám hộ)'
                                         : (liveMember.outgoingGuardianStatus ==
                                                   'pending'
                                               ? 'Đang chờ ${liveMember.displayName} xác nhận giám hộ'
@@ -1152,9 +1517,78 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  onPressed: _requestingGuardian
+                                  onPressed: (_requestingGuardian ||
+                                          liveMember.isGuardedByMember)
                                       ? null
                                       : () => _sendGuardianRequest(liveMember),
+                                ),
+                              ),
+                              if (liveMember.outgoingGuardianStatus ==
+                                  'pending') ...[
+                                const SizedBox(height: 6),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    key: const Key(
+                                      'cancel_guardian_request_button',
+                                    ),
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      _revokingGuardian
+                                          ? 'Đang hủy yêu cầu...'
+                                          : 'Hủy yêu cầu giám hộ',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFFDC2626),
+                                      side: const BorderSide(
+                                        color: Color(0xFFFCA5A5),
+                                      ),
+                                    ),
+                                    onPressed: _revokingGuardian
+                                        ? null
+                                        : () => _confirmAndRevokeGuardian(
+                                            liveMember,
+                                          ),
+                                  ),
+                                ),
+                              ],
+                            ] else ...[
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  key: const Key('revoke_guardian_button'),
+                                  icon: const Icon(
+                                    Icons.lock_open_rounded,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    _revokingGuardian
+                                        ? 'Đang hủy tư cách giám hộ...'
+                                        : 'Hủy tư cách người giám hộ',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFFDC2626),
+                                    side: const BorderSide(
+                                      color: Color(0xFFFCA5A5),
+                                    ),
+                                  ),
+                                  onPressed: _revokingGuardian
+                                      ? null
+                                      : () => _confirmAndRevokeGuardian(
+                                          liveMember,
+                                        ),
                                 ),
                               ),
                             ],
@@ -1246,26 +1680,46 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                           ),
                         )
                       else
-                        ...memberZones.map(
-                          (z) => Container(
+                        ...memberZones.map((z) {
+                          final memberLoc = liveMember.location;
+                          final distKm = memberLoc != null
+                              ? GeofenceService.distanceKm(memberLoc, z)
+                              : null;
+                          final isOutside =
+                              z.isEnabled &&
+                              distKm != null &&
+                              distKm > z.effectiveRadiusKm;
+                          final isInside =
+                              z.isEnabled &&
+                              distKm != null &&
+                              distKm <= z.effectiveRadiusKm;
+                          return Container(
                             margin: const EdgeInsets.only(bottom: 6),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
-                              vertical: 6,
+                              vertical: 8,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
+                              color: isOutside
+                                  ? const Color(0xFFFEF2F2)
+                                  : const Color(0xFFF8FAFC),
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: const Color(0xFFE2E8F0),
+                                color: isOutside
+                                    ? const Color(0xFFFCA5A5)
+                                    : const Color(0xFFE2E8F0),
                               ),
                             ),
                             child: Row(
                               children: [
                                 Icon(
-                                  _zoneIcon(z.zoneType),
+                                  isOutside
+                                      ? Icons.warning_amber_rounded
+                                      : _zoneIcon(z.zoneType),
                                   size: 18,
-                                  color: const Color(0xFF007AFF),
+                                  color: isOutside
+                                      ? const Color(0xFFDC2626)
+                                      : const Color(0xFF007AFF),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
@@ -1278,12 +1732,52 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          z.name,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 13,
-                                          ),
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                z.name,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 13,
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            if (isOutside || isInside) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: isOutside
+                                                      ? const Color(0xFFFEE2E2)
+                                                      : const Color(0xFFDCFCE7),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  isOutside
+                                                      ? 'Ngoài vùng (${distKm.toStringAsFixed(1)} km)'
+                                                      : 'Trong vùng (${distKm.toStringAsFixed(1)} km)',
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: isOutside
+                                                        ? const Color(
+                                                            0xFFB91C1C,
+                                                          )
+                                                        : const Color(
+                                                            0xFF15803D,
+                                                          ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                         Text(
                                           'Bán kính ${z.effectiveRadiusKm.toStringAsFixed(1)} km • Nhấn để sửa',
@@ -1296,7 +1790,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                     ),
                                   ),
                                 ),
-                                Switch.adaptive(
+                                AppUiKit.adaptiveSwitch(
                                   value: z.isEnabled,
                                   onChanged: (v) => widget.appState
                                       .toggleGuardianSafeZoneActive(z.id, v),
@@ -1313,8 +1807,8 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                 ),
                               ],
                             ),
-                          ),
-                        ),
+                          );
+                        }),
                     ],
                   ],
 
@@ -1551,8 +2045,14 @@ Future<void> _showDeviceDetails(BuildContext context, FamilyMemberItem member) {
             _DetailRow(
               label: 'Xác thực GPS',
               value: member.isMocked
-                  ? '⚠️ Phát hiện Fake GPS / Mock Location'
-                  : '✅ GPS thực tế (Hợp lệ)',
+                  ? 'Phát hiện Fake GPS / Mock Location'
+                  : 'GPS thực tế (Hợp lệ)',
+              valueIcon: member.isMocked
+                  ? Icons.warning_amber_rounded
+                  : Icons.check_circle_rounded,
+              valueColor: member.isMocked
+                  ? AppColors.danger
+                  : AppColors.safeGreen,
             ),
             _DetailRow(
               label: 'Trạng thái',
@@ -1560,7 +2060,12 @@ Future<void> _showDeviceDetails(BuildContext context, FamilyMemberItem member) {
                   ? 'Đã kết nối bảo mật'
                   : 'Đang chờ phê duyệt',
             ),
-            _DetailRow(label: 'Mã hóa', value: '🔒 E2EE X25519 / AES-256-GCM'),
+            const _DetailRow(
+              label: 'Mã hóa',
+              value: 'E2EE X25519 / AES-256-GCM',
+              valueIcon: Icons.lock_rounded,
+              valueColor: AppColors.safeGreen,
+            ),
           ],
         ),
       ),
@@ -1575,13 +2080,29 @@ Future<void> _showDeviceDetails(BuildContext context, FamilyMemberItem member) {
 }
 
 class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value});
+  const _DetailRow({
+    required this.label,
+    required this.value,
+    this.valueIcon,
+    this.valueColor,
+  });
 
   final String label;
   final String value;
+  final IconData? valueIcon;
+  final Color? valueColor;
 
   @override
   Widget build(BuildContext context) {
+    final textWidget = Text(
+      value,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        color: valueColor ?? const Color(0xFF1C1C1E),
+      ),
+    );
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -1595,14 +2116,23 @@ class _DetailRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF1C1C1E),
-              ),
-            ),
+            child: valueIcon == null
+                ? textWidget
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(
+                          valueIcon,
+                          size: 14,
+                          color: valueColor ?? const Color(0xFF1C1C1E),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(child: textWidget),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -1636,14 +2166,28 @@ Future<void> _confirmDisconnect(
         ),
         CupertinoDialogAction(
           isDestructiveAction: true,
-          onPressed: () {
-            appState.removeFamilyMember(member.id);
+          onPressed: () async {
             Navigator.of(dialogContext).pop();
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Đã ngắt kết nối với "${member.displayName}"'),
-              ),
-            );
+            try {
+              await appState.removeFamilyMember(member.id);
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Đã ngắt kết nối với "${member.displayName}"'),
+                ),
+              );
+              if (Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
+            } catch (e) {
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Không thể ngắt kết nối: $e'),
+                  backgroundColor: const Color(0xFFD32F2F),
+                ),
+              );
+            }
           },
           child: const Text('Xác nhận xóa'),
         ),

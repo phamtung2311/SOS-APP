@@ -20,8 +20,13 @@ export function createSafeZonesRouter({ repos, realtime }) {
       const encryptedZone = String(body.encryptedZone ?? '').trim();
       const zoneName = String(body.zoneName ?? '').trim();
       const radiusKm = Number(body.radiusKm);
+      const maxOutsideMinutes =
+        body.maxOutsideMinutes !== undefined ? Number(body.maxOutsideMinutes) : 0;
       if (!targetUid || !encryptedZone || !zoneName || !Number.isFinite(radiusKm) || radiusKm <= 0) {
         return next(httpError(400, 'BAD_REQUEST', 'targetUid, zoneName, encryptedZone and positive radiusKm are required'));
+      }
+      if (!Number.isFinite(maxOutsideMinutes) || maxOutsideMinutes < 0 || maxOutsideMinutes > 1440) {
+        return next(httpError(400, 'BAD_REQUEST', 'maxOutsideMinutes must be between 0 and 1440'));
       }
       if (req.uid !== targetUid && !(await repos.users.isCircleMember(req.uid, targetUid))) {
         return next(httpError(403, 'FORBIDDEN', 'Target is not in your circle'));
@@ -35,6 +40,7 @@ export function createSafeZonesRouter({ repos, realtime }) {
         encryptedZone,
         radiusKm,
         cooldownMinutes: body.cooldownMinutes != null ? Number(body.cooldownMinutes) : 5,
+        maxOutsideMinutes: Math.round(maxOutsideMinutes),
         isActive: body.isActive !== false,
       });
       realtime?.emitToUsers([req.uid, targetUid], 'safe_zone:updated', zone);
@@ -50,12 +56,22 @@ export function createSafeZonesRouter({ repos, realtime }) {
       if (radiusKm !== undefined && (!Number.isFinite(radiusKm) || radiusKm <= 0)) {
         return next(httpError(400, 'BAD_REQUEST', 'radiusKm must be a positive number'));
       }
+      const maxOutsideMinutes =
+        body.maxOutsideMinutes !== undefined ? Number(body.maxOutsideMinutes) : undefined;
+      if (
+        maxOutsideMinutes !== undefined &&
+        (!Number.isFinite(maxOutsideMinutes) || maxOutsideMinutes < 0 || maxOutsideMinutes > 1440)
+      ) {
+        return next(httpError(400, 'BAD_REQUEST', 'maxOutsideMinutes must be between 0 and 1440'));
+      }
       const updated = await repos.safeZones.update(zoneId, req.uid, {
         zoneName: body.zoneName !== undefined ? String(body.zoneName).trim() : undefined,
         zoneType: body.zoneType !== undefined ? String(body.zoneType).trim() : undefined,
         encryptedZone: body.encryptedZone !== undefined ? String(body.encryptedZone).trim() : undefined,
         radiusKm,
         cooldownMinutes: body.cooldownMinutes !== undefined ? Number(body.cooldownMinutes) : undefined,
+        maxOutsideMinutes:
+          maxOutsideMinutes !== undefined ? Math.round(maxOutsideMinutes) : undefined,
         isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
       });
       if (!updated) return next(httpError(404, 'NOT_FOUND', 'Safe zone not found'));

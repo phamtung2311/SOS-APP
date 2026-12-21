@@ -95,4 +95,27 @@ void main() {
     expect(matches.any((doc) => doc['fromUid'] == 'peer_uid_1'), isTrue);
     expect(matches.any((doc) => doc['toUid'] == 'peer_uid_1'), isTrue);
   });
+
+  test('acceptInvitation incomingOnly+pendingOnly ignores old cancelled/outgoing docs so PATCH never hits 403', () {
+    final docs = <Map<String, dynamic>>[
+      // Old cancelled invitation that current user previously sent to peer
+      {'id': 'old_cancelled', 'fromUid': 'my_uid_1', 'toUid': 'peer_uid_1', 'toEmail': 'peer@example.com', 'status': 'cancelled'},
+      // New pending incoming invitation from peer -> current user
+      {'id': 'new_pending', 'fromUid': 'peer_uid_1', 'fromEmail': 'peer@example.com', 'toUid': 'my_uid_1', 'toEmail': 'me@example.com', 'status': 'pending'},
+    ];
+
+    final matches = docs.where((doc) {
+      return AppState.matchesInvitationForAcceptance(
+        doc,
+        currentUserEmail: 'me@example.com',
+        currentUserUid: 'my_uid_1',
+        targetId: 'peer_uid_1',
+        incomingOnly: true,
+        pendingOnly: true,
+      );
+    }).toList();
+
+    expect(matches, hasLength(1));
+    expect(matches.single['id'], 'new_pending');
+  });
 }

@@ -4,6 +4,7 @@ import http from 'node:http';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
 import { createRealtimeHub } from '../src/realtime/socket.js';
 
 const TOKENS = {
@@ -390,4 +391,253 @@ test('Realtime Socket.IO hub initializes cleanly on HTTP server', async () => {
   assert.ok(hub.io);
   hub.io.close();
   server.close();
+});
+
+test('Journeys enforce Zero-Knowledge destination stripping, shareCodeHash validation, and GET /by-code/:codeHash RBAC + expiry', async () => {
+  const { app, repos } = setupTestApp();
+  await repos.users.addCircleMember('AliceUid00000000000001', 'BobUid0000000000000002', {
+    bidirectional: true,
+  });
+
+  const validHash = 'a'.repeat(64);
+  const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+  // Rejects plaintext 6-digit code in shareCodeHash
+  const badHashRes = await request(app)
+    .post('/api/journeys')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      id: 'j-bad-hash',
+      encryptedDestination: 'ENC_DEST',
+      shareCodeHash: '123456',
+      expiresAt: futureIso,
+    });
+  assert.equal(badHashRes.status, 400);
+
+  // Zero-Knowledge: strips destinationName when encryptedDestination is provided
+  const createRes = await request(app)
+    .post('/api/journeys')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      id: 'j-share-1',
+      destinationName: 'Should Be Stripped',
+      encryptedDestination: 'ENC_DEST_CIPHER',
+      encryptedWaypoints: 'ENC_WP',
+      shareCodeHash: validHash.toUpperCase(),
+      expiresAt: futureIso,
+    });
+  assert.equal(createRes.status, 201);
+  assert.equal(createRes.body.journey.destinationName, null);
+  assert.equal(createRes.body.journey.encryptedDestination, 'ENC_DEST_CIPHER');
+  assert.equal(createRes.body.journey.shareCodeHash, validHash);
+  assert.equal(createRes.body.journey.expiresAt, futureIso);
+
+  // Circle member Bob resolves active journey by SHA-256 codeHash
+  const bobLookup = await request(app)
+    .get(`/api/journeys/by-code/${validHash}`)
+    .set('Authorization', 'Bearer token-bob');
+  assert.equal(bobLookup.status, 200);
+  assert.equal(bobLookup.body.journey.journeyId, 'j-share-1');
+  assert.equal(bobLookup.body.journey.destinationName, null);
+
+  // Non-member Eve gets 403
+  const eveLookup = await request(app)
+    .get(`/api/journeys/by-code/${validHash}`)
+    .set('Authorization', 'Bearer token-eve');
+  assert.equal(eveLookup.status, 403);
+
+  // Invalid format gets 400; unknown SHA-256 gets 404
+  const invalidLookup = await request(app)
+    .get('/api/journeys/by-code/123456')
+    .set('Authorization', 'Bearer token-bob');
+  assert.equal(invalidLookup.status, 400);
+
+  const missingLookup = await request(app)
+    .get(`/api/journeys/by-code/${'b'.repeat(64)}`)
+    .set('Authorization', 'Bearer token-bob');
+  assert.equal(missingLookup.status, 404);
+
+  // PATCH updates shareCodeHash + expiresAt; expired journey returns 410 for Bob and 403 for Eve
+  const expiredIso = new Date(Date.now() - 60 * 1000).toISOString();
+  const rotatedHash = 'c'.repeat(64);
+  const patchRes = await request(app)
+    .patch('/api/journeys/j-share-1')
+    .set('Authorization', 'Bearer token-alice')
+    .send({ shareCodeHash: rotatedHash, expiresAt: expiredIso });
+  assert.equal(patchRes.status, 200);
+  assert.equal(patchRes.body.journey.shareCodeHash, rotatedHash);
+
+  const bobExpired = await request(app)
+    .get(`/api/journeys/by-code/${rotatedHash}`)
+    .set('Authorization', 'Bearer token-bob');
+  assert.equal(bobExpired.status, 410);
+  assert.equal(bobExpired.body.error, 'JOURNEY_EXPIRED');
+
+  const eveExpired = await request(app)
+    .get(`/api/journeys/by-code/${rotatedHash}`)
+    .set('Authorization', 'Bearer token-eve');
+  assert.equal(eveExpired.status, 403);
+});
+
+test('postgresRepositories.journeys runs idempotent schema migration, strips destination_name, and queries by share_code_hash', async () => {
+  const queries = [];
+  const mockRow = {
+    journey_id: 'pg-j-1',
+    user_id: 'AliceUid00000000000001',
+    destination_name: null,
+    encrypted_destination: 'ENC_DEST',
+    start_time: '2026-12-15T13:00:00.000Z',
+    status: 'active',
+    adaptive_interval_seconds: 10,
+    estimated_arrival: null,
+    latest_speed: null,
+    waypoint_count: 1,
+    encrypted_waypoints: 'ENC_WP',
+    nonce: 'n',
+    mac: 'm',
+    encrypted_latest_location: 'ENC_LOC',
+    recipient_keys_json: { BobUid0000000000000002: { wrappedKey: 'k' } },
+    share_code_hash: 'd'.repeat(64),
+    expires_at: '2026-12-15T14:00:00.000Z',
+    cancel_reason: null,
+    created_at: '2026-12-15T13:00:00.000Z',
+    updated_at: '2026-12-15T13:00:00.000Z',
+    completed_at: null,
+    cancelled_at: null,
+    is_expired: false,
+    is_authorized: true,
+  };
+  const mockDb = {
+    async ping() {
+      return true;
+    },
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      if (/SELECT/i.test(sql) && /FROM journeys/i.test(sql)) {
+        return [mockRow];
+      }
+      return [];
+    },
+    async withTransaction(fn) {
+      return fn(mockDb);
+    },
+  };
+
+  const pgRepos = createPostgresRepositories(mockDb);
+  const created = await pgRepos.journeys.create({
+    journeyId: 'pg-j-1',
+    userId: 'AliceUid00000000000001',
+    destinationName: 'Plaintext Should Not Persist',
+    encryptedDestination: 'ENC_DEST',
+    recipientKeys: { BobUid0000000000000002: { wrappedKey: 'k' } },
+    shareCodeHash: 'd'.repeat(64),
+    expiresAt: '2026-12-15T14:00:00.000Z',
+  });
+
+  assert.equal(created.destinationName, null);
+  assert.equal(created.shareCodeHash, 'd'.repeat(64));
+  assert.deepEqual(created.recipientKeys, { BobUid0000000000000002: { wrappedKey: 'k' } });
+  assert.ok(queries.some((q) => /ALTER TABLE journeys[\s\S]*ADD COLUMN IF NOT EXISTS share_code_hash/i.test(q.sql)));
+  assert.ok(queries.some((q) => /ADD COLUMN IF NOT EXISTS recipient_keys_json JSONB/i.test(q.sql)));
+  const insertQ = queries.find((q) => /INSERT INTO journeys/i.test(q.sql));
+  assert.ok(insertQ);
+  assert.equal(insertQ.params[2], null);
+  assert.equal(insertQ.params[13], JSON.stringify({ BobUid0000000000000002: { wrappedKey: 'k' } }));
+  assert.equal(insertQ.params[14], 'd'.repeat(64));
+
+  const found = await pgRepos.journeys.getByShareCodeHash('d'.repeat(64));
+  assert.equal(found.journey.journeyId, 'pg-j-1');
+  assert.equal(found.isExpired, false);
+
+  const foundWithCaller = await pgRepos.journeys.getByShareCodeHash('d'.repeat(64), 'BobUid0000000000000002');
+  assert.equal(foundWithCaller.journey.journeyId, 'pg-j-1');
+  assert.equal(foundWithCaller.authorized, true);
+});
+
+test('Journeys persist, return, and emit recipientKeys, and resist cross-user shareCodeHash shadowing', async () => {
+  const { app, repos, emitted } = setupTestApp();
+  await repos.users.addCircleMember('AliceUid00000000000001', 'BobUid0000000000000002', {
+    bidirectional: true,
+  });
+
+  const sharedHash = 'e'.repeat(64);
+  const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const recipientKeys = {
+    BobUid0000000000000002: { wrappedKey: 'WRAPPED_KEY_BOB', nonce: 'n1', mac: 'm1' },
+  };
+
+  // Invalid recipientKeys rejected
+  const badKeysRes = await request(app)
+    .post('/api/journeys')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      id: 'j-rk-bad',
+      encryptedDestination: 'ENC_DEST',
+      recipientKeys: ['not-a-plain-object'],
+    });
+  assert.equal(badKeysRes.status, 400);
+
+  // Alice creates journey with recipientKeys and shareCodeHash
+  const aliceCreate = await request(app)
+    .post('/api/journeys')
+    .set('Authorization', 'Bearer token-alice')
+    .send({
+      id: 'j-alice-shared',
+      encryptedDestination: 'ENC_ALICE_DEST',
+      encryptedWaypoints: 'ENC_ALICE_WP',
+      recipientKeys,
+      shareCodeHash: sharedHash,
+      expiresAt: futureIso,
+    });
+  assert.equal(aliceCreate.status, 201);
+  assert.deepEqual(aliceCreate.body.journey.recipientKeys, recipientKeys);
+  assert.ok(
+    emitted.some(
+      (e) =>
+        e.target === 'user:BobUid0000000000000002' &&
+        e.event === 'journey:updated' &&
+        e.payload.journeyId === 'j-alice-shared' &&
+        e.payload.recipientKeys?.BobUid0000000000000002?.wrappedKey === 'WRAPPED_KEY_BOB',
+    ),
+  );
+
+  // Eve (attacker outside circle) creates a newer journey with the SAME shareCodeHash
+  await new Promise((r) => setTimeout(r, 5));
+  const eveShadow = await request(app)
+    .post('/api/journeys')
+    .set('Authorization', 'Bearer token-eve')
+    .send({
+      id: 'j-eve-shadow',
+      encryptedDestination: 'ENC_EVE_DEST',
+      shareCodeHash: sharedHash,
+      expiresAt: futureIso,
+    });
+  assert.equal(eveShadow.status, 201);
+
+  // Bob (Alice's circle member) MUST still resolve Alice's journey instead of getting shadowed by Eve's 403
+  const bobResolve = await request(app)
+    .get(`/api/journeys/by-code/${sharedHash}`)
+    .set('Authorization', 'Bearer token-bob');
+  assert.equal(bobResolve.status, 200);
+  assert.equal(bobResolve.body.journey.journeyId, 'j-alice-shared');
+  assert.deepEqual(bobResolve.body.journey.recipientKeys, recipientKeys);
+
+  // PATCH updates recipientKeys and emits updated payload
+  const updatedKeys = {
+    BobUid0000000000000002: { wrappedKey: 'WRAPPED_KEY_BOB_V2', nonce: 'n2', mac: 'm2' },
+  };
+  const patchRes = await request(app)
+    .patch('/api/journeys/j-alice-shared')
+    .set('Authorization', 'Bearer token-alice')
+    .send({ recipientKeys: updatedKeys });
+  assert.equal(patchRes.status, 200);
+  assert.deepEqual(patchRes.body.journey.recipientKeys, updatedKeys);
+  assert.ok(
+    emitted.some(
+      (e) =>
+        e.target === 'user:BobUid0000000000000002' &&
+        e.event === 'journey:updated' &&
+        e.payload.recipientKeys?.BobUid0000000000000002?.wrappedKey === 'WRAPPED_KEY_BOB_V2',
+    ),
+  );
 });

@@ -22,6 +22,25 @@ export function createUsersRouter({ repos, realtime = null }) {
     }
   });
 
+  router.get('/me', async (req, res, next) => {
+    try {
+      const dbUser = await repos.users.getByUid(req.uid);
+      res.json({
+        user: {
+          uid: req.uid,
+          email: req.email ?? dbUser?.email ?? '',
+          displayName: dbUser?.displayName ?? req.user?.name ?? 'Người dùng',
+          photoUrl: dbUser?.photoUrl ?? null,
+          publicKeyFingerprint: dbUser?.publicKeyFingerprint ?? null,
+          role: req.user?.role ?? req.role ?? 'user',
+          accountStatus: req.user?.accountStatus ?? dbUser?.accountStatus ?? 'active',
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.put('/me', async (req, res, next) => {
     try {
       const body = req.body ?? {};
@@ -53,6 +72,18 @@ export function createUsersRouter({ repos, realtime = null }) {
       const memberUid = String(req.body?.memberUid ?? '').trim();
       if (!memberUid || memberUid === req.uid) {
         return next(httpError(400, 'BAD_REQUEST', 'Valid memberUid is required'));
+      }
+      if (typeof repos.users?.hasCircleConsent === 'function') {
+        const consented = await repos.users.hasCircleConsent(req.uid, memberUid);
+        if (!consented) {
+          return next(
+            httpError(
+              403,
+              'CONSENT_REQUIRED',
+              'Circle membership requires an accepted invitation or redeemed pairing code',
+            ),
+          );
+        }
       }
       await repos.users.addCircleMember(req.uid, memberUid, { bidirectional: false });
       const members = await repos.users.listCircleMemberUids(req.uid);
@@ -108,6 +139,15 @@ export function createUsersRouter({ repos, realtime = null }) {
       }
       const result = await repos.users.requestGuardian(req.uid, targetUid);
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+      if (result.forbidden && result.reason === 'GUARDIAN_CONFLICT') {
+        return next(
+          httpError(
+            409,
+            'GUARDIAN_CONFLICT',
+            'Không thể gửi yêu cầu giám hộ ngược lại cho thành viên đang giám hộ bạn.',
+          ),
+        );
+      }
       realtime?.emitToUsers([req.uid, targetUid], 'circle:guardian_request', result);
       res.json({ guardian: result });
     } catch (err) { next(err); }
@@ -121,7 +161,50 @@ export function createUsersRouter({ repos, realtime = null }) {
       }
       const result = await repos.users.respondGuardian(req.uid, guardianUid, req.body.accept);
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+      if (result.forbidden) {
+        return next(
+          httpError(403, 'GUARDIAN_LOCKED', 'Không thể tự gỡ quyền giám hộ đang được khóa bởi Phụ huynh'),
+        );
+      }
       realtime?.emitToUsers([req.uid, guardianUid], 'circle:member_updated', result);
+      res.json({ guardian: result });
+    } catch (err) { next(err); }
+  });
+
+  router.post('/circle/:memberUid/guardian-revoke', async (req, res, next) => {
+    try {
+      const targetUid = String(req.params.memberUid ?? '').trim();
+      if (!targetUid || targetUid === req.uid) {
+        return next(httpError(400, 'BAD_REQUEST', 'Valid memberUid is required'));
+      }
+      const result = await repos.users.revokeGuardian(req.uid, targetUid);
+      if (!result) return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+      if (result.forbidden) {
+        if (result.reason === 'GUARDIAN_LOCKED') {
+          return next(
+            httpError(
+              403,
+              'GUARDIAN_LOCKED',
+              'Người được giám hộ không thể hủy tư cách của Người giám hộ. Chỉ Người giám hộ mới có quyền hủy.',
+            ),
+          );
+        }
+        return next(
+          httpError(
+            403,
+            'NOT_GUARDIAN',
+            'Bạn không phải Người giám hộ của thành viên này.',
+          ),
+        );
+      }
+      realtime?.emitToUsers([req.uid, targetUid], 'circle:member_updated', result);
+      for (const zoneId of result.deletedZoneIds ?? []) {
+        realtime?.emitToUsers([req.uid, targetUid], 'safe_zone:deleted', {
+          zoneId,
+          guardianUid: req.uid,
+          targetUid,
+        });
+      }
       res.json({ guardian: result });
     } catch (err) { next(err); }
   });
@@ -136,6 +219,10 @@ export function createUsersRouter({ repos, realtime = null }) {
       if (result?.forbidden) {
         return next(httpError(403, 'GUARDIAN_LOCKED', 'Không thể ngắt kết nối với Phụ huynh đang giám hộ'));
       }
+      realtime?.emitToUsers([req.uid, memberUid], 'circle:member_removed', {
+        byUid: req.uid,
+        memberUid,
+      });
       res.json({ ok: true });
     } catch (err) {
       next(err);

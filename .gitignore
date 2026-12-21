@@ -50,3 +50,9 @@ android/.kotlin/
 
 # Widget Preview related
 .widget_preview/
+
+# Android Release Keystore & Signing secrets (NEVER commit)
+android/key.properties
+**/key.properties
+**/*.jks
+**/*.keystore

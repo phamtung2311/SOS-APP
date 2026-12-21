@@ -1,8 +1,8 @@
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
+import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 
 const Key directionModalKey = Key('direction_choice_modal');
@@ -30,24 +30,22 @@ Future<void> showDirectionChoiceModal({
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    builder: (sheetContext) => ClipRRect(
+    builder: (sheetContext) => Container(
       key: directionModalKey,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.95),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            border: Border.all(color: const Color(0x1F000000), width: 0.5),
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(
+          top: BorderSide(color: AppColors.borderLight, width: 1.0),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
                 // Grabber handle
                 Container(
                   width: 36,
@@ -145,9 +143,7 @@ Future<void> showDirectionChoiceModal({
           ),
         ),
       ),
-    ),
-  ),
-);
+    );
 }
 
 class _DirectionOptionCard extends StatelessWidget {

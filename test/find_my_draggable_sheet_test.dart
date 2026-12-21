@@ -73,7 +73,7 @@ void main() {
       appState.dispose();
     });
 
-    testWidgets('1.2 Cấu hình snapping chuẩn iOS Find My [0.14, 0.48, 0.88]',
+    testWidgets('1.2 Cấu hình snapping chuẩn Aura Safety V2 [0.23, 0.54, 0.86]',
         (tester) async {
       final appState = AppState();
 
@@ -98,9 +98,9 @@ void main() {
 
       final sheetWidget = tester.widget<DraggableScrollableSheet>(sheetFinder);
       expect(sheetWidget.snap, isTrue);
-      expect(sheetWidget.minChildSize, 0.14);
-      expect(sheetWidget.maxChildSize, 0.88);
-      expect(sheetWidget.snapSizes, const [0.14, 0.48, 0.88]);
+      expect(sheetWidget.minChildSize, 0.23);
+      expect(sheetWidget.maxChildSize, 0.86);
+      expect(sheetWidget.snapSizes, const [0.23, 0.54, 0.86]);
 
       appState.dispose();
     });
@@ -121,7 +121,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [member],
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: userLoc,
                 ),
               ],
@@ -151,7 +151,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [memberHigh, memberLow],
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -187,7 +187,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [mockMember],
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -220,7 +220,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [member],
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: const LatLng(21.0285, 105.8542),
                   onMemberLocate: (m) => locatedMember = m,
                   onMemberChat: (m) => chattedMember = m,
@@ -262,7 +262,7 @@ void main() {
               children: [
                 FindMyDraggableSheet(
                   appState: appState,
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -405,7 +405,7 @@ void main() {
                   appState: appState,
                   members: const [],
                   geofences: const [],
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -461,7 +461,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [member],
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: const LatLng(21.0285, 105.8542),
                   onMemberLocate: (m) => located = true,
                   onMemberChat: (m) => chatted = true,
@@ -523,7 +523,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [member],
-                  initialChildSize: 0.48,
+                  initialChildSize: 0.54,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -572,7 +572,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [member],
-                  initialChildSize: 0.14,
+                  initialChildSize: 0.23,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -614,7 +614,7 @@ void main() {
                 FindMyDraggableSheet(
                   appState: appState,
                   members: [member],
-                  initialChildSize: 0.14,
+                  initialChildSize: 0.23,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -654,7 +654,7 @@ void main() {
                   appState: appState,
                   sheetController: controller,
                   members: [m1, m2],
-                  initialChildSize: 0.14,
+                  initialChildSize: 0.23,
                   myLocation: const LatLng(21.0285, 105.8542),
                 ),
               ],
@@ -663,9 +663,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(controller.size, closeTo(0.14, 0.01));
+      expect(controller.size, closeTo(0.23, 0.01));
 
-      // Kéo chậm (dừng chuột trước khi thả -> velocity = 0) từ 0.14 lên ~90px (< nửa quãng đường tới 0.48)
+      // Kéo chậm (dừng chuột trước khi thả -> velocity = 0) từ 0.23 lên ~90px (< nửa quãng đường tới 0.54)
       final headerFinder = find.text('Vòng tròn gia đình');
       final gesture1 = await tester.startGesture(tester.getCenter(headerFinder));
       for (int i = 0; i < 6; i++) {
@@ -677,10 +677,10 @@ void main() {
       await gesture1.up();
       await tester.pumpAndSettle();
 
-      // Phải chốt lên 0.48 chứ KHÔNG tự tụt về 0.14
-      expect(controller.size, closeTo(0.48, 0.01));
+      // Phải chốt lên 0.54 chứ KHÔNG tự tụt về 0.23
+      expect(controller.size, closeTo(0.54, 0.01));
 
-      // Tiếp tục kéo tiêu đề "Vòng tròn gia đình" từ 0.48 lên ~100px (< điểm giữa 0.68) rồi dừng chuột nhả ra
+      // Tiếp tục kéo tiêu đề "Vòng tròn gia đình" từ 0.54 lên ~100px rồi dừng chuột nhả ra
       final gesture2 = await tester.startGesture(tester.getCenter(headerFinder));
       for (int i = 0; i < 6; i++) {
         await gesture2.moveBy(const Offset(0, -17));
@@ -690,16 +690,147 @@ void main() {
       await gesture2.up();
       await tester.pumpAndSettle();
 
-      // Phải chốt lên 0.88 chứ KHÔNG tự tụt ngược về 0.48
-      expect(controller.size, closeTo(0.88, 0.01));
+      // Phải chốt lên 0.86 chứ KHÔNG tự tụt ngược về 0.54
+      expect(controller.size, closeTo(0.86, 0.01));
 
-      // Vuốt xuống lại từ 0.88 -> 0.48 hoạt động mượt
+      // Vuốt xuống lại từ 0.86 -> 0.54 hoạt động mượt
       await tester.drag(headerFinder, const Offset(0, 120));
       await tester.pumpAndSettle();
-      expect(controller.size, closeTo(0.48, 0.01));
+      expect(controller.size, closeTo(0.54, 0.01));
 
       controller.dispose();
       appState.dispose();
     });
+
+    testWidgets(
+      '1.9 Nút ? mở bảng Hướng dẫn dùng Bản đồ gia đình và đóng bằng Đã hiểu',
+      (tester) async {
+        final appState = AppState();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  FindMyDraggableSheet(
+                    appState: appState,
+                    initialChildSize: 0.54,
+                    myLocation: const LatLng(21.0285, 105.8542),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byKey(findMyQuickGuideButtonKey), findsOneWidget);
+        await tester.tap(find.byKey(findMyQuickGuideButtonKey));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Hướng dẫn dùng Bản đồ gia đình'), findsOneWidget);
+        expect(find.text('Nút nhóm người (góc trên phải)'), findsOneWidget);
+        expect(find.text('Tab Vùng an toàn (Geofence)'), findsOneWidget);
+
+        await tester.tap(find.text('Đã hiểu'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Hướng dẫn dùng Bản đồ gia đình'), findsNothing);
+        appState.dispose();
+      },
+    );
+
+    testWidgets(
+      '1.10 Vùng an toàn cá nhân hiển thị ghi chú, hỗ trợ cập nhật và xóa có xác nhận',
+      (tester) async {
+        final appState = AppState();
+        final initialCount = appState.geofences.length;
+        expect(initialCount, greaterThanOrEqualTo(2));
+
+        // Kiểm tra hàm updateGeofence trên AppState
+        final first = appState.geofences.first;
+        appState.updateGeofence(
+          first.copyWith(name: 'Nhà mới', radiusMeters: 250, radiusKm: 0.25),
+        );
+        expect(appState.geofences.first.name, 'Nhà mới');
+        expect(appState.geofences.first.effectiveRadiusMeters, 250);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  FindMyDraggableSheet(
+                    appState: appState,
+                    initialChildSize: 0.86,
+                    myLocation: const LatLng(21.0285, 105.8542),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        await tester.tap(find.byKey(findMyTabGeofencesKey));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Chạm tên vùng để xem trên bản đồ'),
+          findsOneWidget,
+        );
+        expect(find.text('Nhà mới'), findsOneWidget);
+        expect(find.byKey(findMyGeofenceEditKey(first.id)), findsOneWidget);
+        expect(find.byKey(findMyGeofenceDeleteKey(first.id)), findsOneWidget);
+
+        // Bấm xóa -> xuất hiện hộp thoại xác nhận -> bấm Xóa
+        await tester.tap(find.byKey(findMyGeofenceDeleteKey(first.id)));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Xóa vùng an toàn?'), findsOneWidget);
+        await tester.tap(find.text('Xóa'));
+        await tester.pumpAndSettle();
+
+        expect(appState.geofences.length, initialCount - 1);
+        expect(find.text('Nhà mới'), findsNothing);
+
+        appState.dispose();
+      },
+    );
+
+    testWidgets(
+      '1.11 Peek Header đổi sang Cảnh báo SOS (đỏ) thay vì Tất cả an toàn khi có SOS hoạt động',
+      (tester) async {
+        final appState = AppState();
+        await appState.activateSos(
+          lat: 21.0285,
+          lng: 105.8542,
+          isMocked: false,
+          senderName: 'Con',
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  FindMyDraggableSheet(
+                    appState: appState,
+                    initialChildSize: 0.54,
+                    myLocation: const LatLng(21.0285, 105.8542),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Cảnh báo SOS'), findsOneWidget);
+        expect(find.text('Tất cả an toàn'), findsNothing);
+
+        appState.dispose();
+      },
+    );
   });
 }

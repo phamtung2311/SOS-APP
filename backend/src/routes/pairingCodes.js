@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
-import { sensitiveRateLimit } from '../middleware/rateLimit.js';
+import { createSensitiveRateLimit } from '../middleware/rateLimit.js';
 
-export function createPairingCodesRouter({ repos, realtime }) {
+export function createPairingCodesRouter({ repos, realtime, telemetry = null } = {}) {
   const router = Router();
+  const limiter = createSensitiveRateLimit({ telemetry });
 
-  router.post('/', sensitiveRateLimit, async (req, res, next) => {
+  router.post('/', limiter, async (req, res, next) => {
     try {
       const body = req.body ?? {};
       const code = String(body.code ?? '').trim();
@@ -32,7 +33,7 @@ export function createPairingCodesRouter({ repos, realtime }) {
     }
   });
 
-  router.get('/:code', sensitiveRateLimit, async (req, res, next) => {
+  router.get('/:code', limiter, async (req, res, next) => {
     try {
       const code = String(req.params.code ?? '').trim();
       const pairing = await repos.pairingCodes.getByCode(code);
@@ -50,7 +51,7 @@ export function createPairingCodesRouter({ repos, realtime }) {
     }
   });
 
-  router.post('/:code/redeem', sensitiveRateLimit, async (req, res, next) => {
+  router.post('/:code/redeem', limiter, async (req, res, next) => {
     try {
       const code = String(req.params.code ?? '').trim();
       const result = await repos.pairingCodes.redeem(code, req.uid, req.email);

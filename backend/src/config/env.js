@@ -1,12 +1,95 @@
 import 'dotenv/config';
 
+const DEFAULT_ADMIN_EMAILS = ['admin@atbm.vn', 'm1@gmail.com'];
+
+let _prodDemoBlockedWarned = false;
+
+export function parseCsvEmails(raw) {
+  return String(raw ?? '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function parseCorsOrigins(raw) {
+  return String(raw ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function getAdminEmails() {
+  if (process.env.ADMIN_EMAILS !== undefined) {
+    return parseCsvEmails(process.env.ADMIN_EMAILS);
+  }
+  return [...DEFAULT_ADMIN_EMAILS];
+}
+
+/**
+ * Task 4.2 — Fail-Closed Demo Auth Lock:
+ * - Mặc định TẮT (`false`) khi biến `ALLOW_DEMO_AUTH` không được đặt.
+ * - Khi `NODE_ENV === 'production'`: TUYỆT ĐỐI cưỡng chế `false`, kể cả khi
+ *   `ALLOW_DEMO_AUTH=true` bị cấu hình nhầm, kèm cảnh báo bảo mật rõ ràng.
+ */
+export function isDemoAuthEnabled() {
+  const nodeEnv = String(process.env.NODE_ENV ?? 'development').trim().toLowerCase();
+  const rawFlag = String(process.env.ALLOW_DEMO_AUTH ?? '').trim().toLowerCase();
+
+  if (nodeEnv === 'production') {
+    if (rawFlag === 'true' && !_prodDemoBlockedWarned) {
+      _prodDemoBlockedWarned = true;
+      console.warn(
+        '[SECURITY] ALLOW_DEMO_AUTH=true detected while NODE_ENV=production — FORCED OFF (Fail-Closed). All demo: tokens are strictly rejected.',
+      );
+    }
+    return false;
+  }
+
+  return rawFlag === 'true';
+}
+
+/**
+ * Task 4.2 — CORS Hardening:
+ * - Khi `NODE_ENV === 'production'` và `CORS_ORIGINS` (hoặc `CORS_ORIGIN`) trống hoặc `*`,
+ *   từ chối Fail-Closed (`false`), tuyệt đối không mở rộng wildcard `*` kèm credentials.
+ * - Khi ở `development`/`test`, giữ tương thích dev cục bộ.
+ */
+export function resolveCorsOriginOption() {
+  const nodeEnv = String(process.env.NODE_ENV ?? 'development').trim().toLowerCase();
+  const rawOrigins = process.env.CORS_ORIGINS ?? process.env.CORS_ORIGIN ?? '';
+  const origins = parseCorsOrigins(rawOrigins);
+
+  if (nodeEnv === 'production') {
+    const explicit = origins.filter((origin) => origin !== '*');
+    if (explicit.length === 0) {
+      return false;
+    }
+    return (origin, callback) => {
+      // Cho phép request không có Origin (app mobile native / curl / same-origin)
+      if (!origin || explicit.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    };
+  }
+
+  if (origins.length === 0 || origins.includes('*')) {
+    return true;
+  }
+  return origins;
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 3000),
-  corsOrigin: process.env.CORS_ORIGIN ?? '*',
+  corsOrigin: process.env.CORS_ORIGINS ?? process.env.CORS_ORIGIN ?? '',
+  adminEmails: getAdminEmails(),
+  get allowDemoAuth() {
+    return isDemoAuthEnabled();
+  },
   tls: {
-    keyPath: process.env.TLS_KEY_PATH ?? '',
-    certPath: process.env.TLS_CERT_PATH ?? '',
+    keyPath: process.env.HTTPS_KEY_PATH ?? process.env.TLS_KEY_PATH ?? '',
+    certPath: process.env.HTTPS_CERT_PATH ?? process.env.TLS_CERT_PATH ?? '',
   },
   postgres: {
     connectionString: process.env.DATABASE_URL ?? '',

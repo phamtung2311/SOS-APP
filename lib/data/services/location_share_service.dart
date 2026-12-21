@@ -286,6 +286,7 @@ class LocationShareService {
     required double lng,
     required SecretKey key,
     String? sessionKeyId,
+    Map<String, String>? recipientKeys,
   }) async {
     final encryptedEvent = await _crypto.encryptLocationPayload(
       lat: lat,
@@ -306,6 +307,8 @@ class LocationShareService {
           'senderEmail': senderEmail,
         if (sessionKeyId != null && sessionKeyId.isNotEmpty)
           'sessionKeyId': sessionKeyId,
+        if (recipientKeys != null && recipientKeys.isNotEmpty)
+          'recipientKeys': recipientKeys,
       };
       await _apiClient.post('/api/geofence-events', data);
     } catch (e) {
@@ -332,21 +335,19 @@ class LocationShareService {
     DateTime timestamp = DateTime.now();
 
     if (encryptedEvent.isNotEmpty) {
-      try {
-        final payload = await _crypto.decryptLocationPayload(
-          encryptedBase64: encryptedEvent,
-          key: key,
-        );
-        lat = (payload['lat'] as num).toDouble();
-        lng = (payload['lng'] as num).toDouble();
-        distanceKm = (payload['distanceKm'] as num?)?.toDouble() ?? distanceKm;
-        radiusKm = (payload['radiusKm'] as num?)?.toDouble() ?? radiusKm;
-        zoneId = (payload['zoneId'] as String?) ?? zoneId;
-        final ts = (payload['timestamp'] as num?)?.toInt();
-        if (ts != null) {
-          timestamp = DateTime.fromMillisecondsSinceEpoch(ts);
-        }
-      } catch (_) {}
+      final payload = await _crypto.decryptLocationPayload(
+        encryptedBase64: encryptedEvent,
+        key: key,
+      );
+      lat = (payload['lat'] as num).toDouble();
+      lng = (payload['lng'] as num).toDouble();
+      distanceKm = (payload['distanceKm'] as num?)?.toDouble() ?? distanceKm;
+      radiusKm = (payload['radiusKm'] as num?)?.toDouble() ?? radiusKm;
+      zoneId = (payload['zoneId'] as String?) ?? zoneId;
+      final ts = (payload['timestamp'] as num?)?.toInt();
+      if (ts != null) {
+        timestamp = DateTime.fromMillisecondsSinceEpoch(ts);
+      }
     }
 
     return GeofenceAlertEvent(

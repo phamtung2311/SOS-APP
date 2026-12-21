@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:sos_safe_family/core/constants.dart';
@@ -30,15 +29,39 @@ abstract interface class SosAudioHardwareBackend {
   Future<Uint8List?> stopRecording();
   Future<bool> playAudio(Uint8List bytes);
   Future<void> stopAudio();
+  void setOnPlaybackCompleted(VoidCallback? callback);
 }
 
 /// Kết nối tới `MainActivity.kt` qua MethodChannel `vn.atbm.sos/audio`.
 class NativeSosAudioBackend implements SosAudioHardwareBackend {
-  const NativeSosAudioBackend({
+  NativeSosAudioBackend({
     MethodChannel? channel,
   }) : _channel = channel ?? const MethodChannel('vn.atbm.sos/audio');
 
   final MethodChannel _channel;
+  static final Map<String, NativeSosAudioBackend> _activeBackends =
+      <String, NativeSosAudioBackend>{};
+
+  @override
+  void setOnPlaybackCompleted(VoidCallback? callback) {
+    try {
+      if (callback == null) {
+        if (identical(_activeBackends[_channel.name], this)) {
+          _activeBackends.remove(_channel.name);
+          _channel.setMethodCallHandler(null);
+        }
+        return;
+      }
+      _activeBackends[_channel.name] = this;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onSosAudioCompleted') {
+          callback();
+        }
+      });
+    } catch (_) {
+      // No-op trên môi trường unit test pure-Dart chưa khởi tạo ServicesBinding.
+    }
+  }
 
   @override
   Future<bool> startRecording({required int maxSeconds}) async {
@@ -97,7 +120,7 @@ class SosAudioService {
     CryptoService? crypto,
     SosAudioHardwareBackend? backend,
   }) : _crypto = crypto ?? CryptoService(),
-       _backend = backend ?? const NativeSosAudioBackend();
+       _backend = backend ?? NativeSosAudioBackend();
 
   final CryptoService _crypto;
   final SosAudioHardwareBackend _backend;
@@ -107,9 +130,25 @@ class SosAudioService {
   DateTime? _recordingStartedAt;
   Timer? _autoStopTimer;
   Completer<Uint8List?>? _activeRecordingCompleter;
+  VoidCallback? _onPlaybackCompleted;
 
   bool get isRecording => _isRecording;
   bool get isPlaying => _isPlaying;
+
+  /// Đăng ký callback khi phần cứng phát xong đoạn ghi âm SOS (ví dụ hết 15s).
+  void setOnPlaybackCompleted(VoidCallback? callback) {
+    _onPlaybackCompleted = callback;
+    if (callback == null) {
+      _backend.setOnPlaybackCompleted(null);
+    } else {
+      _backend.setOnPlaybackCompleted(_handleHardwarePlaybackCompleted);
+    }
+  }
+
+  void _handleHardwarePlaybackCompleted() {
+    _isPlaying = false;
+    _onPlaybackCompleted?.call();
+  }
 
   /// Mã hóa trực tiếp byte âm thanh thô bằng AES-256-GCM.
   Future<EncryptedSosAudio> encryptAudioBytes({
@@ -246,6 +285,7 @@ class SosAudioService {
   }
 
   Future<void> dispose() async {
+    setOnPlaybackCompleted(null);
     await cancelRecording();
     await stopPlayback();
   }

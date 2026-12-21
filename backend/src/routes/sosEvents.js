@@ -2,19 +2,261 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
 import { createSosAbuseGuard, createSosRateLimit } from '../middleware/rateLimit.js';
+import { buildPublicGuestJourneyResponse } from '../services/guestJourneyPayload.js';
+import { createFcmService } from '../services/fcmService.js';
+import {
+  EVIDENCE_EVENT_TYPES,
+  GENESIS_PREV_HASH,
+  computeEntryHash,
+  findForbiddenEvidenceKey,
+  isValidHex64,
+  normalizeCapturedAtIso,
+  parseAndValidateP256Spki,
+  verifyEcdsaP256P1363,
+  verifyEvidenceChain,
+} from '../services/evidenceLedgerService.js';
+
+const VALID_TRIGGER_SOURCES = new Set(['manual', 'duress_pin', 'dead_man_switch']);
+
+function normalizeTriggerSource(raw, fallback = 'manual') {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const val = String(raw).trim().toLowerCase();
+  if (!VALID_TRIGGER_SOURCES.has(val)) return null;
+  return val;
+}
 
 export function createSosEventsRouter({
   repos,
   realtime,
+  fcmService = createFcmService(),
+  telemetry = null,
   enableRateLimit = true,
   sosRateLimitOptions,
 } = {}) {
   const router = Router();
-  const sosLimiter = createSosRateLimit(sosRateLimitOptions);
-  const sosAbuseGuard = createSosAbuseGuard();
+  const sosLimiter = createSosRateLimit({ ...sosRateLimitOptions, telemetry });
+  const sosAbuseGuard = createSosAbuseGuard({ telemetry });
   const postMiddlewares = enableRateLimit
     ? [sosLimiter, sosAbuseGuard]
     : [sosAbuseGuard];
+
+  async function validateEvidenceCandidate({ sosId, rawEvidence, actorUid, ipAddress }) {
+    const body = rawEvidence && typeof rawEvidence === 'object' ? rawEvidence : null;
+    if (!body) {
+      throw httpError(400, 'BAD_REQUEST', 'Evidence payload is required');
+    }
+
+    const forbiddenKey = findForbiddenEvidenceKey(body);
+    if (forbiddenKey) {
+      throw httpError(
+        400,
+        'ZERO_KNOWLEDGE_VIOLATION',
+        `Plaintext/sensitive key "${forbiddenKey}" is forbidden in SOS evidence ledger`,
+      );
+    }
+
+    const eventType = String(body.eventType ?? '').trim().toUpperCase();
+    if (!EVIDENCE_EVENT_TYPES.has(eventType)) {
+      throw httpError(400, 'BAD_REQUEST', `Unsupported evidence eventType: ${eventType}`);
+    }
+
+    const seq = Number(body.seq);
+    if (!Number.isInteger(seq) || seq < 0) {
+      throw httpError(400, 'BAD_REQUEST', 'seq must be a non-negative integer');
+    }
+
+    const deviceId = String(body.deviceId ?? '').trim();
+    if (!deviceId || deviceId.length > 256) {
+      throw httpError(400, 'BAD_REQUEST', 'deviceId is required');
+    }
+
+    const capturedAtRaw = typeof body.capturedAt === 'string' ? body.capturedAt.trim() : '';
+    const capturedAtIso = normalizeCapturedAtIso(capturedAtRaw);
+    if (!capturedAtIso || capturedAtRaw !== capturedAtIso) {
+      throw httpError(
+        400,
+        'BAD_REQUEST',
+        'capturedAt must be a canonical UTC ISO-8601 string (e.g. 2026-12-17T03:45:00.000Z)',
+      );
+    }
+
+    const payloadHash = String(body.payloadHash ?? '').trim().toLowerCase();
+    const prevHash = String(body.prevHash ?? '').trim().toLowerCase();
+    const entryHash = String(body.entryHash ?? '').trim().toLowerCase();
+    const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
+
+    if (!isValidHex64(payloadHash) || !isValidHex64(prevHash) || !isValidHex64(entryHash)) {
+      throw httpError(
+        400,
+        'BAD_REQUEST',
+        'payloadHash, prevHash, and entryHash must be 64-character lowercase SHA-256 hex strings',
+      );
+    }
+    if (!signature) {
+      throw httpError(400, 'BAD_REQUEST', 'signature is required');
+    }
+
+    const latest = await repos.evidenceLedger.getLatestBySosId(sosId);
+    const expectedSeq = latest ? latest.seq + 1 : 0;
+    const expectedPrevHash = latest ? latest.entryHash : GENESIS_PREV_HASH;
+
+    if (seq !== expectedSeq || prevHash !== expectedPrevHash) {
+      await telemetry?.recordEvent?.({
+        uid: actorUid,
+        deviceId,
+        eventType: 'EVIDENCE_TAMPER_ATTEMPT',
+        severity: 'HIGH',
+        ipAddress,
+        metadata: {
+          sosId,
+          reason: seq !== expectedSeq ? 'SEQ_MISMATCH' : 'PREV_HASH_MISMATCH',
+          expectedSeq,
+          receivedSeq: seq,
+        },
+      });
+      throw httpError(
+        409,
+        'EVIDENCE_CHAIN_CONFLICT',
+        `Evidence chain conflict: expected seq=${expectedSeq} and matching prevHash`,
+      );
+    }
+
+    const recomputedHash = computeEntryHash({
+      sosId,
+      seq,
+      eventType,
+      senderUid: actorUid,
+      deviceId,
+      capturedAt: capturedAtIso,
+      payloadHash,
+      prevHash,
+    });
+    if (recomputedHash !== entryHash) {
+      await telemetry?.recordEvent?.({
+        uid: actorUid,
+        deviceId,
+        eventType: 'EVIDENCE_TAMPER_ATTEMPT',
+        severity: 'HIGH',
+        ipAddress,
+        metadata: {
+          sosId,
+          seq,
+          reason: 'ENTRY_HASH_MISMATCH',
+        },
+      });
+      throw httpError(
+        400,
+        'INVALID_EVIDENCE_SIGNATURE',
+        'entryHash does not match canonical SHA-256 hash formula',
+      );
+    }
+
+    const registeredDevice =
+      typeof repos.devices?.getById === 'function'
+        ? await repos.devices.getById(deviceId)
+        : null;
+    const rawSpki =
+      (typeof body.signingPublicKeySpki === 'string' && body.signingPublicKeySpki.trim()
+        ? body.signingPublicKeySpki.trim()
+        : null) ?? registeredDevice?.signingPublicKeySpki ?? null;
+
+    const parsedSpki = parseAndValidateP256Spki(rawSpki);
+    if (!parsedSpki.valid) {
+      await telemetry?.recordEvent?.({
+        uid: actorUid,
+        deviceId,
+        eventType: 'EVIDENCE_TAMPER_ATTEMPT',
+        severity: 'HIGH',
+        ipAddress,
+        metadata: {
+          sosId,
+          seq,
+          reason: 'INVALID_SPKI_PUBLIC_KEY',
+        },
+      });
+      throw httpError(
+        400,
+        'INVALID_EVIDENCE_SIGNATURE',
+        parsedSpki.error || 'Valid ECDSA P-256 signingPublicKeySpki is required',
+      );
+    }
+
+    if (
+      typeof body.signingKeyFingerprint === 'string' &&
+      body.signingKeyFingerprint.trim() &&
+      body.signingKeyFingerprint.trim().toLowerCase() !== parsedSpki.fingerprint
+    ) {
+      await telemetry?.recordEvent?.({
+        uid: actorUid,
+        deviceId,
+        eventType: 'EVIDENCE_TAMPER_ATTEMPT',
+        severity: 'HIGH',
+        ipAddress,
+        metadata: {
+          sosId,
+          seq,
+          reason: 'KEY_FINGERPRINT_MISMATCH',
+        },
+      });
+      throw httpError(
+        400,
+        'INVALID_EVIDENCE_SIGNATURE',
+        'signingKeyFingerprint does not match signingPublicKeySpki',
+      );
+    }
+
+    const sigOk = verifyEcdsaP256P1363({
+      entryHash,
+      signatureBase64: signature,
+      spkiBase64: parsedSpki.spkiBase64,
+    });
+    if (!sigOk) {
+      await telemetry?.recordEvent?.({
+        uid: actorUid,
+        deviceId,
+        eventType: 'EVIDENCE_TAMPER_ATTEMPT',
+        severity: 'HIGH',
+        ipAddress,
+        metadata: {
+          sosId,
+          seq,
+          reason: 'ECDSA_P256_SIGNATURE_INVALID',
+        },
+      });
+      throw httpError(
+        400,
+        'INVALID_EVIDENCE_SIGNATURE',
+        'ECDSA P-256 IEEE P1363 signature verification failed',
+      );
+    }
+
+    return {
+      id: `ev_${crypto.randomUUID()}`,
+      sosId,
+      seq,
+      eventType,
+      senderUid: actorUid,
+      deviceId,
+      capturedAt: capturedAtIso,
+      payloadHash,
+      prevHash,
+      entryHash,
+      signature,
+      signerType: 'device_keystore',
+      signingPublicKeySpki: parsedSpki.spkiBase64,
+      signingKeyFingerprint: parsedSpki.fingerprint,
+    };
+  }
+
+  async function validateAndAppendEvidence({ sosEvent, rawEvidence, actorUid, ipAddress }) {
+    const validated = await validateEvidenceCandidate({
+      sosId: sosEvent.sosId,
+      rawEvidence,
+      actorUid,
+      ipAddress,
+    });
+    return repos.evidenceLedger.append(validated);
+  }
 
   router.get('/', async (req, res, next) => {
     try {
@@ -50,12 +292,34 @@ export function createSosEventsRouter({
       if (existing) {
         return next(httpError(409, 'CONFLICT', 'SOS event with this sosId already exists'));
       }
+      const triggerSource = normalizeTriggerSource(body.triggerSource, 'manual');
+      if (!triggerSource) {
+        return next(
+          httpError(
+            400,
+            'BAD_REQUEST',
+            'triggerSource must be manual, duress_pin, or dead_man_switch',
+          ),
+        );
+      }
+
+      let validatedInitialEvidence = null;
+      if (body.initialEvidence && typeof body.initialEvidence === 'object') {
+        validatedInitialEvidence = await validateEvidenceCandidate({
+          sosId,
+          rawEvidence: body.initialEvidence,
+          actorUid: req.uid,
+          ipAddress: req.ip ?? null,
+        });
+      }
+
       const event = await repos.sosEvents.create({
         sosId,
         senderUid: req.uid,
         senderName: String(body.senderName ?? 'Thành viên'),
         senderEmail: body.senderEmail ?? req.email ?? null,
         status: 'active',
+        triggerSource,
         encryptedEvent: String(body.encryptedEvent),
         encryptedLocation: String(body.encryptedLocation),
         encryptedAudio:
@@ -77,11 +341,94 @@ export function createSosEventsRouter({
           : null,
       });
 
+      let initialEvidenceEntry = null;
+      if (validatedInitialEvidence) {
+        initialEvidenceEntry = await repos.evidenceLedger.append(validatedInitialEvidence);
+      }
+
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', event);
-      res.status(201).json({ event });
+      telemetry?.emitSosAlert?.(event, {
+        evidenceCount: initialEvidenceEntry ? 1 : 0,
+        evidenceChainStatus: initialEvidenceEntry ? 'signed' : 'unsigned',
+      });
+
+      if (event.triggerSource === 'duress_pin') {
+        await telemetry?.recordEvent?.({
+          uid: req.uid,
+          eventType: 'DURESS_SOS',
+          severity: 'CRITICAL',
+          ipAddress: req.ip ?? null,
+          metadata: {
+            sosId: event.sosId,
+            source: 'sos_events_post',
+            triggerSource: 'duress_pin',
+          },
+        });
+      }
+
+      // Notify any guest watching an active shared journey of this user
+      if (realtime?.emitJourneyGuestUpdate && repos.journeys?.listActiveSharedByUserId) {
+        try {
+          const activeShared = await repos.journeys.listActiveSharedByUserId(req.uid);
+          for (const j of activeShared) {
+            if (!j.shareCodeHash) continue;
+            const guestView = await repos.journeys.getPublicGuestViewByCodeHash?.(j.shareCodeHash);
+            const guestPayload = buildPublicGuestJourneyResponse(
+              guestView ?? { journey: j, hasActiveSos: true, isExpired: false },
+            );
+            if (guestPayload && guestPayload.status === 'active') {
+              realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload);
+            }
+          }
+        } catch {
+          // Non-fatal guest broadcast
+        }
+      }
+
+      try {
+        const targetMemberUids = (Array.isArray(members) ? members : []).filter(
+          (uid) => uid && uid !== req.uid,
+        );
+        const tokenRows = targetMemberUids.length
+          ? await repos.users?.getFcmTokensByUids?.(targetMemberUids)
+          : [];
+        const targetTokens = (Array.isArray(tokenRows) ? tokenRows : [])
+          .filter((row) => {
+            if (typeof row === 'string') return true;
+            return Boolean(row && row.uid !== req.uid);
+          })
+          .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))
+          .filter((t) => typeof t === 'string' && t.trim().length > 0);
+
+        await fcmService?.sendSosNotification?.({
+          tokens: targetTokens,
+          event,
+          senderUid: req.uid,
+        });
+      } catch (fcmErr) {
+        console.warn(
+          '[sosEvents] Non-fatal FCM dispatch failure:',
+          fcmErr?.message ?? fcmErr,
+        );
+      }
+
+      res.status(201).json({
+        event,
+        ...(initialEvidenceEntry ? { initialEvidence: initialEvidenceEntry } : {}),
+      });
     } catch (err) {
       if (err?.code === '23505') {
+        await telemetry?.recordEvent?.({
+          uid: req.uid ?? null,
+          eventType: 'REPLAY_BLOCKED',
+          severity: 'HIGH',
+          ipAddress: req.ip ?? null,
+          metadata: {
+            source: 'postgres_unique_nonce',
+            sosId: req.body?.sosId ?? null,
+          },
+        });
         return next(
           httpError(
             409,
@@ -125,6 +472,7 @@ export function createSosEventsRouter({
       });
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', updated);
+      telemetry?.emitSosAlert?.(updated);
       res.json({ event: updated });
     } catch (err) {
       next(err);
@@ -142,11 +490,117 @@ export function createSosEventsRouter({
       if (!['active', 'resolved', 'cancelled'].includes(status)) {
         return next(httpError(400, 'BAD_REQUEST', 'Invalid SOS status'));
       }
+      const triggerSource =
+        req.body?.triggerSource !== undefined
+          ? normalizeTriggerSource(req.body.triggerSource, null)
+          : null;
+      if (req.body?.triggerSource !== undefined && !triggerSource) {
+        return next(
+          httpError(
+            400,
+            'BAD_REQUEST',
+            'triggerSource must be manual, duress_pin, or dead_man_switch',
+          ),
+        );
+      }
 
-      const updated = await repos.sosEvents.updateStatus(existing.sosId, status);
+      const updated = await repos.sosEvents.updateStatus(existing.sosId, status, {
+        triggerSource,
+      });
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', updated);
+      telemetry?.emitSosAlert?.(updated);
+
+      if (triggerSource === 'duress_pin') {
+        await telemetry?.recordEvent?.({
+          uid: req.uid,
+          eventType: 'DURESS_SOS',
+          severity: 'CRITICAL',
+          ipAddress: req.ip ?? null,
+          metadata: {
+            sosId: updated.sosId,
+            source: 'sos_events_patch',
+            triggerSource: 'duress_pin',
+          },
+        });
+      }
+
+      if (realtime?.emitJourneyGuestUpdate && repos.journeys?.listActiveSharedByUserId) {
+        try {
+          const activeShared = await repos.journeys.listActiveSharedByUserId(req.uid);
+          for (const j of activeShared) {
+            if (!j.shareCodeHash) continue;
+            const guestView = await repos.journeys.getPublicGuestViewByCodeHash?.(j.shareCodeHash);
+            const guestPayload = buildPublicGuestJourneyResponse(
+              guestView ?? { journey: j, hasActiveSos: status === 'active', isExpired: false },
+            );
+            if (guestPayload && guestPayload.status === 'active') {
+              realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload);
+            }
+          }
+        } catch {
+          // Non-fatal guest broadcast
+        }
+      }
       res.json({ event: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Task 3.2: Append-Only Hash-Chained & Signed SOS Evidence Ledger (Zero-Knowledge)
+  // ---------------------------------------------------------------------------
+
+  router.post('/:sosId/evidence', async (req, res, next) => {
+    try {
+      const existing = await repos.sosEvents.getById(req.params.sosId);
+      if (!existing) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
+      if (existing.senderUid !== req.uid) {
+        return next(
+          httpError(403, 'FORBIDDEN', 'Only SOS sender can append evidence entries'),
+        );
+      }
+
+      const entry = await validateAndAppendEvidence({
+        sosEvent: existing,
+        rawEvidence: req.body,
+        actorUid: req.uid,
+        ipAddress: req.ip ?? null,
+      });
+
+      const evidenceCount = entry.seq + 1;
+      telemetry?.emitSosAlert?.(existing, {
+        evidenceCount,
+        evidenceChainStatus: 'signed',
+      });
+
+      res.status(201).json({ entry, evidenceCount });
+    } catch (err) {
+      if (err?.code === '23505') {
+        return next(
+          httpError(409, 'EVIDENCE_CHAIN_CONFLICT', 'Evidence sequence number already exists'),
+        );
+      }
+      next(err);
+    }
+  });
+
+  router.get('/:sosId/evidence', async (req, res, next) => {
+    try {
+      const existing = await repos.sosEvents.getById(req.params.sosId);
+      if (!existing) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
+      const allowed = await repos.users.isCircleMember(existing.senderUid, req.uid);
+      if (!allowed) {
+        return next(httpError(403, 'FORBIDDEN', 'Not in sender family circle'));
+      }
+      const entries = await repos.evidenceLedger.listBySosId(existing.sosId);
+      const verification = verifyEvidenceChain(entries);
+      res.json({
+        sosId: existing.sosId,
+        entries,
+        verification,
+      });
     } catch (err) {
       next(err);
     }

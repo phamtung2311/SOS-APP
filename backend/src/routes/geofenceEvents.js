@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
 
-export function createGeofenceEventsRouter({ repos, realtime }) {
+export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
   const router = Router();
 
   router.get('/', async (req, res, next) => {
@@ -45,14 +45,14 @@ export function createGeofenceEventsRouter({ repos, realtime }) {
       const isGuardianExit = String(body.action) === 'exit_distance';
       if (explicitGuardianUid) {
         const settings = await repos.users.getCircleMemberSettings(explicitGuardianUid, req.uid);
-        if (!settings || settings.alertEnabled !== false) {
+        if (settings && settings.alertEnabled !== false) {
           targets.add(explicitGuardianUid);
         }
       } else {
         const guardianZones = await repos.safeZones.listForTarget(req.uid);
         for (const zone of guardianZones) {
           const settings = await repos.users.getCircleMemberSettings(zone.guardianUid, req.uid);
-          if (!settings || settings.alertEnabled !== false) {
+          if (settings && settings.alertEnabled !== false) {
             targets.add(zone.guardianUid);
           }
         }
@@ -62,6 +62,36 @@ export function createGeofenceEventsRouter({ repos, realtime }) {
         for (const m of members) targets.add(m);
       }
       realtime?.emitToUsers([...targets], 'geofence:event', event);
+
+      if (isGuardianExit && fcmService?.sendGeofenceExitNotification) {
+        try {
+          const recipientUids = [...targets].filter((uid) => uid && uid !== req.uid);
+          const tokenRows = recipientUids.length
+            ? await repos.users?.getFcmTokensByUids?.(recipientUids)
+            : [];
+          const targetTokens = (Array.isArray(tokenRows) ? tokenRows : [])
+            .filter((row) => {
+              if (typeof row === 'string') return true;
+              return Boolean(row && row.uid !== req.uid);
+            })
+            .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))
+            .filter((t) => typeof t === 'string' && t.trim().length > 0);
+
+          if (targetTokens.length > 0) {
+            await fcmService.sendGeofenceExitNotification({
+              tokens: targetTokens,
+              event,
+              senderUid: req.uid,
+            });
+          }
+        } catch (fcmErr) {
+          console.warn(
+            '[geofenceEvents] Non-fatal FCM dispatch failure:',
+            fcmErr?.message ?? fcmErr,
+          );
+        }
+      }
+
       res.status(201).json({ event });
     } catch (err) {
       next(err);

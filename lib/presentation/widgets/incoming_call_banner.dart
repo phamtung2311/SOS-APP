@@ -75,11 +75,23 @@ class IncomingCallBanner extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 2),
-                const Text(
-                  '🔒 Cuộc gọi thoại bảo mật E2EE',
-                  style: TextStyle(color: Color(0xFF34D399), fontSize: 11),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                const Row(
+                  children: [
+                    Icon(
+                      Icons.lock_rounded,
+                      color: Color(0xFF34D399),
+                      size: 12,
+                    ),
+                    SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        'Cuộc gọi thoại bảo mật E2EE',
+                        style: TextStyle(color: Color(0xFF34D399), fontSize: 11),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -122,18 +134,22 @@ class _BannerButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: SizedBox(
-        width: 40,
-        height: 40,
-        child: Material(
-          color: color,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: Icon(icon, color: Colors.white, size: 19),
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Material(
+            color: color,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: Icon(icon, color: Colors.white, size: 19),
+            ),
           ),
         ),
       ),

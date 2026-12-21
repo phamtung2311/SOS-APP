@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
+import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 
-/// Thanh trạng thái "Phát vị trí bảo mật" siêu mỏng (36dp) — Minimalist Safety
-/// Guard. Thay thế banner gradient to đùng trong tab Danh bạ:
-/// chấm trạng thái + nhãn + switch nhỏ gọn, nền trắng mờ, bo góc 12dp.
+/// Thanh trạng thái "Phát vị trí bảo mật" siêu gọn (36dp) — Minimalist Safety
+/// Guard. Chấm trạng thái + nhãn + switch thống nhất, nền sạch bo góc 12dp.
 class SlimLocationStatusBar extends StatelessWidget {
   const SlimLocationStatusBar({
     super.key,
@@ -17,49 +17,91 @@ class SlimLocationStatusBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 36,
+      constraints: const BoxConstraints(minHeight: 54),
       decoration: BoxDecoration(
-        color: enabled
-            ? const Color(0xFF10B981).withValues(alpha: 0.08)
-            : AppColors.backgroundLight,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: enabled
-              ? const Color(0xFF10B981).withValues(alpha: 0.25)
-              : AppColors.borderLight,
-          width: 1,
-        ),
+        gradient: enabled ? AppColors.heroGradient : null,
+        color: enabled ? null : AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: enabled
+            ? const [
+                BoxShadow(
+                  color: Color(0x220B132B),
+                  blurRadius: 18,
+                  offset: Offset(0, 8),
+                ),
+              ]
+            : AppColors.ambientShadow,
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(
         children: [
           Container(
-            width: 8,
-            height: 8,
+            width: 34,
+            height: 34,
             decoration: BoxDecoration(
-              color: enabled ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
               shape: BoxShape.circle,
+              color: enabled
+                  ? AppColors.safeGreen.withValues(alpha: 0.22)
+                  : AppColors.surfaceSubtle,
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              enabled ? 'Đang phát vị trí bảo mật' : 'Đã tạm dừng chia sẻ vị trí',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: enabled ? const Color(0xFF059669) : AppColors.textSecondary,
+            alignment: Alignment.center,
+            child: Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: enabled ? AppColors.safeGreen : AppColors.iconInactive,
+                shape: BoxShape.circle,
+                boxShadow: enabled
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x8810B981),
+                          blurRadius: 8,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
               ),
             ),
           ),
-          Switch.adaptive(
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  enabled
+                      ? 'Đang bảo vệ & chia sẻ vị trí'
+                      : 'Đã tạm dừng chia sẻ vị trí',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: enabled ? Colors.white : AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  enabled
+                      ? 'Mã hóa đầu cuối trực tuyến'
+                      : 'Bật để người thân thấy vị trí của bạn',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: enabled
+                        ? Colors.white.withValues(alpha: 0.72)
+                        : AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          AppUiKit.adaptiveSwitch(
             value: enabled,
             onChanged: onChanged,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            activeThumbColor: Colors.white,
-            activeTrackColor: AppColors.emeraldGreen,
-            inactiveThumbColor: Colors.white,
-            inactiveTrackColor: const Color(0xFFCBD5E1),
           ),
         ],
       ),
@@ -70,8 +112,8 @@ class SlimLocationStatusBar extends StatelessWidget {
 /// Banner "Chia sẻ vị trí của tôi" — card gradient ngọc lục bảo.
 ///
 /// Khi đang phát: nền gradient `#059669 → #10B981`, chữ trắng, icon radar
-/// phát sóng trực tiếp (vòng lan tỏa) và switch cao cấp.
-/// Khi tạm dừng: nền trắng mờ, chữ xám — vẫn giữ bố cục để không nhảy layout.
+/// phát sóng trực tiếp (vòng lan tỏa) và switch thống nhất.
+/// Khi tạm dừng: nền trắng sạch, chữ xám — vẫn giữ bố cục để không nhảy layout.
 class LocationSharingBanner extends StatefulWidget {
   const LocationSharingBanner({
     super.key,
@@ -116,12 +158,12 @@ class _LocationSharingBannerState extends State<LocationSharingBanner>
       decoration: BoxDecoration(
         gradient: on
             ? const LinearGradient(
-                colors: [Color(0xFF059669), Color(0xFF10B981)],
+                colors: [AppColors.safeGreen, Color(0xFF10B981)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               )
             : null,
-        color: on ? null : AppColors.backgroundLight,
+        color: on ? null : AppColors.surface,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
           color: on ? Colors.transparent : AppColors.borderLight,
@@ -170,7 +212,7 @@ class _LocationSharingBannerState extends State<LocationSharingBanner>
                       decoration: BoxDecoration(
                         color: on
                             ? Colors.white.withValues(alpha: 0.22)
-                            : const Color(0xFFE2E8F0),
+                            : AppColors.borderLight,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
@@ -178,7 +220,7 @@ class _LocationSharingBannerState extends State<LocationSharingBanner>
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
-                          color: on ? Colors.white : const Color(0xFF64748B),
+                          color: on ? Colors.white : AppColors.textSecondary,
                         ),
                       ),
                     ),
@@ -191,7 +233,9 @@ class _LocationSharingBannerState extends State<LocationSharingBanner>
                       : 'Tạm dừng chia sẻ tọa độ tới người thân',
                   style: TextStyle(
                     fontSize: 11.5,
-                    color: on ? Colors.white.withValues(alpha: 0.92) : const Color(0xFF64748B),
+                    color: on
+                        ? Colors.white.withValues(alpha: 0.92)
+                        : AppColors.textSecondary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -199,14 +243,10 @@ class _LocationSharingBannerState extends State<LocationSharingBanner>
               ],
             ),
           ),
-          // ---------- SWITCH CAO CẤP ----------
-          Switch.adaptive(
+          // ---------- SWITCH THỐNG NHẤT ----------
+          AppUiKit.adaptiveSwitch(
             value: on,
             onChanged: widget.onChanged,
-            activeThumbColor: Colors.white,
-            activeTrackColor: const Color(0xFF047857),
-            inactiveThumbColor: Colors.white,
-            inactiveTrackColor: const Color(0xFFCBD5E1),
           ),
         ],
       ),

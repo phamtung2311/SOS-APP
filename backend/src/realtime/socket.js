@@ -1,13 +1,43 @@
 import { Server } from 'socket.io';
-import { verifyIdToken } from '../middleware/auth.js';
+import { resolveCorsOriginOption } from '../config/env.js';
+import { resolveUserAuthContext, verifyIdToken } from '../middleware/auth.js';
+import {
+  buildPublicGuestJourneyResponse,
+  hashShareCode,
+  SHARE_CODE_RE,
+} from '../services/guestJourneyPayload.js';
 
-export function createRealtimeHub({ server, repos, tokenVerifier } = {}) {
+export function createRealtimeHub({
+  server,
+  repos,
+  tokenVerifier,
+  telemetry = null,
+  guestJoinMaxAttempts = 10,
+  guestJoinWindowMs = 15 * 60 * 1000,
+} = {}) {
   const io = server
     ? new Server(server, {
-        cors: { origin: true, credentials: true },
+        cors: { origin: resolveCorsOriginOption(), credentials: true },
         transports: ['websocket', 'polling'],
       })
     : null;
+
+  const guestJoinAttemptsByIp = new Map();
+
+  function checkAndRecordGuestAttempt(ip) {
+    const key = ip || 'anonymous';
+    const now = Date.now();
+    const record = guestJoinAttemptsByIp.get(key);
+    if (!record || now - record.windowStart > guestJoinWindowMs) {
+      guestJoinAttemptsByIp.set(key, { count: 1, windowStart: now });
+      return { allowed: true, count: 1 };
+    }
+    record.count += 1;
+    if (record.count > guestJoinMaxAttempts) {
+      return { allowed: false, count: record.count };
+    }
+    return { allowed: true, count: record.count };
+  }
 
   if (io) {
     io.use(async (socket, next) => {
@@ -15,9 +45,27 @@ export function createRealtimeHub({ server, repos, tokenVerifier } = {}) {
         const authToken =
           socket.handshake.auth?.token ??
           socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '');
+
+        // Isolated Guest Live-Tracking mode (no Firebase JWT, zero access to user/soc rooms)
+        if (!authToken && socket.handshake.auth?.mode === 'guest') {
+          socket.data.isGuest = true;
+          socket.data.uid = null;
+          socket.data.email = null;
+          socket.data.role = 'guest';
+          socket.user = null;
+          return next();
+        }
+
         const decoded = await verifyIdToken(authToken, tokenVerifier);
-        socket.data.uid = decoded.uid;
-        socket.data.email = decoded.email ?? null;
+        const userContext = await resolveUserAuthContext(decoded, repos);
+        if (userContext.accountStatus === 'locked') {
+          return next(new Error('ACCOUNT_LOCKED'));
+        }
+        socket.data.isGuest = false;
+        socket.data.uid = userContext.uid;
+        socket.data.email = userContext.email ?? null;
+        socket.data.role = userContext.role;
+        socket.user = userContext;
         return next();
       } catch {
         return next(new Error('UNAUTHORIZED'));
@@ -25,15 +73,117 @@ export function createRealtimeHub({ server, repos, tokenVerifier } = {}) {
     });
 
     io.on('connection', (socket) => {
+      // --- STRICTLY ISOLATED GUEST SOCKET ---
+      if (socket.data.isGuest) {
+        socket.on('join', (_room, ack) => {
+          ack?.({ ok: false, error: 'FORBIDDEN_GUEST' });
+        });
+
+        socket.on('guest:leave_journey', () => {
+          for (const room of socket.rooms) {
+            if (room.startsWith('journey:')) {
+              socket.leave(room);
+            }
+          }
+        });
+
+        socket.on('guest:join_journey', async (payload, ack) => {
+          try {
+            const clientIp =
+              socket.handshake.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
+              socket.handshake.address ||
+              'anonymous';
+
+            if (
+              payload &&
+              typeof payload === 'object' &&
+              (Object.prototype.hasOwnProperty.call(payload, 'key') ||
+                Object.prototype.hasOwnProperty.call(payload, 'decryptionKey'))
+            ) {
+              ack?.({ ok: false, error: 'ZERO_KNOWLEDGE_VIOLATION' });
+              return;
+            }
+
+            const rateCheck = checkAndRecordGuestAttempt(clientIp);
+            if (!rateCheck.allowed) {
+              await telemetry?.recordEvent?.({
+                uid: null,
+                eventType: 'RATE_LIMIT_HIT',
+                severity: 'HIGH',
+                ipAddress: clientIp,
+                metadata: {
+                  limiter: 'guest_socket_join_journey',
+                  attempts: rateCheck.count,
+                },
+              });
+              ack?.({ ok: false, error: 'RATE_LIMITED' });
+              return;
+            }
+
+            const shareCode = String(payload?.shareCode ?? '').trim();
+            if (!SHARE_CODE_RE.test(shareCode)) {
+              ack?.({ ok: false, error: 'INVALID_SHARE_CODE' });
+              return;
+            }
+
+            const codeHash = hashShareCode(shareCode);
+            const found = repos?.journeys?.getPublicGuestViewByCodeHash
+              ? await repos.journeys.getPublicGuestViewByCodeHash(codeHash)
+              : null;
+
+            if (!found) {
+              ack?.({ ok: false, error: 'JOURNEY_NOT_FOUND' });
+              return;
+            }
+
+            const guestPayload = buildPublicGuestJourneyResponse(found);
+            if (!guestPayload || guestPayload.status !== 'active') {
+              ack?.({
+                ok: false,
+                error: 'JOURNEY_ENDED',
+                status: guestPayload?.status ?? 'ended',
+                journey: guestPayload,
+              });
+              return;
+            }
+
+            for (const room of socket.rooms) {
+              if (room.startsWith('journey:')) {
+                socket.leave(room);
+              }
+            }
+
+            const targetRoom = `journey:${guestPayload.journeyId}`;
+            socket.join(targetRoom);
+            ack?.({ ok: true, journey: guestPayload });
+          } catch {
+            ack?.({ ok: false, error: 'INTERNAL_ERROR' });
+          }
+        });
+
+        return;
+      }
+
+      // --- AUTHENTICATED USER / ADMIN SOCKET ---
       const uid = socket.data.uid;
       if (uid) {
         socket.join(`user:${uid}`);
+        socket.join('community:risks');
       }
 
       socket.on('join', async (room, ack) => {
         try {
           if (typeof room !== 'string') {
             ack?.({ ok: false, error: 'INVALID_ROOM' });
+            return;
+          }
+          if (room === 'soc:monitor') {
+            if (socket.user?.role !== 'admin') {
+              ack?.({ ok: false, error: 'FORBIDDEN' });
+              return;
+            }
+            socket.join('soc:monitor');
+            ack?.({ ok: true });
             return;
           }
           if (room === `user:${uid}`) {
@@ -93,6 +243,28 @@ export function createRealtimeHub({ server, repos, tokenVerifier } = {}) {
     emitToRoom(room, event, payload) {
       if (!io || !room) return;
       io.to(room).emit(event, payload);
+    },
+    emitToSoc(event, payload) {
+      if (!io || !event) return;
+      io.to('soc:monitor').emit(event, payload);
+    },
+    emitDeviceCommand(targetUid, command) {
+      if (!io || !targetUid) return;
+      io.to(`user:${targetUid}`).emit('device:command', command);
+    },
+    emitJourneyGuestUpdate(journeyId, guestPayload) {
+      if (!io || !journeyId || !guestPayload) return;
+      io.to(`journey:${journeyId}`).emit('journey:update', guestPayload);
+    },
+    emitJourneyGuestEnded(journeyId, guestPayload) {
+      if (!io || !journeyId) return;
+      const room = `journey:${journeyId}`;
+      io.to(room).emit('journey:ended', guestPayload ?? { journeyId, status: 'ended' });
+      io.in(room).socketsLeave(room);
+    },
+    emitCommunityRiskUpdate(riskPayload) {
+      if (!io || !riskPayload) return;
+      io.to('community:risks').emit('community:risk_updated', riskPayload);
     },
   };
 }

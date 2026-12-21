@@ -213,6 +213,21 @@ class FakeBackendApiClient implements BackendApiClient {
     }
 
     if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'journeys') {
+      if (segs.length == 4 && segs[2] == 'by-code') {
+        final codeHash = segs[3];
+        final now = DateTime.now();
+        for (final j in store.journeys.values) {
+          if (j['shareCodeHash'] == codeHash) {
+            final expRaw = j['expiresAt']?.toString();
+            final exp = expRaw != null ? DateTime.tryParse(expRaw) : null;
+            if (exp != null && now.isAfter(exp)) {
+              throw const NotFoundException(404, 'Shared journey expired');
+            }
+            return <String, dynamic>{'journey': Map<String, dynamic>.from(j)};
+          }
+        }
+        throw const NotFoundException(404, 'Shared journey not found');
+      }
       if (segs.length == 3) {
         final j = store.journeys[segs[2]];
         if (j == null) {

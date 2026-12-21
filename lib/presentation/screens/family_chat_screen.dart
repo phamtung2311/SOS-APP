@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:sos_safe_family/core/app_state.dart';
+import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/data/models/chat_message.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/backend_api_client.dart';
@@ -13,7 +14,6 @@ import 'package:sos_safe_family/data/services/secure_storage_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/key_recovery_dialog.dart';
 import 'package:sos_safe_family/presentation/screens/member_detail_screen.dart';
-import 'package:sos_safe_family/presentation/widgets/nickname_dialog.dart';
 import 'package:uuid/uuid.dart';
 
 /// Key của nút gọi điện thoại bảo mật trên AppBar (dùng cho test).
@@ -67,7 +67,6 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
   Uint8List? _sharedKey;
   String? _peerPublicKeyB64;
   bool _isE2EE = false;
-  SessionKeyMode _sessionKeyMode = SessionKeyMode.fallbackDerived;
   bool _isLoading = true;
   bool _hasConnectionError = false;
   bool _authMissingError = false;
@@ -108,9 +107,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           _observedAppState = AppScope.read(context);
           final peerId = widget.memberId ?? _resolvedPeerUid;
           _observedAppState?.setActiveChatPeerUid(peerId);
-          if (peerId != null) {
-            _observedAppState?.markChatAsRead(peerId);
-          }
+          _observedAppState?.markChatAsRead(peerId);
         } catch (_) {}
       }
       _bootstrap();
@@ -155,9 +152,9 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
   static DateTime? _parseDate(dynamic raw) {
     if (raw == null) return null;
-    if (raw is DateTime) return raw;
-    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
-    if (raw is String) return DateTime.tryParse(raw);
+    if (raw is DateTime) return raw.toLocal();
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw).toLocal();
+    if (raw is String) return DateTime.tryParse(raw)?.toLocal();
     return null;
   }
 
@@ -244,7 +241,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
   /// 2. Lấy `publicKey` của đối phương (peer) từ Firestore collection `users/{peerUid}`.
   /// 3. Nạp khóa bí mật của chính mình từ Android Keystore (SecureStorage).
   /// 4. Thực hiện ECDH X25519 + HKDF-SHA256 để sinh ra cùng 1 khóa phiên AES-256.
-  /// 5. Nếu thiếu peer key: Fallback về `deriveRoomKey` và gán `_isE2EE = false`.
+  /// 5. Nếu thiếu peer key: Từ chối Fail-Closed (`MissingPeerPublicKeyException`), tuyệt đối không hạ cấp khóa tĩnh.
   Future<void> _bootstrap() async {
     if (!mounted) return;
     setState(() {
@@ -391,7 +388,6 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
     Uint8List? keyBytes;
     bool isE2eeSuccess = false;
-    SessionKeyMode sessionKeyMode = SessionKeyMode.fallbackDerived;
 
     if (peerPublicKeyB64 != null &&
         peerPublicKeyB64.isNotEmpty &&
@@ -411,7 +407,6 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
             theirPublicKeyB64: peerPublicKeyB64,
           );
           isE2eeSuccess = true;
-          sessionKeyMode = SessionKeyMode.e2eeX25519;
           debugPrint(
             '[FamilyChatScreen] ✅ Thiết lập khóa E2EE ECDH X25519 thành công.',
           );
@@ -422,11 +417,11 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     }
 
     if (!isE2eeSuccess || keyBytes == null) {
-      keyBytes = await _crypto.deriveRoomKey(_chatId);
+      // Fail-Closed: tuyệt đối không hạ cấp sang khóa dẫn xuất từ roomId.
+      keyBytes = null;
       isE2eeSuccess = false;
-      sessionKeyMode = SessionKeyMode.fallbackDerived;
       debugPrint(
-        '[FamilyChatScreen] ⚠️ Thiếu peer key -> Fallback deriveRoomKey (demo)',
+        '[FamilyChatScreen] ❌ Thiếu khóa công khai E2EE X25519 của thành viên — Fail-Closed (không hạ cấp khóa yếu).',
       );
     }
 
@@ -453,21 +448,107 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       _sharedKey = keyBytes;
       _peerPublicKeyB64 = peerPublicKeyB64;
       _isE2EE = isE2eeSuccess;
-      _sessionKeyMode = sessionKeyMode;
-      _isLoading = api != null;
-      _hasConnectionError = false;
+      _isLoading = api != null && keyBytes != null;
+      _hasConnectionError = keyBytes == null;
       _authMissingError = false;
     });
 
     debugPrint(
-      '[CHAT] bootstrap myUid=${_myUid ?? 'null'} peerUid=${_resolvedPeerUid.isNotEmpty ? _resolvedPeerUid : 'null'} room=$_chatId kind=${_isDemoFallbackRoom ? 'email-fallback' : 'uid'} key=${_isE2EE ? 'E2EE' : 'demo'} myEmail=${_myEmail ?? 'null'} peerEmail=${_peerEmail ?? 'null'}',
+      '[CHAT] bootstrap myUid=${_myUid ?? 'null'} peerUid=${_resolvedPeerUid.isNotEmpty ? _resolvedPeerUid : 'null'} room=$_chatId kind=${_isDemoFallbackRoom ? 'email-fallback' : 'uid'} key=${_isE2EE ? 'E2EE' : 'fail-closed'} myEmail=${_myEmail ?? 'null'} peerEmail=${_peerEmail ?? 'null'}',
     );
     _observedAppState?.setActiveChatPeerUid(
       _resolvedPeerUid.isNotEmpty ? _resolvedPeerUid : widget.memberId,
     );
     await _loadPeerNickname();
-    _listenToMessages(keyBytes);
-    _listenToChatDoc();
+    if (keyBytes != null) {
+      _listenToMessages(keyBytes);
+      _listenToChatDoc();
+    }
+  }
+
+  /// Làm mới khóa phiên và giải mã lại toàn bộ tin nhắn sau khi khôi phục khóa E2EE.
+  void _reloadAfterKeyRecovery() {
+    if (!mounted) return;
+    setState(() {
+      _sharedKey = null;
+      _messages.clear();
+    });
+    _bootstrap();
+  }
+
+  /// Mở tùy chọn Sao lưu hoặc Khôi phục khóa E2EE từ nút trên AppBar.
+  Future<void> _handleKeyBackupSyncAction() async {
+    final appState = _observedAppState ?? AppScope.read(context);
+    if (appState.isWaitingForKeyRecovery) {
+      await KeyRecoveryDialog.showRecovery(
+        context,
+        onSuccess: _reloadAfterKeyRecovery,
+      );
+      return;
+    }
+
+    final hasRemote = await appState.refreshRemoteBackupStatus();
+    if (!mounted) return;
+
+    if (!hasRemote) {
+      await KeyRecoveryDialog.showBackupSetup(context);
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(
+                title: Text(
+                  'Quản lý bản sao lưu khóa E2EE',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  'Tài khoản đã có bản sao lưu khóa trên máy chủ.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.lock_reset, color: Color(0xFF1E88E5)),
+                title: const Text('Khôi phục khóa E2EE từ máy chủ'),
+                subtitle: const Text(
+                  'Nhập mật mã để khôi phục khóa cũ và giải mã lại lịch sử tin nhắn.',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  KeyRecoveryDialog.showRecovery(
+                    context,
+                    onSuccess: _reloadAfterKeyRecovery,
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.security, color: Colors.orange),
+                title: const Text('Cập nhật mật mã sao lưu E2EE'),
+                subtitle: const Text(
+                  'Sao lưu cặp khóa hiện tại trên thiết bị này (ghi đè bản cũ).',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  KeyRecoveryDialog.showBackupSetup(context);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// Nạp biệt danh (từ SharedPreferences của tôi) và tên gốc của đối phương.
@@ -496,28 +577,6 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     if (mounted) {
       setState(() {});
     }
-  }
-
-  /// Mở dialog đặt/đổi/xóa biệt danh ngay trong phòng Chat.
-  /// Sau khi lưu/xóa sẽ nạp lại để AppBar hiện tên mới.
-  Future<void> _openNicknameDialog() async {
-    final appState = _observedAppState ?? AppScope.read(context);
-    final uid =
-        (_resolvedPeerUid.isNotEmpty ? _resolvedPeerUid : widget.memberId ?? '')
-            .trim();
-    final originalName = _peerOriginalName.isNotEmpty
-        ? _peerOriginalName
-        : _peerDisplayName;
-    await showNicknameDialog(
-      context,
-      appState,
-      uid,
-      originalName: originalName,
-      initialNickname: _peerNickname.trim().isNotEmpty
-          ? _peerNickname.trim()
-          : null,
-    );
-    await _loadPeerNickname();
   }
 
   /// Lắng nghe trạng thái phòng chat ("Đang nhập...") realtime qua Socket.IO
@@ -928,7 +987,6 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           _peerPublicKeyB64 = latestPub;
           _sharedKey = refreshedKey;
           _isE2EE = true;
-          _sessionKeyMode = SessionKeyMode.e2eeX25519;
         });
       } else {
         _peerPublicKeyB64 = latestPub;
@@ -1055,7 +1113,11 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     Uint8List? imgBytes;
     if (!isExpired) {
       if (existingIndex != -1) {
-        text = _messages[existingIndex].plaintext;
+        final cachedText = _messages[existingIndex].plaintext;
+        if (cachedText != null &&
+            cachedText != '[Không thể giải mã: Sai khóa E2EE]') {
+          text = cachedText;
+        }
         imgBytes = _messages[existingIndex].decryptedImageBytes;
       }
 
@@ -1305,13 +1367,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       )..['id'] = msgId;
       await _postChatMessageWithEnsureRoom(api, docMap);
 
-      final appState = AppScope.read(context);
-      final memberId = widget.memberId ?? _resolvedPeerUid;
-      if (memberId != null) {
-        appState.updateChatPreviewAsSender(memberId, text);
-      }
-
       if (mounted) {
+        final appState = AppScope.read(context);
+        final memberId = widget.memberId ?? _resolvedPeerUid;
+        appState.updateChatPreviewAsSender(memberId, text);
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == msgId);
           if (idx != -1) {
@@ -1410,13 +1469,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       )..['id'] = msgId;
       await _postChatMessageWithEnsureRoom(api, docMap);
 
-      final appState = AppScope.read(context);
-      final memberId = widget.memberId ?? _resolvedPeerUid;
-      if (memberId != null) {
-        appState.updateChatPreviewAsSender(memberId, '', isImage: true);
-      }
-
       if (mounted) {
+        final appState = AppScope.read(context);
+        final memberId = widget.memberId ?? _resolvedPeerUid;
+        appState.updateChatPreviewAsSender(memberId, '', isImage: true);
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == msgId);
           if (idx != -1) {
@@ -1469,13 +1525,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       )..['id'] = failedMsg.id;
       await _postChatMessageWithEnsureRoom(api, docMap);
 
-      final appState = AppScope.read(context);
-      final memberId = widget.memberId ?? _resolvedPeerUid;
-      if (memberId != null) {
-        appState.updateChatPreviewAsSender(memberId, failedMsg.plaintext ?? '', isImage: failedMsg.type == MessageType.image);
-      }
-
       if (mounted) {
+        final appState = AppScope.read(context);
+        final memberId = widget.memberId ?? _resolvedPeerUid;
+        appState.updateChatPreviewAsSender(memberId, failedMsg.plaintext ?? '', isImage: failedMsg.type == MessageType.image);
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == failedMsg.id);
           if (idx != -1) {
@@ -1590,8 +1643,20 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     if (message.isExpired) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            '🔒 Tin nhắn đã tự hủy và được giải phóng hoàn toàn khỏi bộ nhớ thiết bị',
+          content: Row(
+            children: [
+              Icon(
+                Icons.lock_clock_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Tin nhắn đã tự hủy và được giải phóng hoàn toàn khỏi bộ nhớ thiết bị',
+                ),
+              ),
+            ],
           ),
           duration: Duration(seconds: 2),
         ),
@@ -1668,20 +1733,18 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
               child: GestureDetector(
                 onTap: () {
                   final memberId = widget.memberId ?? _resolvedPeerUid;
-                  if (memberId != null) {
-                    try {
-                      final state = AppScope.read(context);
-                      final member = state.findMemberById(memberId);
-                      if (member != null) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => MemberDetailScreen(member: member),
-                          ),
-                        );
-                      }
-                    } catch (_) {}
-                  }
+                  try {
+                    final state = AppScope.read(context);
+                    final member = state.findMemberById(memberId);
+                    if (member != null) {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => MemberDetailScreen(member: member),
+                        ),
+                      );
+                    }
+                  } catch (_) {}
                 },
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1759,57 +1822,35 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                             ),
                           ),
                           SizedBox(width: 5),
-                          Text(
-                            '✏️ Đang soạn tin...',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF1E88E5),
+                          Icon(
+                            Icons.edit_rounded,
+                            size: 12,
+                            color: Color(0xFF1E88E5),
+                          ),
+                          SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              'Đang soạn tin...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF1E88E5),
+                              ),
                             ),
                           ),
                         ],
                       )
                     else
-                      Row(
-                        children: [
-                          Icon(
-                            _sessionKeyMode == SessionKeyMode.e2eeX25519
-                                ? Icons.lock_rounded
-                                : Icons.warning_amber_rounded,
-                            size: 11,
-                            color: _sessionKeyMode == SessionKeyMode.e2eeX25519
-                                ? const Color(0xFF43A047)
-                                : const Color(0xFFE65100),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              _sessionKeyMode == SessionKeyMode.e2eeX25519
-                                  ? 'E2EE: ECDH X25519 / AES-256-GCM'
-                                  : 'CẢNH BÁO: Khóa fallback (${_sessionKeyMode.name})',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color:
-                                    _sessionKeyMode == SessionKeyMode.e2eeX25519
-                                    ? const Color(0xFF2E7D32)
-                                    : const Color(0xFFE65100),
-                              ),
-                            ),
-                          ),
-                        ],
+                      const Text(
+                        'Đang hoạt động',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF2E7D32),
+                        ),
                       ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'room=${_chatId.isNotEmpty ? _chatId : 'unknown'} | kind=${_isDemoFallbackRoom ? 'email-fallback' : 'uid'} | key=${_isE2EE ? 'E2EE' : 'demo'} | myEmail=${(_myEmail ?? '').isNotEmpty ? _myEmail : 'n/a'} | peerEmail=${(_peerEmail ?? '').isNotEmpty ? _peerEmail : 'n/a'}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        color: Color(0xFF607D8B),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -1850,16 +1891,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           IconButton(
             tooltip: 'Sao lưu / Khôi phục khóa E2EE',
             icon: const Icon(Icons.cloud_sync, color: Color(0xFF1E88E5)),
-            onPressed: () {
-              if (_observedAppState?.isWaitingForKeyRecovery == true) {
-                KeyRecoveryDialog.showRecovery(
-                  context,
-                  onSuccess: () => _bootstrap(),
-                );
-              } else {
-                KeyRecoveryDialog.showBackupSetup(context);
-              }
-            },
+            onPressed: _handleKeyBackupSyncAction,
           ),
         ],
       ),
@@ -1916,7 +1948,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                     ),
                     onPressed: () => KeyRecoveryDialog.showRecovery(
                       context,
-                      onSuccess: () => _bootstrap(),
+                      onSuccess: _reloadAfterKeyRecovery,
                     ),
                   ),
                 ],
@@ -1948,57 +1980,6 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                 ],
               ),
             ),
-          // Security / Warning info banner ở đầu hội thoại
-          if (_sessionKeyMode == SessionKeyMode.fallbackDerived || !_isE2EE)
-            Container(
-              width: double.infinity,
-              color: const Color(0xFFFFF3E0),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: const Row(
-                children: [
-                  Icon(
-                    Icons.warning_amber_rounded,
-                    size: 16,
-                    color: Color(0xFFE65100),
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Cảnh báo: Đang sử dụng khóa dự phòng (fallbackDerived) – chưa kích hoạt mã hóa X25519 E2EE',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        height: 1.35,
-                        color: Color(0xFFE65100),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            Container(
-              width: double.infinity,
-              color: const Color(0xFFE8F5E9),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: const Row(
-                children: [
-                  Icon(Icons.lock_rounded, size: 16, color: Color(0xFF2E7D32)),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '🔒 Nội dung và hình ảnh được mã hóa đầu cuối (E2EE X25519). Kẻ trung gian trên đường truyền chỉ thấy chuỗi mã hóa vô nghĩa.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.35,
-                        color: Color(0xFF2E7D32),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
           // Messages View
           Expanded(
             child: _isLoading && _messages.isEmpty && !_hasConnectionError
@@ -2126,64 +2107,94 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
   Widget _buildInputBar() {
     return Container(
-      padding: EdgeInsets.only(
-        left: 4,
-        right: 12,
-        top: 8,
-        bottom: MediaQuery.of(context).padding.bottom + 8,
+      padding: EdgeInsets.fromLTRB(
+        12,
+        6,
+        12,
+        MediaQuery.of(context).padding.bottom + 10,
       ),
-      color: Colors.white,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          IconButton(
-            tooltip: 'Gửi ảnh',
-            icon: const Icon(Icons.image_outlined, color: Color(0xFF546E7A)),
-            onPressed: _sharedKey == null ? null : _pickAndSendImage,
-          ),
-          _buildEphemeralButton(),
-          Expanded(
-            child: TextField(
-              controller: _inputController,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _sendText(),
-              minLines: 1,
-              maxLines: 4,
-              decoration: InputDecoration(
-                hintText: 'Nhắn tin bảo mật…',
-                isDense: true,
-                filled: true,
-                fillColor: const Color(0xFFF1F3F6),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  borderSide: BorderSide.none,
+      color: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(26),
+          boxShadow: AppColors.ambientShadow,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            IconButton(
+              tooltip: 'Gửi ảnh',
+              icon: const Icon(
+                Icons.image_outlined,
+                color: AppColors.textSecondary,
+                size: 22,
+              ),
+              onPressed: _sharedKey == null ? null : _pickAndSendImage,
+            ),
+            _buildEphemeralButton(),
+            Expanded(
+              child: TextField(
+                controller: _inputController,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _sendText(),
+                minLines: 1,
+                maxLines: 4,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  color: AppColors.textPrimary,
                 ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 11,
+                decoration: const InputDecoration(
+                  hintText: 'Nhắn tin…',
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.transparent,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 11,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-          _isSending
-              ? const Padding(
-                  padding: EdgeInsets.all(10),
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+            const SizedBox(width: 4),
+            _isSending
+                ? const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.accentBlue,
+                      ),
+                    ),
+                  )
+                : Container(
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: AppColors.brandGradient,
+                    ),
+                    child: IconButton(
+                      tooltip: 'Gửi',
+                      constraints: const BoxConstraints(
+                        minWidth: 40,
+                        minHeight: 40,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(
+                        Icons.send_rounded,
+                        color: Colors.white,
+                        size: 19,
+                      ),
+                      onPressed: _isSending ? null : _sendText,
+                    ),
                   ),
-                )
-              : IconButton.filled(
-                  tooltip: 'Gửi',
-                  style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xFF1E88E5),
-                  ),
-                  icon: const Icon(Icons.send_rounded, color: Colors.white),
-                  onPressed: _isSending ? null : _sendText,
-                ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2299,8 +2310,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
             message.ephemeralUntil != null &&
             DateTime.now().isAfter(message.ephemeralUntil!));
 
-    final bubbleColor = isMine ? const Color(0xFF1E88E5) : Colors.white;
-    final textColor = isMine ? Colors.white : const Color(0xFF18191F);
+    final textColor = isMine ? Colors.white : AppColors.textPrimary;
     final avatarUrl = !isMine
         ? (message.senderPhotoUrl ?? widget.peerPhotoUrl)
         : (message.senderPhotoUrl ?? widget.myPhotoUrl);
@@ -2376,21 +2386,31 @@ class _MessageBubbleState extends State<_MessageBubble> {
                       vertical: 9,
                     ),
                     decoration: BoxDecoration(
-                      color: bubbleColor,
+                      color: isMine ? null : AppColors.surface,
+                      gradient: isMine
+                          ? (isExpired
+                              ? LinearGradient(
+                                  colors: [
+                                    AppColors.accentBlue.withValues(alpha: 0.45),
+                                    AppColors.accentBlueDark
+                                        .withValues(alpha: 0.45),
+                                  ],
+                                )
+                              : AppColors.brandGradient)
+                          : null,
                       borderRadius: BorderRadius.only(
                         topLeft: const Radius.circular(18),
                         topRight: const Radius.circular(18),
                         bottomLeft: Radius.circular(isMine ? 18 : 4),
                         bottomRight: Radius.circular(isMine ? 4 : 18),
                       ),
-                      border: isMine
-                          ? null
-                          : Border.all(color: const Color(0xFFE3E7EC)),
-                      boxShadow: const [
+                      boxShadow: [
                         BoxShadow(
-                          color: Color(0x11000000),
-                          blurRadius: 6,
-                          offset: Offset(0, 2),
+                          color: isMine
+                              ? const Color(0x222563EB)
+                              : const Color(0x0B0F172A),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
                         ),
                       ],
                     ),
@@ -2411,7 +2431,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                '🔒 Tin nhắn đã tự hủy',
+                                'Tin nhắn đã tự hủy',
                                 style: TextStyle(
                                   fontStyle: FontStyle.italic,
                                   fontSize: 13.5,
@@ -2448,7 +2468,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '⏳ còn ${remainingSeconds}s',
+                                    'còn ${remainingSeconds}s',
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
@@ -2524,28 +2544,6 @@ class _MessageBubbleState extends State<_MessageBubble> {
                                   ),
                                 ),
                             ] else ...[
-                              Icon(
-                                message.isEncrypted
-                                    ? Icons.lock_rounded
-                                    : Icons.lock_open_rounded,
-                                size: 11,
-                                color: isMine
-                                    ? Colors.white70
-                                    : Colors.grey.shade500,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                message.isEncrypted
-                                    ? 'Đã xác thực E2EE'
-                                    : 'Chế độ demo',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: isMine
-                                      ? Colors.white70
-                                      : Colors.grey.shade500,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
                               Text(
                                 _formatTime(message.timestamp),
                                 style: TextStyle(
@@ -2646,13 +2644,25 @@ class _CryptoInspectorSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
-                '🔬 SOI MẬT MÃ (CRYPTO INSPECTOR)',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  color: Color(0xFF18191F),
-                ),
+              const Row(
+                children: [
+                  Icon(
+                    Icons.biotech_rounded,
+                    size: 18,
+                    color: Color(0xFF18191F),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'SOI MẬT MÃ (CRYPTO INSPECTOR)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                        color: Color(0xFF18191F),
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 4),
               Text(

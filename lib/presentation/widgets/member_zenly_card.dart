@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
-import 'package:sos_safe_family/data/services/geofence_service.dart';
 
 /// Thẻ thành viên phong cách Zalo tối giản (cao ~68-72dp).
 class MemberZenlyCard extends StatelessWidget {
@@ -224,6 +223,8 @@ class _ZaloMenuSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final liveMember =
+        AppScope.maybeOf(context)?.findMemberById(member.id) ?? member;
     return Container(
       decoration: const BoxDecoration(
         color: Color(0xFFF2F4F8),
@@ -250,14 +251,14 @@ class _ZaloMenuSheet extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
               child: Row(
                 children: [
-                  _Avatar(member: member, radius: 23),
+                  _Avatar(member: liveMember, radius: 23),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          member.displayName,
+                          liveMember.displayName,
                           style: const TextStyle(
                             fontSize: 16.5,
                             fontWeight: FontWeight.w700,
@@ -277,7 +278,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                member.relationLabel,
+                                liveMember.relationLabel,
                                 style: const TextStyle(
                                   color: Color(0xFF2563EB),
                                   fontSize: 12,
@@ -291,11 +292,11 @@ class _ZaloMenuSheet extends StatelessWidget {
                             ),
                             Expanded(
                               child: Text(
-                                member.isSharing ? 'Đang chia sẻ vị trí' : 'Tạm dừng vị trí',
+                                liveMember.isSharing ? 'Đang chia sẻ vị trí' : 'Tạm dừng vị trí',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
-                                  color: member.isSharing ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
+                                  color: liveMember.isSharing ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

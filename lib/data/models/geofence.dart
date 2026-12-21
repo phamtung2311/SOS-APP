@@ -18,6 +18,7 @@ class Geofence {
     this.targetUid,
     this.zoneType = 'custom',
     this.cooldownMinutes = 5,
+    this.maxOutsideMinutes = 0,
   });
 
   /// Loại địa điểm (`home`, `school`, `custom`).
@@ -25,6 +26,10 @@ class Geofence {
 
   /// Thời gian chờ tối thiểu giữa 2 lần cảnh báo liên tiếp cùng vùng (phút).
   final int cooldownMinutes;
+
+  /// Thời gian tối đa cho phép ở ngoài vùng an toàn trước khi phát cảnh báo (phút).
+  /// `0` = cảnh báo ngay lập tức khi rời vùng.
+  final int maxOutsideMinutes;
 
   /// Bán kính cảnh báo tính bằng km (nếu được cấu hình theo km).
   final double? radiusKm;
@@ -81,6 +86,7 @@ class Geofence {
     String? targetUid,
     String? zoneType,
     int? cooldownMinutes,
+    int? maxOutsideMinutes,
   }) {
     return Geofence(
       id: id ?? this.id,
@@ -95,6 +101,7 @@ class Geofence {
       targetUid: targetUid ?? this.targetUid,
       zoneType: zoneType ?? this.zoneType,
       cooldownMinutes: cooldownMinutes ?? this.cooldownMinutes,
+      maxOutsideMinutes: maxOutsideMinutes ?? this.maxOutsideMinutes,
     );
   }
 
@@ -108,6 +115,7 @@ class Geofence {
     'isInside': isInside,
     'zoneType': zoneType,
     'cooldownMinutes': cooldownMinutes,
+    'maxOutsideMinutes': maxOutsideMinutes,
     if (radiusKm != null) 'radiusKm': radiusKm,
     if (guardianUid != null) 'guardianUid': guardianUid,
     if (targetUid != null) 'targetUid': targetUid,
@@ -127,6 +135,7 @@ class Geofence {
       targetUid: json['targetUid'] as String?,
       zoneType: json['zoneType'] as String? ?? 'custom',
       cooldownMinutes: (json['cooldownMinutes'] as num?)?.toInt() ?? 5,
+      maxOutsideMinutes: (json['maxOutsideMinutes'] as num?)?.toInt() ?? 0,
     );
   }
 

@@ -127,6 +127,37 @@ class AuthService {
     }
   }
 
+  /// Phát sự kiện UID mỗi khi Firebase Auth cấp mới / làm mới ID Token
+  /// (ví dụ sau cold boot khi Google Play Services vừa kết nối mạng xong).
+  Stream<String?> idTokenChanges() {
+    try {
+      return _safeAuth.idTokenChanges().map((fbUser) => fbUser?.uid);
+    } catch (e) {
+      debugPrint('[AuthService] idTokenChanges offline fallback: $e');
+      return const Stream<String?>.empty();
+    }
+  }
+
+  /// Đồng bộ lại hồ sơ & khóa công khai hiện tại lên Backend khi token hồi phục.
+  Future<void> syncCurrentProfileToBackend() async {
+    final profile = _currentProfile;
+    if (profile == null || profile.needsKeyRecovery) return;
+    try {
+      final docData = <String, dynamic>{
+        'uid': profile.uid,
+        'displayName': profile.displayName,
+        'email': profile.email,
+        'publicKey': profile.publicKeyB64,
+        'fingerprint': profile.publicKeyFingerprint,
+        'keystoreProtected': true,
+        'photoUrl': ?profile.photoUrl,
+      };
+      await _safeApi.put('/api/users/me', docData);
+    } catch (e) {
+      debugPrint('[AuthService] syncCurrentProfileToBackend skipped: $e');
+    }
+  }
+
   Future<UserSecurityProfile?> signInWithGoogle() async {
     try {
       final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
@@ -178,7 +209,7 @@ class AuthService {
     try {
       final resp = await _safeApi
           .get('/api/users/$uid')
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 6));
       final userMap = resp['user'] as Map<String, dynamic>?;
       remotePubKeyB64 = userMap?['publicKey'] as String?;
     } catch (e) {
@@ -186,29 +217,36 @@ class AuthService {
     }
 
     bool hasBackup = false;
+    String? backupPubKeyB64;
     try {
-      hasBackup = await _keyBackup.hasRemoteBackup(uid);
+      final meta = await _keyBackup.getBackupMetadata(uid);
+      if (meta != null) {
+        hasBackup = true;
+        final pk = (meta['publicKey'] as String?) ?? '';
+        if (pk.isNotEmpty) backupPubKeyB64 = pk;
+      }
     } catch (_) {}
 
     bool needsRecovery = false;
     bool hasUnrecoverable = false;
 
     if (privateKeyB64 == null || publicKeyB64 == null) {
-      if (remotePubKeyB64 != null && remotePubKeyB64.isNotEmpty && !forceNewKey) {
-        if (hasBackup) {
-          needsRecovery = true;
-          publicKeyB64 = remotePubKeyB64;
-          debugPrint(
-            '[AuthService] ⚠️ Thiết bị mới có bản sao lưu cho UID $uid -> Kích hoạt luồng khôi phục.',
-          );
-        } else {
-          hasUnrecoverable = true;
-          final keyPair = await _crypto.generateKeyPairX25519();
-          publicKeyB64 = await _crypto.exportPublicKey(keyPair);
-          privateKeyB64 = await _crypto.exportPrivateKey(keyPair);
-          await _storage.saveUserPrivateKey(uid, privateKeyB64);
-          await _storage.saveUserPublicKey(uid, publicKeyB64);
-        }
+      final knownRemotePub = (remotePubKeyB64 != null && remotePubKeyB64.isNotEmpty)
+          ? remotePubKeyB64
+          : backupPubKeyB64;
+      if (!forceNewKey && hasBackup && knownRemotePub != null && knownRemotePub.isNotEmpty) {
+        needsRecovery = true;
+        publicKeyB64 = knownRemotePub;
+        debugPrint(
+          '[AuthService] ⚠️ Thiết bị mới có bản sao lưu cho UID $uid -> Kích hoạt luồng khôi phục.',
+        );
+      } else if (remotePubKeyB64 != null && remotePubKeyB64.isNotEmpty && !forceNewKey) {
+        hasUnrecoverable = true;
+        final keyPair = await _crypto.generateKeyPairX25519();
+        publicKeyB64 = await _crypto.exportPublicKey(keyPair);
+        privateKeyB64 = await _crypto.exportPrivateKey(keyPair);
+        await _storage.saveUserPrivateKey(uid, privateKeyB64);
+        await _storage.saveUserPublicKey(uid, publicKeyB64);
       } else {
         if (remotePubKeyB64 != null && remotePubKeyB64.isNotEmpty && forceNewKey) {
           hasUnrecoverable = true;
@@ -280,7 +318,9 @@ class AuthService {
       uid: profile.uid,
       passphrase: passphrase,
       overwriteExisting: overwriteExisting,
-      expectedPublicKey: profile.publicKeyB64,
+      expectedPublicKey: overwriteExisting
+          ? null
+          : (profile.publicKeyB64.isNotEmpty ? profile.publicKeyB64 : null),
     );
 
     final restoredPubB64 =
@@ -291,6 +331,7 @@ class AuthService {
       publicKeyB64: restoredPubB64,
       publicKeyFingerprint: fingerprint,
       needsKeyRecovery: false,
+      hasRemoteBackup: true,
       hasUnrecoverableHistory: false,
       isKeystoreProtected: _storage.isKeystoreBacked,
     );

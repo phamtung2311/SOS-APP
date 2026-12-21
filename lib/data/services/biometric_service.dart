@@ -25,6 +25,18 @@ enum BiometricResult {
   failed,
 }
 
+/// Kết quả xác minh mã PIN hỗ trợ đồng thời PIN chính và Duress PIN (chống cưỡng bức).
+enum PinVerificationOutcome {
+  /// Khớp PIN chính an toàn.
+  normal,
+
+  /// Khớp Duress PIN (cưỡng bức) -> mở khóa / hủy ngụy trang trên UI, kích hoạt SOS ngầm.
+  duress,
+
+  /// Không khớp bất kỳ PIN nào.
+  invalid,
+}
+
 /// Dịch vụ quản lý xác thực sinh trắc học cho các **vùng dữ liệu nhạy cảm**.
 ///
 /// Theo nguyên tắc *Emergency Bypass*, service này **không** bảo vệ Bản đồ hay
@@ -53,6 +65,7 @@ class BiometricService extends ChangeNotifier {
     LocalAuthentication? localAuthentication,
     SecureStorageService? secureStorage,
     CryptoService? cryptoService,
+    this.onBruteForceLockout,
   }) : _localAuth = localAuthentication ?? LocalAuthentication(),
        _storage = secureStorage ?? SecureStorageService(),
        _crypto = cryptoService ?? CryptoService() {
@@ -63,6 +76,9 @@ class BiometricService extends ChangeNotifier {
   final SecureStorageService _storage;
   final CryptoService _crypto;
 
+  /// Hook telemetry khi nhập sai PIN đạt ngưỡng khóa (5 lần) -> báo `BRUTE_FORCE`.
+  void Function(int attempts)? onBruteForceLockout;
+
   /// Thời gian tối đa duy trì trạng thái "đã mở khoá" (1 tuần = 7 ngày).
   static const Duration sessionTimeout = Duration(days: 7);
   static const int maxFailedPinAttempts = 5;
@@ -70,8 +86,15 @@ class BiometricService extends ChangeNotifier {
 
   bool _unlockedThisSession = false;
   DateTime? _lastAuthenticatedAt;
+  bool _hasDuressPin = false;
+
+  /// Trạng thái đồng bộ trong RAM cho biết thiết bị đã bật Duress PIN hay chưa.
+  bool get hasDuressPinSync => _hasDuressPin;
 
   Future<void> _initPersistedSession() async {
+    try {
+      _hasDuressPin = await _storage.hasDuressPin();
+    } catch (_) {}
     try {
       final last = await _storage.getLastBiometricAuthTime();
       if (last != null) {
@@ -130,14 +153,26 @@ class BiometricService extends ChangeNotifier {
     }
   }
 
-  /// Đăng ký mã PIN mới (yêu cầu đúng 6 chữ số).
-  ///
-  /// Sinh salt 16-byte từ Random.secure() và tính SHA-256(salt + pin) bằng CryptoService.
-  /// Lưu vào key `pin_hash_v1` trong SecureStorage.
-  Future<void> registerPin(String pin) async {
-    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
-      throw ArgumentError('Mã PIN phải gồm đúng 6 chữ số');
+  /// Kiểm tra xem người dùng đã đăng ký Duress PIN hay chưa.
+  Future<bool> hasDuressPin() async {
+    try {
+      final value = await _storage.hasDuressPin();
+      _hasDuressPin = value;
+      return value;
+    } catch (_) {
+      return _hasDuressPin;
     }
+  }
+
+  /// Xóa Duress PIN khỏi Android Keystore.
+  Future<void> clearDuressPin() async {
+    await _storage.clearDuressPin();
+    _hasDuressPin = false;
+    notifyListeners();
+  }
+
+  /// Sinh cặp `(saltHex, '$saltHex:$hashHex')` theo chuẩn SHA-256 + 16-byte CSPRNG salt.
+  Future<(String, String)> _hashPinWithRandomSalt(String pin) async {
     final rnd = Random.secure();
     final saltBytes = Uint8List.fromList(
       List<int>.generate(16, (_) => rnd.nextInt(256)),
@@ -145,13 +180,48 @@ class BiometricService extends ChangeNotifier {
     final saltHex = saltBytes
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join();
+    final hashHex = await _computePinDigest(saltHex, pin);
+    return (saltHex, '$saltHex:$hashHex');
+  }
 
+  Future<String> _computePinDigest(String saltHex, String pin) async {
     final hashObj = await _crypto.sha256Hash('$saltHex$pin');
-    final hashHex = hashObj.bytes
+    return hashObj.bytes
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
         .join();
+  }
 
-    await _storage.savePinHash('$saltHex:$hashHex');
+  Future<bool> _matchesStoredHash(String? stored, String candidatePin) async {
+    // Luôn thực hiện phép băm giả ngay cả khi stored null để giữ thời gian chạy đồng nhất.
+    const dummySalt = '00000000000000000000000000000000';
+    const dummyHash =
+        '0000000000000000000000000000000000000000000000000000000000000000';
+    final hasValidFormat = stored != null && stored.contains(':');
+    final parts = hasValidFormat ? stored.split(':') : <String>[dummySalt, dummyHash];
+    final salt = parts.length == 2 ? parts[0] : dummySalt;
+    final expected = parts.length == 2 ? parts[1] : dummyHash;
+    final calculated = await _computePinDigest(salt, candidatePin);
+    final eq = _constantTimeEquals(calculated, expected);
+    return hasValidFormat && parts.length == 2 && eq;
+  }
+
+  /// Đăng ký mã PIN mới (yêu cầu đúng 6 chữ số).
+  ///
+  /// Sinh salt 16-byte từ Random.secure() và tính SHA-256(salt + pin) bằng CryptoService.
+  /// Từ chối nếu trùng với Duress PIN hiện đang lưu.
+  Future<void> registerPin(String pin) async {
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
+      throw ArgumentError('Mã PIN phải gồm đúng 6 chữ số');
+    }
+    final existingDuress = await _storage.getDuressPinHash();
+    if (await _matchesStoredHash(existingDuress, pin)) {
+      throw ArgumentError(
+        'Mã PIN chính không được trùng với mã PIN khẩn cấp (Duress PIN).',
+      );
+    }
+
+    final (_, formatted) = await _hashPinWithRandomSalt(pin);
+    await _storage.savePinHash(formatted);
 
     final now = DateTime.now();
     _unlockedThisSession = true;
@@ -159,6 +229,29 @@ class BiometricService extends ChangeNotifier {
     try {
       await _storage.saveLastBiometricAuthTime(now);
     } catch (_) {}
+    notifyListeners();
+  }
+
+  /// Đăng ký mã PIN Khẩn cấp (Duress PIN — đúng 6 chữ số).
+  ///
+  /// Bắt buộc đã có PIN chính và tuyệt đối KHÔNG được trùng PIN chính.
+  Future<void> registerDuressPin(String duressPin) async {
+    if (!RegExp(r'^\d{6}$').hasMatch(duressPin)) {
+      throw ArgumentError('Mã PIN khẩn cấp phải gồm đúng 6 chữ số');
+    }
+    final primaryStored = await _storage.getPinHash();
+    if (primaryStored == null || primaryStored.isEmpty) {
+      throw StateError('Vui lòng thiết lập mã PIN chính trước khi tạo Duress PIN.');
+    }
+    if (await _matchesStoredHash(primaryStored, duressPin)) {
+      throw ArgumentError(
+        'Mã PIN khẩn cấp (Duress PIN) không được trùng với mã PIN chính.',
+      );
+    }
+
+    final (saltHex, formatted) = await _hashPinWithRandomSalt(duressPin);
+    await _storage.saveDuressPinHash(formatted, salt: saltHex);
+    _hasDuressPin = true;
     notifyListeners();
   }
 
@@ -183,22 +276,25 @@ class BiometricService extends ChangeNotifier {
     return result == 0;
   }
 
-  /// Xác minh mã PIN đã đăng ký.
-  Future<bool> verifyPin(String pin) async {
+  /// Xác minh mã PIN đồng thời với cả PIN chính và Duress PIN theo cơ chế constant-time.
+  ///
+  /// Luôn tính và so khớp cả 2 hash trước khi phân nhánh để chống timing side-channel.
+  Future<PinVerificationOutcome> verifyPinWithDuress(String pin) async {
     if (await isPinLockedOut()) {
       throw PinLockoutException(await getRemainingPinLockoutSeconds());
     }
-    if (!RegExp(r'^\d{6}$').hasMatch(pin)) return false;
-    final stored = await _storage.getPinHash();
-    if (stored == null || !stored.contains(':')) return false;
-    final parts = stored.split(':');
-    if (parts.length != 2) return false;
-    final hashObj = await _crypto.sha256Hash('${parts[0]}$pin');
-    final calculated = hashObj.bytes
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
+      return PinVerificationOutcome.invalid;
+    }
 
-    if (_constantTimeEquals(calculated, parts[1])) {
+    final primaryStored = await _storage.getPinHash();
+    final duressStored = await _storage.getDuressPinHash();
+
+    // Tính & so khớp constant-time cho CẢ HAI trước khi phân nhánh
+    final isPrimaryMatch = await _matchesStoredHash(primaryStored, pin);
+    final isDuressMatch = await _matchesStoredHash(duressStored, pin);
+
+    if (isPrimaryMatch) {
       await _storage.clearPinLockout();
       final now = DateTime.now();
       _unlockedThisSession = true;
@@ -207,7 +303,20 @@ class BiometricService extends ChangeNotifier {
         await _storage.saveLastBiometricAuthTime(now);
       } catch (_) {}
       notifyListeners();
-      return true;
+      return PinVerificationOutcome.normal;
+    }
+
+    if (isDuressMatch) {
+      // Ngụy trang hoàn toàn: mở khóa phiên bình thường, không khóa brute-force
+      await _storage.clearPinLockout();
+      final now = DateTime.now();
+      _unlockedThisSession = true;
+      _lastAuthenticatedAt = now;
+      try {
+        await _storage.saveLastBiometricAuthTime(now);
+      } catch (_) {}
+      notifyListeners();
+      return PinVerificationOutcome.duress;
     }
 
     final attempts = await _storage.getPinFailedAttempts() + 1;
@@ -216,8 +325,15 @@ class BiometricService extends ChangeNotifier {
       await _storage.savePinLockoutUntil(
         DateTime.now().add(defaultLockoutDuration),
       );
+      onBruteForceLockout?.call(attempts);
     }
-    return false;
+    return PinVerificationOutcome.invalid;
+  }
+
+  /// Xác minh mã PIN chính đã đăng ký (tương thích ngược với các luồng cũ).
+  Future<bool> verifyPin(String pin) async {
+    final outcome = await verifyPinWithDuress(pin);
+    return outcome == PinVerificationOutcome.normal;
   }
 
   /// Xác thực sinh trắc học để truy cập vùng dữ liệu nhạy cảm.

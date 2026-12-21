@@ -112,13 +112,15 @@ class GeofenceService {
   /// Đánh giá danh sách vùng an toàn giám hộ (Nhà, Trường học...) của một người được giám hộ.
   ///
   /// Quy tắc:
-  /// - Nếu hiện đang ở trong ít nhất 1 vùng an toàn đang bật → `isAnyZoneSafe = true`.
+  /// - Nếu hiện đang ở trong ít nhất 1 vùng an toàn đang bật → `isAnyZoneSafe = true`,
+  ///   đồng thời reset mốc thời gian ở ngoài vùng ([outsideSinceByZoneId]).
   /// - Chỉ phát cảnh báo rời vùng khi có vùng vượt quá `effectiveRadiusMeters + hysteresis`
-  ///   (chuyển từ trong → ngoài, hoặc đã hết cooldown và người dùng không ở trong vùng an toàn nào khác).
+  ///   và thời gian ở ngoài vùng đạt ngưỡng `maxOutsideMinutes` (nếu `maxOutsideMinutes > 0`).
   static GuardianZoneEvaluation evaluateGuardianZones({
     required LatLng currentPos,
     required List<Geofence> zones,
     Map<String, DateTime>? lastAlertByZoneId,
+    Map<String, DateTime>? outsideSinceByZoneId,
     DateTime? now,
     double hysteresisMeters = defaultSafeZoneHysteresisMeters,
   }) {
@@ -135,6 +137,7 @@ class GeofenceService {
       if (!zone.isEnabled) {
         updated.add(zone);
         insideStates[zone.id] = false;
+        outsideSinceByZoneId?.remove(zone.id);
         continue;
       }
 
@@ -150,7 +153,13 @@ class GeofenceService {
     final anyPrevInside = zones.any((z) => z.isEnabled && z.isInside);
     final alerts = <GuardianZoneAlert>[];
 
-    if (!isAnyZoneSafe) {
+    if (isAnyZoneSafe) {
+      if (outsideSinceByZoneId != null) {
+        for (final z in zones) {
+          outsideSinceByZoneId.remove(z.id);
+        }
+      }
+    } else {
       for (int i = 0; i < zones.length; i++) {
         final prev = zones[i];
         final curr = updated[i];
@@ -167,6 +176,31 @@ class GeofenceService {
             lastAlertByZoneId.values.any(
               (t) => checkTime.difference(t) < cooldown,
             );
+
+        final maxOutside = curr.maxOutsideMinutes;
+        if (maxOutside > 0) {
+          final outsideSince = outsideSinceByZoneId?.putIfAbsent(
+            curr.id,
+            () => checkTime,
+          );
+          final elapsed = outsideSince != null
+              ? checkTime.difference(outsideSince)
+              : Duration.zero;
+          if (elapsed < Duration(minutes: maxOutside)) {
+            continue;
+          }
+          if (!hasActiveCooldownAnywhere && cooldownElapsed) {
+            alerts.add(
+              GuardianZoneAlert(
+                zone: curr,
+                distanceKm: dKm,
+                radiusKm: thresholdKm,
+              ),
+            );
+            break;
+          }
+          continue;
+        }
 
         final shouldAlert = prev.isInside ||
             (!anyPrevInside && !hasActiveCooldownAnywhere && cooldownElapsed);

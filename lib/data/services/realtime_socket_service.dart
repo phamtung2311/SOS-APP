@@ -34,6 +34,10 @@ class SocketIoRealtimeService implements RealtimeSocketService {
   bool get hasDemoToken => _demoToken != null;
 
   void setDemoToken(String? token) {
+    if (kReleaseMode) {
+      _demoToken = null;
+      return;
+    }
     _demoToken = (token == null || token.trim().isEmpty) ? null : token.trim();
   }
 
@@ -53,10 +57,23 @@ class SocketIoRealtimeService implements RealtimeSocketService {
   @override
   Future<void> connect() async {
     String? token;
-    try {
-      token = await _safeAuth?.currentUser?.getIdToken();
-    } catch (_) {
-      token = null;
+    final user = _safeAuth?.currentUser;
+    if (user != null) {
+      try {
+        token = await user.getIdToken().timeout(const Duration(seconds: 6));
+      } catch (_) {
+        token = null;
+      }
+      if (token == null || token.isEmpty) {
+        try {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          token = await user
+              .getIdToken(true)
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {
+          token = null;
+        }
+      }
     }
     if (token == null || token.isEmpty) {
       token = _demoToken;

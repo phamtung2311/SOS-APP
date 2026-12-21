@@ -55,7 +55,36 @@ class _KeyRecoveryDialogState extends State<KeyRecoveryDialog> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<bool> _confirmOverwriteDialog({
+    required String title,
+    required String message,
+    required String confirmLabel,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Hủy'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange.shade700,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  Future<void> _submit({bool overwriteExisting = false}) async {
     final passphrase = _passphraseController.text;
     if (passphrase.length < 6) {
       setState(() {
@@ -82,27 +111,91 @@ class _KeyRecoveryDialogState extends State<KeyRecoveryDialog> {
 
     try {
       if (widget.isSettingNewBackup) {
-        await appState.createOrUpdateE2eeBackup(passphrase);
+        await appState.createOrUpdateE2eeBackup(
+          passphrase,
+          overwriteExisting: overwriteExisting,
+        );
         if (!mounted) return;
         Navigator.of(context).pop(true);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ Đã tạo bản sao lưu khóa E2EE an toàn lên đám mây.'),
-            backgroundColor: Colors.green,
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    overwriteExisting
+                        ? 'Đã cập nhật bản sao lưu khóa E2EE lên máy chủ.'
+                        : 'Đã tạo bản sao lưu khóa E2EE an toàn lên đám mây.',
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: const Color(0xFF059669),
           ),
         );
       } else {
-        await appState.restoreE2eeKey(passphrase);
+        await appState.restoreE2eeKey(
+          passphrase,
+          overwriteExisting: overwriteExisting,
+        );
         if (!mounted) return;
         widget.onRecoverySuccess?.call();
         Navigator.of(context).pop(true);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('✅ Khôi phục khóa E2EE thành công! Lịch sử tin nhắn đã được giải mã.'),
-            backgroundColor: Colors.green,
+            content: Row(
+              children: [
+                Icon(
+                  Icons.check_circle_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Khôi phục khóa E2EE thành công! Lịch sử tin nhắn đã được giải mã.',
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: Color(0xFF059669),
           ),
         );
       }
+    } on ExistingBackupConflictException {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      final confirmed = await _confirmOverwriteDialog(
+        title: 'Ghi đè bản sao lưu cũ?',
+        message:
+            'Tài khoản này đã có bản sao lưu khóa E2EE trên máy chủ. '
+            'Nếu ghi đè, bản sao lưu cũ sẽ bị thay thế bởi khóa hiện tại trên thiết bị này.',
+        confirmLabel: 'Ghi đè bản sao lưu',
+      );
+      if (confirmed && mounted) {
+        await _submit(overwriteExisting: true);
+      }
+      return;
+    } on ExistingKeyConflictException {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      final confirmed = await _confirmOverwriteDialog(
+        title: 'Ghi đè khóa cục bộ?',
+        message:
+            'Thiết bị này đang lưu cặp khóa E2EE khác với bản sao lưu trên máy chủ. '
+            'Ghi đè sẽ khôi phục cặp khóa đã sao lưu để giải mã lại lịch sử tin nhắn cũ.',
+        confirmLabel: 'Khôi phục & Ghi đè',
+      );
+      if (confirmed && mounted) {
+        await _submit(overwriteExisting: true);
+      }
+      return;
     } on InvalidPassphraseException catch (e) {
       setState(() {
         _errorMessage = e.message;
@@ -121,7 +214,9 @@ class _KeyRecoveryDialogState extends State<KeyRecoveryDialog> {
       });
     } catch (e) {
       setState(() {
-        _errorMessage = 'Lỗi khôi phục: $e';
+        _errorMessage = widget.isSettingNewBackup
+            ? 'Lỗi sao lưu: $e'
+            : 'Lỗi khôi phục: $e';
       });
     } finally {
       if (mounted) {
@@ -136,7 +231,17 @@ class _KeyRecoveryDialogState extends State<KeyRecoveryDialog> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('⚠️ Cảnh báo mất lịch sử cũ'),
+        title: const Row(
+          children: [
+            Icon(
+              Icons.warning_amber_rounded,
+              color: Color(0xFFD97706),
+              size: 22,
+            ),
+            SizedBox(width: 8),
+            Expanded(child: Text('Cảnh báo mất lịch sử cũ')),
+          ],
+        ),
         content: const Text(
           'Nếu tạo cặp khóa mới, các tin nhắn cũ từ thiết bị trước sẽ KHÔNG THỂ giải mã được nữa. '
           'Bạn chỉ nên chọn cách này nếu đã quên hoàn toàn mật mã khôi phục hoặc không còn cần đọc tin cũ.\n\n'

@@ -214,12 +214,13 @@ void main() {
       expect(await appStateUserB.connectWithPairingCode(code: ''), isFalse);
     });
 
-    test('9. SessionKeyMode: trả về fallbackDerived khi chưa có public key của đối phương', () async {
-      final resolved = await appStateUserA.resolveSosSessionKeyWithMode(
-        targetUid: 'non_existent_peer',
+    test('9. Fail-Closed: ném MissingPeerPublicKeyException khi chưa có public key của đối phương', () async {
+      await expectLater(
+        () => appStateUserA.resolveSosSessionKeyWithMode(
+          targetUid: 'non_existent_peer',
+        ),
+        throwsA(isA<MissingPeerPublicKeyException>()),
       );
-      expect(resolved.mode, equals(SessionKeyMode.fallbackDerived));
-      expect(resolved.keyBytes.length, equals(32));
     });
 
     test('10. SessionKeyMode: trả về e2eeX25519 khi có đủ cặp khóa ECDH', () async {

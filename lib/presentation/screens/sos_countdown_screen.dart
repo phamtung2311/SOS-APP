@@ -73,7 +73,9 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
 
   @override
   void dispose() {
+    _finished = true;
     _timer?.cancel();
+    _timer = null;
     _pulse.dispose();
     super.dispose();
   }
@@ -83,7 +85,16 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
     final int display = _remaining < 0 ? 0 : _remaining;
     final double progress = display / widget.totalSeconds;
 
-    return Dialog(
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _finished = true;
+          _timer?.cancel();
+          _timer = null;
+        }
+      },
+      child: Dialog(
       backgroundColor: const Color(0xFF18191F),
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
@@ -165,6 +176,7 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
           ],
         ),
       ),
+    ),
     );
   }
 }

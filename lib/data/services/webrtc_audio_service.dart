@@ -148,49 +148,72 @@ class WebRtcAudioService {
     });
   }
 
+  Future<void> _applyOfferAndSendAnswer(
+    String callId,
+    Map<String, dynamic> offerData,
+  ) async {
+    if (_peerConnection == null || _remoteDescriptionSet) return;
+    final sdp = offerData['sdp'] as String?;
+    final type = offerData['type'] as String?;
+    if (sdp == null || sdp.isEmpty || type == null || type.isEmpty) return;
+
+    _remoteDescriptionSet = true;
+    try {
+      final offerDesc = RTCSessionDescription(sdp, type);
+      debugPrint('[WebRtcAudioService] 📥 Thiết lập SDP Offer từ Caller');
+      await _peerConnection!.setRemoteDescription(offerDesc);
+
+      final answer = await _peerConnection!.createAnswer(<String, dynamic>{
+        'offerToReceiveAudio': 1,
+        'offerToReceiveVideo': 0,
+      });
+      await _peerConnection!.setLocalDescription(answer);
+
+      await _apiClient.patch('/api/calls/$callId', <String, dynamic>{
+        'sdpAnswer': <String, dynamic>{
+          'type': answer.type,
+          'sdp': answer.sdp,
+        },
+      });
+      debugPrint('[WebRtcAudioService] 📤 Đã gửi SDP Answer lên Backend');
+    } catch (e) {
+      _remoteDescriptionSet = false;
+      debugPrint('[WebRtcAudioService] ⚠️ Lỗi xử lý SDP Offer/Answer: $e');
+    }
+  }
+
   Future<void> answerCall(String callId) async {
     await _initConnection(callId, isCaller: false);
     if (_peerConnection == null) return;
 
-    final resp = await _apiClient.get('/api/calls/$callId');
-    final data = resp['call'] as Map<String, dynamic>?;
-    final offerData = data?['sdpOffer'] as Map<String, dynamic>?;
-
-    if (offerData != null && !_remoteDescriptionSet) {
-      _remoteDescriptionSet = true;
-      final offerDesc = RTCSessionDescription(
-        offerData['sdp'] as String?,
-        offerData['type'] as String?,
-      );
-      debugPrint('[WebRtcAudioService] 📥 Thiết lập SDP Offer từ Caller');
-      await _peerConnection!.setRemoteDescription(offerDesc);
-    }
-
-    final answer = await _peerConnection!.createAnswer(<String, dynamic>{
-      'offerToReceiveAudio': 1,
-      'offerToReceiveVideo': 0,
-    });
-    await _peerConnection!.setLocalDescription(answer);
-
-    await _apiClient.patch('/api/calls/$callId', <String, dynamic>{
-      'sdpAnswer': <String, dynamic>{
-        'type': answer.type,
-        'sdp': answer.sdp,
-      },
-    });
-
-    debugPrint('[WebRtcAudioService] 📤 Đã gửi SDP Answer lên Backend');
-
-    await _applyCandidates(data?['callerCandidates'] as List<dynamic>?);
-
+    // Tham gia phòng signaling TRƯỚC khi kiểm tra Offer để không bỏ lỡ gói SDP vừa tới.
     _realtime.joinRoom('call:$callId');
     await _callSignalSub?.cancel();
     _callSignalSub = _realtime.events('call:updated').listen((liveData) async {
       if (liveData['callId']?.toString() != callId || _peerConnection == null) {
         return;
       }
-      await _applyCandidates(liveData['callerCandidates'] as List<dynamic>?);
+      final liveOffer = liveData['sdpOffer'] as Map<String, dynamic>?;
+      if (liveOffer != null && !_remoteDescriptionSet) {
+        await _applyOfferAndSendAnswer(callId, liveOffer);
+      }
+      if (_remoteDescriptionSet) {
+        await _applyCandidates(liveData['callerCandidates'] as List<dynamic>?);
+      }
     });
+
+    final resp = await _apiClient.get('/api/calls/$callId');
+    final data = resp['call'] as Map<String, dynamic>?;
+    final offerData = data?['sdpOffer'] as Map<String, dynamic>?;
+
+    if (offerData != null && !_remoteDescriptionSet) {
+      await _applyOfferAndSendAnswer(callId, offerData);
+      await _applyCandidates(data?['callerCandidates'] as List<dynamic>?);
+    } else if (!_remoteDescriptionSet) {
+      debugPrint(
+        '[WebRtcAudioService] ⏳ Chưa thấy SDP Offer từ Caller — đang chờ sự kiện call:updated...',
+      );
+    }
   }
 
   void setMuted(bool isMuted) {

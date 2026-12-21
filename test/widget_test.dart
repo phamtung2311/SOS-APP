@@ -7,14 +7,15 @@ import 'package:sos_safe_family/main.dart';
 import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
 
-/// Mở hộp thoại xác nhận SOS từ nút SOS trung tâm.
+/// Mở hộp thoại đếm ngược SOS 3-2-1 từ nút SOS trung tâm.
 Future<void> openSosConfirmDialog(WidgetTester tester) async {
   await tester.tap(find.byKey(sosFabButtonKey));
   for (int i = 0; i < 10; i++) {
     await tester.pump(const Duration(milliseconds: 100));
-    if (tester.any(find.text('Phát tín hiệu khẩn cấp'))) break;
+    if (tester.any(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'))) break;
   }
-  expect(find.text('Phát tín hiệu khẩn cấp'), findsOneWidget);
+  expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsOneWidget);
+  expect(find.text('HỦY'), findsOneWidget);
 }
 
 /// Đợi cho đến khi banner khẩn cấp hiện (chống pumpAndSettle vô hạn do
@@ -34,24 +35,31 @@ void main() {
     await tester.pumpWidget(const SOSFamilyApp());
     await tester.pump();
 
-    // Thanh điều hướng dưới với 4 mục chính + nút SOS trung tâm.
-    expect(find.text('Tin nhắn'), findsOneWidget);
-    expect(find.text('Danh bạ'), findsOneWidget);
-    expect(find.text('Bản đồ'), findsOneWidget);
-    expect(find.text('Cá nhân'), findsOneWidget);
+    // Thanh điều hướng dưới (Floating Pill Dock) với 4 mục chính + nút SOS trung tâm.
+    final dock = find.byKey(const Key('flat_bottom_nav_bar'));
+    expect(
+      find.descendant(of: dock, matching: find.text('Tin nhắn')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dock, matching: find.text('Danh bạ')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dock, matching: find.text('Bản đồ')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dock, matching: find.text('Cá nhân')),
+      findsOneWidget,
+    );
 
-    // Chạm vào mục Cá nhân để kiểm tra có gate Bảo mật
+    // Chạm vào mục Cá nhân mở thẳng không còn hộp thoại PIN khóa app.
     await tester.tap(find.text('Cá nhân'));
     for (int i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('Bảo mật'), findsOneWidget);
-
-    // Đóng hộp thoại PIN (Hủy) trước khi đổi tab.
-    await tester.tap(find.text('Hủy'));
-    for (int i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    expect(find.text('Mã PIN (6 chữ số)'), findsNothing);
 
     // Nút SOS nổi bật (FAB Radar) sẵn sàng ở trung tâm thanh điều hướng.
     await tester.tap(find.text('Bản đồ'));
@@ -62,18 +70,32 @@ void main() {
     expect(find.byKey(sosFabButtonKey), findsOneWidget);
   });
 
-  testWidgets('Tapping the SOS button opens confirmation dialog before sending',
+  testWidgets('Tapping or long-pressing the SOS button opens 3-2-1 countdown and HỦY cancels',
       (WidgetTester tester) async {
     await tester.pumpWidget(const SOSFamilyApp());
     await tester.pump();
 
-    // Chạm nút SOS mở hộp thoại xác nhận, không gửi ngay lập tức khi bấm Hủy.
+    // Chạm nút SOS mở màn hình đếm ngược 3-2-1, không gửi khi bấm HỦY.
     await openSosConfirmDialog(tester);
-    await tester.tap(find.text('Hủy'));
+    expect(find.text('3'), findsOneWidget);
+    await tester.tap(find.text('HỦY'));
     for (int i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('Phát tín hiệu khẩn cấp'), findsNothing);
+    expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsNothing);
+    expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsNothing);
+
+    // Nhấn giữ nút SOS cũng mở màn hình đếm ngược 3-2-1.
+    await tester.longPress(find.byKey(sosFabButtonKey));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (tester.any(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'))) break;
+    }
+    expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsOneWidget);
+    await tester.tap(find.text('HỦY'));
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsNothing);
   });
 
@@ -115,7 +137,12 @@ void main() {
     await tester.pump();
 
     await openSosConfirmDialog(tester);
-    await tester.tap(find.text('Xác nhận gửi'));
+    expect(find.text('3'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('2'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('1'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
     await waitUntil(tester, find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'));
 
     expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsOneWidget);
@@ -128,7 +155,9 @@ void main() {
     await tester.pump();
 
     await openSosConfirmDialog(tester);
-    await tester.tap(find.text('Xác nhận gửi'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
     await waitUntil(tester, find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'));
     expect(find.text('TRẠNG THÁI KHẨN CẤP ĐANG BẬT'), findsOneWidget);
 

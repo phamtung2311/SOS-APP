@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { createPostgresDb } from './config/db.js';
+import { resolveCorsOriginOption } from './config/env.js';
 import { createPostgresRepositories } from './repositories/index.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { apiRateLimit } from './middleware/rateLimit.js';
@@ -18,22 +19,52 @@ import { createSosEventsRouter } from './routes/sosEvents.js';
 import { createJourneysRouter } from './routes/journeys.js';
 import { createChatsRouter } from './routes/chats.js';
 import { createCallsRouter } from './routes/calls.js';
+import { createDevicesRouter } from './routes/devices.js';
+import { createSecurityEventsRouter } from './routes/securityEvents.js';
+import { createAdminSocRouter } from './routes/adminSoc.js';
+import { createPublicJourneysRouter } from './routes/publicJourneys.js';
+import { createDeadManSwitchesRouter } from './routes/deadManSwitches.js';
+import { createCommunityRisksRouter } from './routes/communityRisks.js';
+import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
+import { createFcmService } from './services/fcmService.js';
+import { createSecurityTelemetryService } from './services/securityTelemetryService.js';
 
 export function createApp({
   repos,
   db,
   realtime = null,
+  fcmService = createFcmService(),
+  telemetryService = null,
+  deadManWatchdog = null,
   authMiddleware,
   tokenVerifier,
   enableRateLimit = true,
   sosRateLimitOptions,
+  guestLookupRateLimitOptions,
+  communityRiskRateLimitOptions,
 } = {}) {
   const activeRepos = repos ?? createPostgresRepositories(db ?? createPostgresDb());
-  const activeAuth = authMiddleware ?? createAuthMiddleware(tokenVerifier);
+  const activeAuth =
+    authMiddleware ?? createAuthMiddleware(tokenVerifier, { repos: activeRepos });
+  const activeTelemetry =
+    telemetryService ??
+    createSecurityTelemetryService({ repos: activeRepos, realtime });
+  const activeWatchdog =
+    deadManWatchdog ??
+    createDeadManWatchdogService({
+      repos: activeRepos,
+      realtime,
+      fcmService,
+      telemetry: activeTelemetry,
+    });
 
   const app = express();
+  app.disable('x-powered-by');
   app.use(
     helmet({
+      xContentTypeOptions: true,
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'no-referrer' },
       hsts: {
         maxAge: 31536000,
         includeSubDomains: true,
@@ -41,7 +72,7 @@ export function createApp({
       },
     }),
   );
-  app.use(cors({ origin: true, credentials: true }));
+  app.use(cors({ origin: resolveCorsOriginOption(), credentials: true }));
   app.use(express.json({ limit: '6mb' }));
   if (enableRateLimit) {
     app.use('/api', apiRateLimit);
@@ -49,20 +80,36 @@ export function createApp({
 
   app.use(createHealthRouter({ repos: activeRepos }));
 
+  // Public Guest Live-Tracking API (Zero-Knowledge, no Firebase Auth, strict anti-brute-force rate limit)
+  app.use(
+    '/api/public/journeys',
+    createPublicJourneysRouter({
+      repos: activeRepos,
+      telemetry: activeTelemetry,
+      enableRateLimit,
+      guestLookupRateLimitOptions,
+    }),
+  );
+
   const api = express.Router();
   api.use(activeAuth);
   api.use('/users', createUsersRouter({ repos: activeRepos, realtime }));
-  api.use('/key-backups', createKeyBackupsRouter({ repos: activeRepos }));
-  api.use('/pairing-codes', createPairingCodesRouter({ repos: activeRepos, realtime }));
+  api.use('/key-backups', createKeyBackupsRouter({ repos: activeRepos, telemetry: activeTelemetry }));
+  api.use(
+    '/pairing-codes',
+    createPairingCodesRouter({ repos: activeRepos, realtime, telemetry: activeTelemetry }),
+  );
   api.use('/invitations', createInvitationsRouter({ repos: activeRepos, realtime }));
   api.use('/locations', createLocationsRouter({ repos: activeRepos, realtime }));
-  api.use('/geofence-events', createGeofenceEventsRouter({ repos: activeRepos, realtime }));
+  api.use('/geofence-events', createGeofenceEventsRouter({ repos: activeRepos, realtime, fcmService }));
   api.use('/geofences/zones', createSafeZonesRouter({ repos: activeRepos, realtime }));
   api.use(
     '/sos-events',
     createSosEventsRouter({
       repos: activeRepos,
       realtime,
+      fcmService,
+      telemetry: activeTelemetry,
       enableRateLimit,
       sosRateLimitOptions,
     }),
@@ -70,6 +117,39 @@ export function createApp({
   api.use('/journeys', createJourneysRouter({ repos: activeRepos, realtime }));
   api.use('/chats', createChatsRouter({ repos: activeRepos, realtime }));
   api.use('/calls', createCallsRouter({ repos: activeRepos, realtime }));
+  api.use('/devices', createDevicesRouter({ repos: activeRepos, telemetry: activeTelemetry }));
+  api.use(
+    '/dead-man-switches',
+    createDeadManSwitchesRouter({
+      repos: activeRepos,
+      watchdog: activeWatchdog,
+    }),
+  );
+  api.use(
+    '/community-risks',
+    createCommunityRisksRouter({
+      repos: activeRepos,
+      realtime,
+      telemetry: activeTelemetry,
+      enableRateLimit,
+      communityRiskRateLimitOptions,
+    }),
+  );
+  api.use(
+    '/security-events',
+    createSecurityEventsRouter({
+      telemetry: activeTelemetry,
+      enableRateLimit,
+    }),
+  );
+  api.use(
+    '/admin',
+    createAdminSocRouter({
+      repos: activeRepos,
+      realtime,
+      telemetry: activeTelemetry,
+    }),
+  );
   api.use((req, res, next) => next(httpError(404, 'NOT_FOUND', 'API endpoint not found')));
 
   app.use('/api', api);

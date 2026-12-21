@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { getApps, initializeApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { env } from '../config/env.js';
+import { env, getAdminEmails, isDemoAuthEnabled } from '../config/env.js';
 import { httpError } from './errorHandler.js';
 
 const GOOGLE_CERTS_URL =
@@ -12,6 +12,7 @@ let _customVerifier = null;
 let _cachedCerts = null;
 let _certsExpireAt = 0;
 let _inflightCertsPromise = null;
+let _demoWarningLogged = false;
 
 export function configureVerifier(customVerifier) {
   _customVerifier = customVerifier;
@@ -117,16 +118,28 @@ export async function verifyFirebaseJwtWithGoogleCerts(token, projectId = env.fi
   };
 }
 
-function ensureFirebaseAdmin() {
+export function ensureFirebaseAdmin() {
   if (getApps().length > 0) return true;
-  const saPath = env.firebaseServiceAccountPath;
+  const saPath =
+    env.firebaseServiceAccountPath ||
+    process.env.FIREBASE_SERVICE_ACCOUNT_PATH ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+    '';
   if (saPath && fs.existsSync(saPath)) {
-    const serviceAccount = JSON.parse(fs.readFileSync(saPath, 'utf8'));
-    initializeApp({
-      credential: cert(serviceAccount),
-      projectId: env.firebaseProjectId,
-    });
-    return true;
+    try {
+      const serviceAccount = JSON.parse(fs.readFileSync(saPath, 'utf8'));
+      initializeApp({
+        credential: cert(serviceAccount),
+        projectId: env.firebaseProjectId,
+      });
+      return true;
+    } catch (err) {
+      console.warn(
+        '[auth] Failed to initialize Firebase Admin from service account:',
+        err?.message ?? err,
+      );
+      return false;
+    }
   }
   return false;
 }
@@ -135,11 +148,26 @@ export async function verifyIdToken(token, customVerifier = _customVerifier) {
   if (!token || typeof token !== 'string') {
     throw httpError(401, 'UNAUTHORIZED', 'Bearer token required');
   }
-  if (
-    (env.nodeEnv === 'development' || process.env.ALLOW_DEMO_AUTH === 'true') &&
-    token.startsWith('demo:')
-  ) {
+  if (token.startsWith('demo:')) {
+    if (!isDemoAuthEnabled()) {
+      throw httpError(401, 'UNAUTHORIZED', 'Demo authentication is disabled');
+    }
+    if (!_demoWarningLogged && (process.env.NODE_ENV ?? env.nodeEnv) === 'development') {
+      _demoWarningLogged = true;
+      console.warn(
+        '[auth] ⚠️ ALLOW_DEMO_AUTH is enabled in development mode — disable ALLOW_DEMO_AUTH=false in production.',
+      );
+    }
     const demoUid = token.slice(5).trim();
+    if (demoUid === 'admin_soc') {
+      return {
+        uid: 'demo_admin_soc',
+        email: 'admin@atbm.vn',
+        name: 'SOC Admin',
+        role: 'admin',
+        isDemo: true,
+      };
+    }
     const demoMatch = /^demo_m([1-9]|[1-4][0-9]|50)$/.exec(demoUid);
     const testMatch = /^testUid[a-z0-9]{1,80}$/.exec(demoUid);
     if (!demoMatch && !testMatch) {
@@ -174,7 +202,36 @@ export async function verifyIdToken(token, customVerifier = _customVerifier) {
   return verifyFirebaseJwtWithGoogleCerts(token, env.firebaseProjectId);
 }
 
-export function createAuthMiddleware(customVerifier) {
+export async function resolveUserAuthContext(decoded, repos = null) {
+  const uid = String(decoded.uid);
+  const email = decoded.email ? String(decoded.email).trim().toLowerCase() : null;
+  let dbUser = null;
+  if (typeof repos?.users?.getByUid === 'function') {
+    try {
+      dbUser = await repos.users.getByUid(uid);
+    } catch {
+      dbUser = null;
+    }
+  }
+  const effectiveEmail = email || (dbUser?.email ? String(dbUser.email).trim().toLowerCase() : null);
+  const adminEmails = getAdminEmails();
+  const isAdminByEmail = Boolean(effectiveEmail && adminEmails.includes(effectiveEmail));
+  const role =
+    decoded.role === 'admin' || isAdminByEmail
+      ? 'admin'
+      : (dbUser?.role ?? decoded.role ?? 'user');
+  const accountStatus = dbUser?.accountStatus ?? 'active';
+
+  return {
+    uid,
+    email: effectiveEmail,
+    name: decoded.name ?? dbUser?.displayName ?? null,
+    role,
+    accountStatus,
+  };
+}
+
+export function createAuthMiddleware(customVerifier, { repos = null } = {}) {
   return async function authMiddleware(req, res, next) {
     const header = req.get('authorization');
     if (!header?.startsWith('Bearer ')) {
@@ -184,15 +241,30 @@ export function createAuthMiddleware(customVerifier) {
     if (!token) {
       return next(httpError(401, 'UNAUTHORIZED', 'Bearer token required'));
     }
+    let decoded;
     try {
-      const decoded = await verifyIdToken(token, customVerifier);
-      req.uid = decoded.uid;
-      req.email = decoded.email ?? null;
-      req.auth = decoded;
-      return next();
+      decoded = await verifyIdToken(token, customVerifier);
     } catch {
       return next(httpError(401, 'UNAUTHORIZED', 'Invalid Firebase ID token'));
     }
+
+    const userContext = await resolveUserAuthContext(decoded, repos);
+    if (userContext.accountStatus === 'locked') {
+      return next(
+        httpError(403, 'ACCOUNT_LOCKED', 'Account has been locked by administrator'),
+      );
+    }
+
+    req.uid = userContext.uid;
+    req.email = userContext.email ?? null;
+    req.role = userContext.role;
+    req.user = userContext;
+    req.auth = {
+      ...decoded,
+      role: userContext.role,
+      accountStatus: userContext.accountStatus,
+    };
+    return next();
   };
 }
 

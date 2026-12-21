@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
-import { sensitiveRateLimit } from '../middleware/rateLimit.js';
+import { createSensitiveRateLimit } from '../middleware/rateLimit.js';
 
 const ALLOWED_BACKUP_FIELDS = new Set([
   'version',
@@ -17,8 +17,9 @@ const ALLOWED_BACKUP_FIELDS = new Set([
 
 const REQUIRED_STRING_FIELDS = ['version', 'alg', 'salt', 'nonce', 'ciphertext', 'mac'];
 
-export function createKeyBackupsRouter({ repos }) {
+export function createKeyBackupsRouter({ repos, telemetry = null } = {}) {
   const router = Router();
+  const limiter = createSensitiveRateLimit({ telemetry });
 
   router.get('/me', async (req, res, next) => {
     try {
@@ -29,7 +30,7 @@ export function createKeyBackupsRouter({ repos }) {
     }
   });
 
-  router.put('/me', sensitiveRateLimit, async (req, res, next) => {
+  router.put('/me', limiter, async (req, res, next) => {
     try {
       const body = req.body ?? {};
       for (const key of Object.keys(body)) {

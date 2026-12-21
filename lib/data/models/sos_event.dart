@@ -102,6 +102,21 @@ class SosEvent {
         if (audioMimeType != null) 'audioMimeType': audioMimeType,
       };
 
+  static DateTime _parseTimestamp(dynamic raw, {DateTime? fallback}) {
+    if (raw is num) {
+      return DateTime.fromMillisecondsSinceEpoch(raw.toInt());
+    }
+    if (raw is String && raw.trim().isNotEmpty) {
+      final asInt = int.tryParse(raw.trim());
+      if (asInt != null) {
+        return DateTime.fromMillisecondsSinceEpoch(asInt);
+      }
+      final parsed = DateTime.tryParse(raw.trim());
+      if (parsed != null) return parsed;
+    }
+    return fallback ?? DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
   factory SosEvent.fromJson(Map<String, dynamic> json) {
     return SosEvent(
       sosId: json['sosId'] as String? ?? '',
@@ -110,15 +125,11 @@ class SosEvent {
       lng: (json['lng'] as num?)?.toDouble() ?? 0.0,
       isMocked: json['isMocked'] as bool? ?? false,
       batteryLevel: (json['batteryLevel'] as num?)?.toInt(),
-      timestamp: DateTime.fromMillisecondsSinceEpoch(
-        (json['timestamp'] as num?)?.toInt() ?? 0,
-      ),
+      timestamp: _parseTimestamp(json['timestamp']),
       status: SosStatusX.fromWireName(json['status'] as String? ?? 'ACTIVE'),
       resolvedAt: json['resolvedAt'] == null
           ? null
-          : DateTime.fromMillisecondsSinceEpoch(
-              (json['resolvedAt'] as num).toInt(),
-            ),
+          : _parseTimestamp(json['resolvedAt']),
       hasAudio: json['hasAudio'] as bool? ?? false,
       audioDurationSec: (json['audioDurationSec'] as num?)?.toInt(),
       audioMimeType: json['audioMimeType'] as String?,
