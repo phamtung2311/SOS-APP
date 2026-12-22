@@ -1028,7 +1028,8 @@ SELECT
   ROUND(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - l.last_heartbeat_at)) / 60.0, 1) AS minutes_since_heartbeat,
   CASE
     WHEN l.gps_enabled = FALSE THEN 'gps_disabled'
-    WHEN EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - l.last_heartbeat_at)) >
+    WHEN COALESCE(l.signal_timeout_minutes, f.signal_lost_threshold_minutes) > 0
+         AND EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - l.last_heartbeat_at)) >
          (COALESCE(l.signal_timeout_minutes, f.signal_lost_threshold_minutes) * 60) THEN 'location_signal_lost'
     WHEN l.battery IS NOT NULL AND l.battery <= 10 THEN 'battery_critical'
     ELSE 'ok'

@@ -579,6 +579,7 @@ class AppState extends ChangeNotifier {
   bool _isRecoveringAuthSession = false;
   StreamSubscription<Map<String, dynamic>>? _familyUpdatedSub;
   StreamSubscription<Map<String, dynamic>>? _familyInviteUsedSub;
+  StreamSubscription<Map<String, dynamic>>? _familyInvitationSub;
   StreamSubscription<Map<String, dynamic>>? _socketConnectedSub;
   StreamSubscription<Map<String, dynamic>>? _deviceCommandSub;
   StreamSubscription<Map<String, dynamic>>? _locationsSub;
@@ -640,6 +641,9 @@ class AppState extends ChangeNotifier {
     if (_selectedNavIndex != index) {
       _selectedNavIndex = index;
       notifyListeners();
+      if ((index == 0 || index == 1) && _userProfile != null) {
+        unawaited(refreshFamilyData());
+      }
     }
   }
 
@@ -790,6 +794,10 @@ class AppState extends ChangeNotifier {
     _hasSyncedCircleMembers = false;
     _familyInviteUsedSub?.cancel();
     _familyInviteUsedSub = null;
+    _familyInvitationSub?.cancel();
+    _familyInvitationSub = null;
+    _incomingFamilyInvitations = const [];
+    _outgoingFamilyInvitations = const [];
     _socketConnectedSub?.cancel();
     _socketConnectedSub = null;
     _deviceCommandSub?.cancel();
@@ -926,6 +934,7 @@ class AppState extends ChangeNotifier {
 
     _familyUpdatedSub?.cancel();
     _familyInviteUsedSub?.cancel();
+    _familyInvitationSub?.cancel();
     _socketConnectedSub?.cancel();
     _deviceCommandSub?.cancel();
     _normalizeExistingMemberIds();
@@ -952,6 +961,7 @@ class AppState extends ChangeNotifier {
     );
 
     if (_tryGetApi() != null) {
+      unawaited(refreshFamilyData());
       unawaited(refreshSocialAndCircle());
       unawaited(syncCircleJourneys());
     }
@@ -959,6 +969,9 @@ class AppState extends ChangeNotifier {
     _initGuardianRealtimeListeners(realtime);
 
     if (realtime != null) {
+      _familyInvitationSub = realtime.events('family:invitation').listen((_) {
+        unawaited(refreshFamilyData());
+      });
       _socketConnectedSub = realtime.events('socket:connected').listen((_) {
         unawaited(refreshSocialAndCircle());
         unawaited(refreshFamilyData());
@@ -2174,6 +2187,8 @@ class AppState extends ChangeNotifier {
   List<Family> _families = const [];
   List<FamilyAlert> _familyAlerts = const [];
   List<FamilyTask> _familyTasks = const [];
+  List<FamilyInvitation> _incomingFamilyInvitations = const [];
+  List<FamilyInvitation> _outgoingFamilyInvitations = const [];
   bool _isLoadingFamily = false;
   String? _familyError;
   FamilyAlert? _lastFamilyAlertBanner;
@@ -2196,6 +2211,10 @@ class AppState extends ChangeNotifier {
 
   List<FamilyAlert> get familyAlerts => List.unmodifiable(_familyAlerts);
   List<FamilyTask> get familyTasks => List.unmodifiable(_familyTasks);
+  List<FamilyInvitation> get incomingFamilyInvitations =>
+      List.unmodifiable(_incomingFamilyInvitations);
+  List<FamilyInvitation> get outgoingFamilyInvitations =>
+      List.unmodifiable(_outgoingFamilyInvitations);
 
   /// Cảnh báo gần nhất (cho banner phụ huynh trên bản đồ).
   FamilyAlert? get latestFamilyAlert =>
@@ -2431,10 +2450,15 @@ class AppState extends ChangeNotifier {
         await Future.wait<void>([
           _refreshFamilyAlerts(api, family.id),
           _refreshFamilyTasks(api, family.id),
+          _refreshIncomingInvitations(api),
+          if (family.iAmParent) _refreshOutgoingInvitations(api, family.id),
         ]);
+        if (!family.iAmParent) _outgoingFamilyInvitations = const [];
       } else {
         _familyAlerts = const [];
         _familyTasks = const [];
+        _outgoingFamilyInvitations = const [];
+        await _refreshIncomingInvitations(api);
       }
     } catch (e) {
       _familyError = _familyErrorMessage(e, 'Chưa tải được thông tin gia đình');
@@ -2485,6 +2509,109 @@ class AppState extends ChangeNotifier {
           : const [];
     } catch (e) {
       debugPrint('[AppState] family tasks skipped: $e');
+    }
+  }
+
+  Future<void> _refreshIncomingInvitations(BackendApiClient api) async {
+    try {
+      final resp = await api.getIncomingFamilyInvitations();
+      final raw = resp['invitations'];
+      _incomingFamilyInvitations = raw is List
+          ? raw
+                .whereType<Map>()
+                .map((e) => FamilyInvitation.fromJson(Map<String, dynamic>.from(e)))
+                .where((i) => i.id.isNotEmpty)
+                .toList(growable: false)
+          : const [];
+    } catch (e) {
+      debugPrint('[AppState] incoming family invitations skipped: $e');
+    }
+  }
+
+  Future<void> _refreshOutgoingInvitations(
+    BackendApiClient api,
+    String familyId,
+  ) async {
+    try {
+      final resp = await api.getFamilyInvitations(familyId);
+      final raw = resp['invitations'];
+      _outgoingFamilyInvitations = raw is List
+          ? raw
+                .whereType<Map>()
+                .map((e) => FamilyInvitation.fromJson(Map<String, dynamic>.from(e)))
+                .where((i) => i.id.isNotEmpty)
+                .toList(growable: false)
+          : const [];
+    } catch (e) {
+      debugPrint('[AppState] outgoing family invitations skipped: $e');
+    }
+  }
+
+  /// Phụ huynh gửi lời mời trực tiếp qua email (người kia bấm Chấp nhận là vào gia đình).
+  Future<String?> sendFamilyEmailInvitation({
+    required String email,
+    required String role,
+    String? relation,
+  }) async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) return 'Chưa có gia đình';
+    final normalized = email.trim().toLowerCase();
+    if (normalized.isEmpty || !normalized.contains('@')) {
+      return 'Vui lòng nhập email hợp lệ';
+    }
+    try {
+      await api.sendFamilyInvitation(
+        family.id,
+        email: normalized,
+        role: role,
+        relation: relation,
+      );
+      await refreshFamilyData();
+      return null;
+    } catch (e) {
+      return _familyErrorMessage(e, 'Không gửi được lời mời');
+    }
+  }
+
+  /// Người được mời bấm Chấp nhận hoặc Từ chối lời mời vào gia đình.
+  Future<String?> respondToFamilyInvitation(
+    FamilyInvitation invitation, {
+    required bool accept,
+  }) async {
+    final api = _tryGetApi();
+    if (api == null) return 'Chưa kết nối máy chủ';
+    try {
+      final resp = await api.respondFamilyInvitation(
+        invitation.id,
+        accept: accept,
+      );
+      if (accept) {
+        final family = _parseFamily(resp['family']);
+        if (family != null) _upsertFamily(family);
+      }
+      await refreshFamilyData();
+      if (accept) unawaited(refreshSocialAndCircle());
+      return null;
+    } catch (e) {
+      return _familyErrorMessage(
+        e,
+        accept ? 'Không chấp nhận được lời mời' : 'Không từ chối được lời mời',
+      );
+    }
+  }
+
+  /// Phụ huynh hủy lời mời đang chờ phản hồi.
+  Future<String?> revokeFamilyInvitation(FamilyInvitation invitation) async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) return 'Chưa có gia đình';
+    try {
+      await api.revokeFamilyInvitation(family.id, invitation.id);
+      await refreshFamilyData();
+      return null;
+    } catch (e) {
+      return _familyErrorMessage(e, 'Không hủy được lời mời');
     }
   }
 
@@ -7532,6 +7659,7 @@ class AppState extends ChangeNotifier {
     _locationHeartbeatTimer = null;
     _familyUpdatedSub?.cancel();
     _familyInviteUsedSub?.cancel();
+    _familyInvitationSub?.cancel();
     _socketConnectedSub?.cancel();
     _deviceCommandSub?.cancel();
     _sosEventsSub?.cancel();

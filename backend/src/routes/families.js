@@ -121,6 +121,66 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
     }
   });
 
+  // --- Lời mời trực tiếp theo Email (Chấp nhận / Từ chối) ---
+  router.get('/invitations/incoming', async (req, res, next) => {
+    try {
+      const invitations = await repos.families.listIncomingInvitations(req.uid, req.email);
+      res.json({ invitations });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/invitations/:invitationId/respond', async (req, res, next) => {
+    try {
+      const invitationId = String(req.params.invitationId ?? '').trim();
+      const accept = req.body?.accept === true;
+      const existing = await repos.families.getEmailInvitationById(invitationId);
+      if (!existing) return next(httpError(404, 'INVITE_NOT_FOUND', 'Invitation not found'));
+      if (existing.status !== 'pending') {
+        return next(httpError(409, 'INVITE_USED', 'Invitation already responded or revoked'));
+      }
+      if (Date.now() >= new Date(existing.expiresAt).getTime()) {
+        return next(httpError(400, 'INVITE_EXPIRED', 'Invitation has expired'));
+      }
+      const normEmail = req.email ? String(req.email).trim().toLowerCase() : null;
+      const isRecipient =
+        existing.recipientUid === req.uid ||
+        (normEmail && existing.recipientEmail && existing.recipientEmail.toLowerCase() === normEmail);
+      if (!isRecipient) {
+        return next(httpError(403, 'FORBIDDEN', 'This invitation is not addressed to you'));
+      }
+
+      await ensureOwnProfile(req);
+      const responded = await repos.families.respondEmailInvitation(invitationId, req.uid, accept);
+      if (!responded) {
+        return next(httpError(409, 'INVITE_USED', 'Invitation already responded or expired'));
+      }
+
+      let family = null;
+      if (accept) {
+        const already = await repos.families.getMember(existing.familyId, req.uid);
+        if (!already) {
+          await repos.families.addMember({
+            familyId: existing.familyId,
+            uid: req.uid,
+            role: existing.role,
+            relation: existing.relation,
+          });
+        }
+        family = await repos.families.getFamily(existing.familyId, req.uid);
+        await emitFamilyUpdated(existing.familyId, [req.uid, existing.invitedByUid]);
+      } else {
+        realtime?.emitToUsers([req.uid, existing.invitedByUid], 'family:invitation', {
+          invitation: responded,
+        });
+      }
+      res.json({ invitation: responded, family });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Tham gia bằng mã mời 6 số (dùng 1 lần, TTL 10 phút).
   router.post('/join', async (req, res, next) => {
     try {
@@ -196,6 +256,73 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         relation: invite.relation,
         familyId: family.id,
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Gửi / xem / hủy lời mời trực tiếp theo Email ---
+  router.get('/:familyId/invitations', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const invitations = await repos.families.listFamilyInvitations(family.id);
+      res.json({ invitations });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:familyId/invitations', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      if (!email || !email.includes('@')) {
+        return next(badRequest('Valid recipient email is required'));
+      }
+      if (req.email && email === String(req.email).trim().toLowerCase()) {
+        return next(badRequest('Cannot invite yourself'));
+      }
+      const role = parseRole(req.body?.role ?? 'child');
+      const relation = parseRelation(req.body?.relation);
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      await ensureOwnProfile(req);
+      const created = await repos.families.createEmailInvitation({
+        familyId: family.id,
+        invitedByUid: req.uid,
+        recipientEmail: email,
+        role,
+        relation,
+        expiresAt,
+      });
+      if (created?.conflict === 'ALREADY_MEMBER') {
+        return next(httpError(409, 'ALREADY_MEMBER', 'Người này đã là thành viên trong gia đình'));
+      }
+      if (created?.conflict === 'ALREADY_INVITED') {
+        return next(httpError(409, 'ALREADY_INVITED', 'Đã gửi lời mời đang chờ phản hồi cho email này'));
+      }
+      if (!created) return next(httpError(500, 'INTERNAL_ERROR', 'Could not create invitation'));
+
+      const notifyUids = [req.uid];
+      if (created.recipientUid) notifyUids.push(created.recipientUid);
+      realtime?.emitToUsers(notifyUids, 'family:invitation', { invitation: created });
+      res.status(201).json({ invitation: created });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/:familyId/invitations/:invitationId', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const revoked = await repos.families.revokeEmailInvitation(
+        family.id,
+        String(req.params.invitationId ?? '').trim(),
+      );
+      if (!revoked) return next(httpError(404, 'NOT_FOUND', 'Invitation not found'));
+      const notifyUids = [req.uid];
+      if (revoked.recipientUid) notifyUids.push(revoked.recipientUid);
+      realtime?.emitToUsers(notifyUids, 'family:invitation', { revokedId: revoked.id });
+      res.json({ ok: true, id: revoked.id });
     } catch (err) {
       next(err);
     }

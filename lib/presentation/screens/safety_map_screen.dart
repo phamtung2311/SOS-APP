@@ -995,11 +995,11 @@ class _MapScreenState extends State<MapScreen> {
                 },
               ),
               children: [
-                // Nền bản đồ sáng sạch (CARTO Positron trên
-                // dữ liệu OpenStreetMap) để marker avatar nổi bật.
+                // Nền bản đồ tiếng Việt sắc nét (không yêu cầu API key).
                 TileLayer(
-                  urlTemplate: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
-                  subdomains: const ['a', 'b', 'c', 'd'],
+                  urlTemplate:
+                      'https://mt{s}.google.com/vt/lyrs=m&hl=vi&x={x}&y={y}&z={z}',
+                  subdomains: const ['0', '1', '2', '3'],
                   userAgentPackageName: 'vn.atbm.sos.sos_safe_family',
                 ),
                 // Vùng an toàn (geofence) — vòng tròn bán kính tính bằng mét.
@@ -1435,14 +1435,14 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
-          // Ghi nguồn dữ liệu bản đồ (yêu cầu của OSM/CARTO).
+          // Ghi nguồn dữ liệu bản đồ.
           if (appState.activeDirectionRoute == null &&
               _selectedMemberId == null)
             Positioned(
               left: 18,
               bottom: MediaQuery.sizeOf(context).height * 0.23 + 8,
               child: Text(
-                '© OpenStreetMap contributors © CARTO',
+                '© Google Maps',
                 style: TextStyle(
                   fontSize: 9,
                   fontWeight: FontWeight.w600,

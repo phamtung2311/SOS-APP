@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "db:init": "node scripts/initDb.js",
-    "db:seed50": "node scripts/seedDemo50.js",
+    "db:seed10": "node scripts/seedDemo10.js",
     "test": "node --test"
   },
   "dependencies": {

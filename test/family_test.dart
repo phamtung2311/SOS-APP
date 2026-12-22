@@ -319,12 +319,22 @@ void main() {
       expect(find.text('Gia đình Tùng'), findsWidgets);
       expect(find.text('Bố Tùng'), findsOneWidget);
       expect(find.text('Vũ'), findsOneWidget);
-      expect(find.text('Tuấn'), findsOneWidget);
-      expect(find.text('Phụ huynh'), findsWidgets);
-      expect(find.text('Con'), findsWidgets);
       expect(find.byKey(const Key('add_family_member_btn')), findsOneWidget);
       expect(find.byKey(const Key('leave_family_btn')), findsNothing);
 
+      // Danh sách tách PHỤ HUYNH / CON: thành viên cuối nằm dưới màn hình,
+      // cuộn xuống mới thấy.
+      await tester.scrollUntilVisible(find.text('Tuấn'), 200);
+      await tester.pumpAndSettle();
+      expect(find.text('Tuấn'), findsOneWidget);
+      expect(find.text('Phụ huynh'), findsWidgets);
+      expect(find.text('Con'), findsWidgets);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('add_family_member_btn')),
+        -200,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('add_family_member_btn')));
       await tester.pumpAndSettle();
       expect(find.text('Thêm thành viên gia đình'), findsOneWidget);
@@ -343,11 +353,19 @@ void main() {
         const FamilyManagementScreen(),
         api: _FakeFamilyApi(hasFamily: false),
       );
+      // Onboarding là một card có Segmented Toggle 2 tab: mặc định tab
+      // tạo gia đình, bấm tab còn lại mới hiện form nhập mã mời.
+      expect(find.byKey(const Key('family_onboarding_toggle')), findsOneWidget);
       expect(find.text('Tạo gia đình của bạn'), findsOneWidget);
       expect(find.byKey(const Key('family_name_field')), findsOneWidget);
       expect(find.byKey(const Key('create_family_btn')), findsOneWidget);
+      expect(find.byKey(const Key('join_family_code_field')), findsNothing);
+
+      await tester.tap(find.text('Nhập mã mời 6 số'));
+      await tester.pumpAndSettle();
       expect(find.text('Tham gia bằng mã mời'), findsOneWidget);
       expect(find.byKey(const Key('join_family_code_field')), findsOneWidget);
+      expect(find.byKey(const Key('join_family_btn')), findsOneWidget);
       state.dispose();
     });
 
@@ -397,7 +415,7 @@ void main() {
       expect(find.byKey(const Key('task_edit_task1')), findsOneWidget);
       expect(find.byKey(const Key('task_delete_task1')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('create_task_btn')));
+      await tester.tap(find.byKey(const Key('create_task_fab')));
       await tester.pumpAndSettle();
       expect(find.text('Giao việc cho con'), findsOneWidget);
       await tester.enterText(

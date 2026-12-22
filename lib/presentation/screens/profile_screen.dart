@@ -298,7 +298,7 @@ class ProfileScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               const Text(
-                'Chọn nhanh tài khoản kiểm thử (M1 - M50):',
+                'Chọn nhanh tài khoản kiểm thử (M1 - M10):',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -306,58 +306,65 @@ class ProfileScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              SizedBox(
-                height: 124,
-                child: SingleChildScrollView(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: List.generate(50, (index) {
-                      final num = index + 1;
-                      final demoEmail = 'm$num@gmail.com';
-                      final demoName = 'Thành viên M$num';
-                      return ActionChip(
-                        label: Text(
-                          'M$num',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        backgroundColor: const Color(0xFFE8F5E9),
-                        side: const BorderSide(color: Color(0xFFA5D6A7)),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          await state.signInWithTestAccount(
-                            email: demoEmail,
-                            displayName: demoName,
-                          );
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.check_circle_rounded,
-                                      color: Colors.white,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text('Đã đăng nhập: $demoEmail'),
-                                    ),
-                                  ],
-                                ),
-                                backgroundColor: AppColors.safeGreen,
-                              ),
-                            );
-                          }
-                        },
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: List.generate(10, (index) {
+                  const demoNames = <String>[
+                    'Nguyễn Văn Hùng (M1)',
+                    'Trần Thị Lan (M2)',
+                    'Nguyễn Gia Minh (M3)',
+                    'Nguyễn Bảo An (M4)',
+                    'Bà Nguyễn Thị Hoa (M5)',
+                    'Phạm Thu Hương (M6)',
+                    'Lê Minh Tuấn (M7)',
+                    'Lê Đăng Khoa (M8)',
+                    'Hoàng Văn Dũng (M9)',
+                    'Đỗ Thị Mai (M10)',
+                  ];
+                  final num = index + 1;
+                  final demoEmail = 'm$num@gmail.com';
+                  final demoName = demoNames[index];
+                  return ActionChip(
+                    label: Text(
+                      'M$num',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    backgroundColor: const Color(0xFFE8F5E9),
+                    side: const BorderSide(color: Color(0xFFA5D6A7)),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await state.signInWithTestAccount(
+                        email: demoEmail,
+                        displayName: demoName,
                       );
-                    }),
-                  ),
-                ),
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Row(
+                              children: [
+                                const Icon(
+                                  Icons.check_circle_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text('Đã đăng nhập: $demoName ($demoEmail)'),
+                                ),
+                              ],
+                            ),
+                            backgroundColor: AppColors.safeGreen,
+                          ),
+                        );
+                      }
+                    },
+                  );
+                }),
               ),
               const SizedBox(height: 14),
               TextField(

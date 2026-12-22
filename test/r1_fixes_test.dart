@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sos_safe_family/core/app_state.dart';
-import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
@@ -15,7 +14,6 @@ import 'package:sos_safe_family/data/services/sos_audio_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
-import 'package:sos_safe_family/presentation/widgets/member_zenly_card.dart';
 import 'package:sos_safe_family/presentation/widgets/sos_coordinate_share_sheet.dart';
 
 import 'helper/fake_backend_client.dart';
@@ -482,9 +480,9 @@ void main() {
     },
   );
 
-  group('R2 Fix — ChatListScreen MemberZenlyCard.onCall starts voice call', () {
+  group('ChatListScreen nút Gọi thoại nhanh bắt đầu cuộc gọi', () {
     testWidgets(
-      'tapping Gọi thoại bảo mật in ChatListScreen opens CallScreen',
+      'tapping Gọi thoại in ChatListScreen opens CallScreen',
       (tester) async {
         final store = FakeBackendStore();
         const myUid = 'MyChatCallUid123456789012345';
@@ -526,11 +524,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(memberMenuButtonKey(peerUid)));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Gọi thoại bảo mật'), findsOneWidget);
-        await tester.tap(find.text('Gọi thoại bảo mật'));
+        // Tab Tin nhắn không còn menu hội thoại 1-1: nút Gọi thoại hiện
+        // thẳng trên thẻ thành viên trong mục GỌI NHANH & XEM VỊ TRÍ.
+        expect(find.text('Gọi thoại'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('chat_call_$peerUid')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 

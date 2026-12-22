@@ -9,7 +9,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/data/models/call_session.dart';
-import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/backend_api_client.dart';
@@ -23,7 +22,7 @@ import 'package:sos_safe_family/data/services/trip_share_service.dart';
 import 'package:sos_safe_family/main.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
-import 'package:sos_safe_family/presentation/screens/contacts_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
 import 'package:sos_safe_family/presentation/screens/member_detail_screen.dart';
 import 'package:sos_safe_family/presentation/screens/profile_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
@@ -31,7 +30,6 @@ import 'package:sos_safe_family/presentation/widgets/ai_risk_badge.dart';
 import 'package:sos_safe_family/presentation/widgets/find_my_draggable_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/incoming_call_banner.dart';
 import 'package:sos_safe_family/presentation/widgets/journey_tracker_sheet.dart';
-import 'package:sos_safe_family/presentation/widgets/member_zenly_card.dart';
 import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
 import 'package:sos_safe_family/presentation/widgets/sensitive_access_gate.dart';
 
@@ -1240,7 +1238,7 @@ void main() {
     );
 
     testWidgets(
-      'SensitiveAccessGate locks CircleScreen, ChatListScreen & AuditLogScreen only when enabled and unlocks with PIN',
+      'SensitiveAccessGate locks FamilyManagementScreen, ChatListScreen & AuditLogScreen only when enabled and unlocks with PIN',
       (tester) async {
         final storage = _MemorySecureStorage();
         final state = AppState(
@@ -1253,7 +1251,7 @@ void main() {
         state.setSensitiveDataLock(true);
 
         for (final screen in const <Widget>[
-          CircleScreen(),
+          FamilyManagementScreen(),
           ChatListScreen(),
           AuditLogScreen(),
         ]) {
@@ -1354,10 +1352,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(memberMenuButtonKey(peerUid)));
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('Gọi thoại bảo mật'));
+        await tester.tap(find.byKey(Key('chat_call_$peerUid')));
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);

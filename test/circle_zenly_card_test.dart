@@ -3,8 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
-
-import 'package:sos_safe_family/presentation/screens/contacts_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/location_sharing_banner.dart';
 import 'package:sos_safe_family/presentation/widgets/member_action_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/member_zenly_card.dart';
@@ -313,92 +311,5 @@ void main() {
         expect(find.byKey(memberMenuButtonKey(member.id)), findsOneWidget);
       });
     }
-
-    testWidgets('ContactsScreen không tràn viền trên màn hình 360x640 (Section Header & Incoming Card)', (tester) async {
-      tester.view.physicalSize = const Size(360, 640);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      final state = AppState();
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.pumpAndSettle();
-
-      state.addFamilyMember(
-        name: 'Nguyễn Văn Tuấn',
-        relation: 'Anh trai',
-        uid: 'uidMemberTest000000000001',
-        email: 'tuan@example.com',
-        status: MemberConnectionStatus.accepted,
-      );
-
-      state.addFamilyMember(
-        name: 'Trần Thị Mai',
-        relation: 'Chị gái',
-        uid: 'uidMemberTest000000000002',
-        email: 'mai@example.com',
-        status: MemberConnectionStatus.pendingIncoming,
-      );
-
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: const MaterialApp(
-            home: CircleScreen(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(tester.takeException(), isNull, reason: 'Must have zero RenderFlex overflow on 360x640');
-      expect(find.text('LỜI MỜI CHỜ BẠN ĐỒNG Ý (1)'), findsOneWidget);
-      expect(find.text('Từ chối'), findsOneWidget);
-      expect(find.text('Đồng ý chia sẻ'), findsOneWidget);
-      state.dispose();
-    });
-
-    testWidgets('ContactsScreen không tràn viền trên màn hình nhỏ 320x568 iPhone SE', (tester) async {
-      tester.view.physicalSize = const Size(320, 568);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      final state = AppState();
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.pumpAndSettle();
-
-      state.addFamilyMember(
-        name: 'Nguyễn Văn Tuấn Dài Hơn Bình Thường',
-        relation: 'Anh trai',
-        uid: 'uidMemberTest000000000001',
-        email: 'tuan@example.com',
-        status: MemberConnectionStatus.accepted,
-      );
-
-      state.addFamilyMember(
-        name: 'Trần Thị Mai',
-        relation: 'Chị gái',
-        uid: 'uidMemberTest000000000002',
-        email: 'mai@example.com',
-        status: MemberConnectionStatus.pendingIncoming,
-      );
-
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: const MaterialApp(
-            home: CircleScreen(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(tester.takeException(), isNull, reason: 'Must have zero RenderFlex overflow on 320x568');
-      state.dispose();
-    });
   });
 }

@@ -230,6 +230,57 @@ class Family {
   );
 }
 
+/// Lời mời trực tiếp theo Email tham gia Gia đình (Chấp nhận / Từ chối).
+class FamilyInvitation {
+  const FamilyInvitation({
+    required this.id,
+    required this.familyId,
+    required this.familyName,
+    required this.invitedByUid,
+    required this.inviterName,
+    required this.recipientEmail,
+    required this.role,
+    this.recipientUid,
+    this.recipientName,
+    this.relation,
+    this.status = 'pending',
+    this.createdAt,
+    this.expiresAt,
+  });
+
+  final String id;
+  final String familyId;
+  final String familyName;
+  final String invitedByUid;
+  final String inviterName;
+  final String? recipientUid;
+  final String recipientEmail;
+  final String? recipientName;
+  final String role;
+  final String? relation;
+  final String status;
+  final DateTime? createdAt;
+  final DateTime? expiresAt;
+
+  String get roleLabel => FamilyRole.label(role);
+
+  factory FamilyInvitation.fromJson(Map<String, dynamic> json) => FamilyInvitation(
+    id: _str(json['id'] ?? json['invitationId']),
+    familyId: _str(json['familyId']),
+    familyName: _strOrNull(json['familyName']) ?? 'Gia đình',
+    invitedByUid: _str(json['invitedByUid']),
+    inviterName: _strOrNull(json['inviterName']) ?? 'Phụ huynh',
+    recipientUid: _strOrNull(json['recipientUid']),
+    recipientEmail: _str(json['recipientEmail']),
+    recipientName: _strOrNull(json['recipientName']),
+    role: FamilyRole.normalize(json['role']) ?? FamilyRole.child,
+    relation: _strOrNull(json['relation']),
+    status: _strOrNull(json['status']) ?? 'pending',
+    createdAt: _parseDate(json['createdAt']),
+    expiresAt: _parseDate(json['expiresAt']),
+  );
+}
+
 /// Cảnh báo gia đình: con ra khỏi vùng an toàn, mất tín hiệu định vị...
 class FamilyAlert {
   const FamilyAlert({

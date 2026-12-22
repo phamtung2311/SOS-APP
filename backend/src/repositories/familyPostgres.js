@@ -368,6 +368,201 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       return rows.length ? mapInviteRow(rows[0], code) : null;
     },
 
+    // --- Lời mời trực tiếp theo Email (người nhận bấm Chấp nhận / Từ chối) ---
+    async createEmailInvitation({
+      familyId, invitedByUid, recipientEmail, recipientUid = null, role, relation = null, expiresAt,
+    }) {
+      const normEmail = String(recipientEmail ?? '').trim().toLowerCase();
+      let resolvedUid = recipientUid;
+      if (!resolvedUid && normEmail) {
+        const uRows = await db.query('SELECT uid FROM users WHERE LOWER(email) = $1 LIMIT 1', [normEmail]);
+        if (uRows.length) resolvedUid = uRows[0].uid;
+      }
+      if (resolvedUid) {
+        const memRows = await db.query(
+          `SELECT 1 FROM family_members WHERE family_id = $1 AND user_uid = $2 AND status = 'active' LIMIT 1`,
+          [familyId, resolvedUid],
+        );
+        if (memRows.length) return { conflict: 'ALREADY_MEMBER' };
+      }
+      const dupRows = await db.query(
+        `SELECT 1 FROM family_invitations
+         WHERE family_id = $1 AND invite_method = 'email' AND status = 'pending'
+           AND expires_at > CURRENT_TIMESTAMP
+           AND (LOWER(recipient_email) = $2 OR ($3::text IS NOT NULL AND recipient_uid = $3))
+         LIMIT 1`,
+        [familyId, normEmail, resolvedUid],
+      );
+      if (dupRows.length) return { conflict: 'ALREADY_INVITED' };
+
+      const id = `finv_${crypto.randomUUID()}`;
+      const label = relation ?? null;
+      const rows = await db.query(
+        `INSERT INTO family_invitations
+           (invitation_id, family_id, invited_by_uid, invite_method, recipient_uid, recipient_email,
+            assigned_role, assigned_relation, relation_label, status, expires_at)
+         VALUES ($1, $2, $3, 'email', $4, $5, $6, $7, $8, 'pending', $9)
+         RETURNING *`,
+        [
+          id, familyId, invitedByUid, resolvedUid, normEmail,
+          dbRoleFromApi(role), relationCodeForLabel(label, role), label, toIsoOrNull(expiresAt),
+        ],
+      );
+      if (!rows.length) return null;
+      const detailRows = await db.query(
+        `SELECT fi.*, f.family_name, u_inv.display_name AS inviter_name, u_inv.email AS inviter_email,
+                u_rec.display_name AS recipient_name
+         FROM family_invitations fi
+         JOIN families f ON f.family_id = fi.family_id
+         LEFT JOIN users u_inv ON u_inv.uid = fi.invited_by_uid
+         LEFT JOIN users u_rec ON u_rec.uid = fi.recipient_uid
+         WHERE fi.invitation_id = $1 LIMIT 1`,
+        [id],
+      );
+      const r = detailRows[0] ?? rows[0];
+      return {
+        id: r.invitation_id,
+        familyId: r.family_id,
+        familyName: r.family_name ?? 'Gia đình',
+        invitedByUid: r.invited_by_uid,
+        inviterName: r.inviter_name ?? 'Phụ huynh',
+        inviterEmail: r.inviter_email ?? null,
+        recipientUid: r.recipient_uid ?? null,
+        recipientEmail: r.recipient_email ?? normEmail,
+        recipientName: r.recipient_name ?? null,
+        role: apiRoleFromDb(r.assigned_role),
+        relation: relationLabelFor(r.assigned_relation, r.relation_label),
+        status: r.status,
+        createdAt: toIsoOrNull(r.created_at),
+        expiresAt: toIsoOrNull(r.expires_at),
+      };
+    },
+
+    async listIncomingInvitations(uid, email = null) {
+      const normEmail = email ? String(email).trim().toLowerCase() : null;
+      const rows = await db.query(
+        `SELECT fi.*, f.family_name, u_inv.display_name AS inviter_name, u_inv.email AS inviter_email
+         FROM family_invitations fi
+         JOIN families f ON f.family_id = fi.family_id AND f.is_active = TRUE
+         LEFT JOIN users u_inv ON u_inv.uid = fi.invited_by_uid
+         WHERE fi.invite_method = 'email'
+           AND fi.status = 'pending'
+           AND fi.expires_at > CURRENT_TIMESTAMP
+           AND (fi.recipient_uid = $1 OR ($2::text IS NOT NULL AND LOWER(fi.recipient_email) = $2))
+         ORDER BY fi.created_at DESC`,
+        [uid, normEmail],
+      );
+      return rows.map((r) => ({
+        id: r.invitation_id,
+        familyId: r.family_id,
+        familyName: r.family_name ?? 'Gia đình',
+        invitedByUid: r.invited_by_uid,
+        inviterName: r.inviter_name ?? 'Phụ huynh',
+        inviterEmail: r.inviter_email ?? null,
+        recipientUid: r.recipient_uid ?? uid,
+        recipientEmail: r.recipient_email ?? normEmail,
+        role: apiRoleFromDb(r.assigned_role),
+        relation: relationLabelFor(r.assigned_relation, r.relation_label),
+        status: r.status,
+        createdAt: toIsoOrNull(r.created_at),
+        expiresAt: toIsoOrNull(r.expires_at),
+      }));
+    },
+
+    async listFamilyInvitations(familyId) {
+      const rows = await db.query(
+        `SELECT fi.*, f.family_name, u_inv.display_name AS inviter_name,
+                u_rec.display_name AS recipient_name
+         FROM family_invitations fi
+         JOIN families f ON f.family_id = fi.family_id
+         LEFT JOIN users u_inv ON u_inv.uid = fi.invited_by_uid
+         LEFT JOIN users u_rec ON u_rec.uid = fi.recipient_uid
+         WHERE fi.family_id = $1 AND fi.invite_method = 'email'
+           AND fi.status = 'pending' AND fi.expires_at > CURRENT_TIMESTAMP
+         ORDER BY fi.created_at DESC`,
+        [familyId],
+      );
+      return rows.map((r) => ({
+        id: r.invitation_id,
+        familyId: r.family_id,
+        familyName: r.family_name ?? 'Gia đình',
+        invitedByUid: r.invited_by_uid,
+        inviterName: r.inviter_name ?? 'Phụ huynh',
+        recipientUid: r.recipient_uid ?? null,
+        recipientEmail: r.recipient_email ?? '',
+        recipientName: r.recipient_name ?? null,
+        role: apiRoleFromDb(r.assigned_role),
+        relation: relationLabelFor(r.assigned_relation, r.relation_label),
+        status: r.status,
+        createdAt: toIsoOrNull(r.created_at),
+        expiresAt: toIsoOrNull(r.expires_at),
+      }));
+    },
+
+    async getEmailInvitationById(invitationId) {
+      const rows = await db.query(
+        `SELECT fi.*, f.family_name
+         FROM family_invitations fi
+         JOIN families f ON f.family_id = fi.family_id
+         WHERE fi.invitation_id = $1 AND fi.invite_method = 'email' LIMIT 1`,
+        [invitationId],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        id: r.invitation_id,
+        familyId: r.family_id,
+        familyName: r.family_name ?? 'Gia đình',
+        invitedByUid: r.invited_by_uid,
+        recipientUid: r.recipient_uid ?? null,
+        recipientEmail: r.recipient_email ?? null,
+        role: apiRoleFromDb(r.assigned_role),
+        relation: relationLabelFor(r.assigned_relation, r.relation_label),
+        status: r.status,
+        expiresAt: toIsoOrNull(r.expires_at),
+      };
+    },
+
+    async respondEmailInvitation(invitationId, uid, accept) {
+      await ensureUserExists(db, uid);
+      const nextStatus = accept ? 'accepted' : 'rejected';
+      const rows = await db.query(
+        `UPDATE family_invitations
+         SET status = $2, used_by_uid = $3, used_at = CURRENT_TIMESTAMP,
+             recipient_uid = COALESCE(recipient_uid, $3)
+         WHERE invitation_id = $1 AND invite_method = 'email'
+           AND status = 'pending' AND expires_at > CURRENT_TIMESTAMP
+         RETURNING *`,
+        [invitationId, nextStatus, uid],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        id: r.invitation_id,
+        familyId: r.family_id,
+        invitedByUid: r.invited_by_uid,
+        recipientUid: r.recipient_uid ?? uid,
+        recipientEmail: r.recipient_email ?? null,
+        role: apiRoleFromDb(r.assigned_role),
+        relation: relationLabelFor(r.assigned_relation, r.relation_label),
+        status: r.status,
+      };
+    },
+
+    async revokeEmailInvitation(familyId, invitationId) {
+      const rows = await db.query(
+        `UPDATE family_invitations
+         SET status = 'revoked'
+         WHERE invitation_id = $1 AND family_id = $2
+           AND invite_method = 'email' AND status = 'pending'
+         RETURNING invitation_id, recipient_uid, recipient_email`,
+        [invitationId, familyId],
+      );
+      return rows.length
+        ? { id: rows[0].invitation_id, recipientUid: rows[0].recipient_uid, recipientEmail: rows[0].recipient_email }
+        : null;
+    },
+
     async membershipsForUser(uid) {
       const rows = await db.query(
         `SELECT family_id, user_uid, family_role, family_relation, relation_label

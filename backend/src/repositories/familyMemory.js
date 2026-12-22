@@ -15,6 +15,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
   const familiesMap = new Map();
   const membersMap = new Map(); // `${familyId}:${uid}` -> member
   const inviteCodesMap = new Map();
+  const emailInvitesMap = new Map(); // invitationId -> record
   const alertsList = [];
   const tasksMap = new Map(); // occurrenceId -> task (API shape)
 
@@ -193,6 +194,100 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       inv.usedByUid = uid;
       inv.usedAt = new Date().toISOString();
       return { ...inv };
+    },
+
+    async createEmailInvitation({
+      familyId, invitedByUid, recipientEmail, recipientUid = null, role, relation = null, expiresAt,
+    }) {
+      const normEmail = String(recipientEmail ?? '').trim().toLowerCase();
+      let resolvedUid = recipientUid;
+      if (!resolvedUid && normEmail) {
+        for (const u of usersMap.values()) {
+          if (u.email && u.email.toLowerCase() === normEmail) {
+            resolvedUid = u.uid;
+            break;
+          }
+        }
+      }
+      if (resolvedUid && membersMap.get(key(familyId, resolvedUid))?.status === 'active') {
+        return { conflict: 'ALREADY_MEMBER' };
+      }
+      for (const inv of emailInvitesMap.values()) {
+        if (
+          inv.familyId === familyId &&
+          inv.status === 'pending' &&
+          Date.now() < new Date(inv.expiresAt).getTime() &&
+          (inv.recipientEmail === normEmail || (resolvedUid && inv.recipientUid === resolvedUid))
+        ) {
+          return { conflict: 'ALREADY_INVITED' };
+        }
+      }
+      const fam = familiesMap.get(familyId);
+      const inviter = usersMap.get(invitedByUid);
+      const recUser = resolvedUid ? usersMap.get(resolvedUid) : null;
+      const record = {
+        id: `finv_${crypto.randomUUID()}`,
+        familyId,
+        familyName: fam?.name ?? 'Gia đình',
+        invitedByUid,
+        inviterName: inviter?.displayName ?? 'Phụ huynh',
+        inviterEmail: inviter?.email ?? null,
+        recipientUid: resolvedUid,
+        recipientEmail: normEmail,
+        recipientName: recUser?.displayName ?? null,
+        role,
+        relation: relation ?? defaultRelationForRole(role),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        expiresAt: toIsoOrNull(expiresAt),
+      };
+      emailInvitesMap.set(record.id, record);
+      return { ...record };
+    },
+
+    async listIncomingInvitations(uid, email = null) {
+      const normEmail = email ? String(email).trim().toLowerCase() : null;
+      const now = Date.now();
+      return [...emailInvitesMap.values()]
+        .filter((inv) =>
+          inv.status === 'pending' &&
+          now < new Date(inv.expiresAt).getTime() &&
+          (inv.recipientUid === uid || (normEmail && inv.recipientEmail === normEmail)))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((inv) => ({ ...inv }));
+    },
+
+    async listFamilyInvitations(familyId) {
+      const now = Date.now();
+      return [...emailInvitesMap.values()]
+        .filter((inv) =>
+          inv.familyId === familyId &&
+          inv.status === 'pending' &&
+          now < new Date(inv.expiresAt).getTime())
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((inv) => ({ ...inv }));
+    },
+
+    async getEmailInvitationById(invitationId) {
+      const inv = emailInvitesMap.get(invitationId);
+      return inv ? { ...inv } : null;
+    },
+
+    async respondEmailInvitation(invitationId, uid, accept) {
+      const inv = emailInvitesMap.get(invitationId);
+      if (!inv || inv.status !== 'pending' || Date.now() >= new Date(inv.expiresAt).getTime()) {
+        return null;
+      }
+      inv.status = accept ? 'accepted' : 'rejected';
+      inv.recipientUid = inv.recipientUid ?? uid;
+      return { ...inv };
+    },
+
+    async revokeEmailInvitation(familyId, invitationId) {
+      const inv = emailInvitesMap.get(invitationId);
+      if (!inv || inv.familyId !== familyId || inv.status !== 'pending') return null;
+      inv.status = 'revoked';
+      return { id: inv.id, recipientUid: inv.recipientUid, recipientEmail: inv.recipientEmail };
     },
 
     async membershipsForUser(uid) {

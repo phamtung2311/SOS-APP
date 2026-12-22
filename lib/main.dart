@@ -98,23 +98,13 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
           return;
         }
 
-        // 3. Nhấn thông báo tin nhắn chat E2EE -> mở phòng chat tương ứng.
-        final member = _state.familyMembers.firstWhere(
-          (m) => m.id == payload,
-          orElse: () => FamilyMemberItem(
-            id: payload,
-            name: 'Người thân',
-            relation: 'Người thân',
-            avatarColor: const Color(0xFF0084FF),
-          ),
-        );
+        // 3. Nhấn thông báo tin nhắn chat E2EE -> mở phòng chat nhóm
+        // gia đình (cả nhà dùng chung một phòng, không chat 1-1).
         navigatorKey.currentState?.push(
           MaterialPageRoute(
-            builder: (c) => FamilyChatScreen(
-              memberName: member.displayName,
-              memberId: member.id,
-              peerEmail: member.email,
-              peerPhotoUrl: member.photoUrl,
+            builder: (c) => FamilyChatScreen.familyGroup(
+              familyId: _state.myFamily?.id,
+              familyName: _state.myFamily?.name,
             ),
           ),
         );

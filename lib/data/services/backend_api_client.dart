@@ -158,6 +158,33 @@ extension BackendApiClientExtensions on BackendApiClient {
     'relation': ?relation,
   });
 
+  Future<Map<String, dynamic>> sendFamilyInvitation(
+    String familyId, {
+    required String email,
+    required String role,
+    String? relation,
+  }) => post('/api/families/$familyId/invitations', {
+    'email': email,
+    'role': role,
+    'relation': ?relation,
+  });
+
+  Future<Map<String, dynamic>> getIncomingFamilyInvitations() =>
+      get('/api/families/invitations/incoming');
+
+  Future<Map<String, dynamic>> getFamilyInvitations(String familyId) =>
+      get('/api/families/$familyId/invitations');
+
+  Future<Map<String, dynamic>> respondFamilyInvitation(
+    String invitationId, {
+    required bool accept,
+  }) => post('/api/families/invitations/$invitationId/respond', {
+    'accept': accept,
+  });
+
+  Future<void> revokeFamilyInvitation(String familyId, String invitationId) =>
+      delete('/api/families/$familyId/invitations/$invitationId');
+
   Future<Map<String, dynamic>> joinFamily(String code) =>
       post('/api/families/join', {'code': code});
 

@@ -26,6 +26,7 @@ class SocketIoRealtimeService implements RealtimeSocketService {
   final String? _explicitBaseUrl;
   String? _demoToken;
   String? _connectedBaseUrl;
+  String? _connectedToken;
   bool _isProbing = false;
 
   String get _effectiveBaseUrl =>
@@ -84,11 +85,12 @@ class SocketIoRealtimeService implements RealtimeSocketService {
 
     final targetBaseUrl = _effectiveBaseUrl;
     if (_socket != null) {
-      if (_connectedBaseUrl != targetBaseUrl) {
+      if (_connectedBaseUrl != targetBaseUrl || _connectedToken != token) {
         _socket!.disconnect();
         _socket!.dispose();
         _socket = null;
         _connectedBaseUrl = null;
+        _connectedToken = null;
       } else {
         _socket!.auth = <String, dynamic>{'token': token};
         if (!_socket!.connected) {
@@ -108,6 +110,7 @@ class SocketIoRealtimeService implements RealtimeSocketService {
           .build(),
     );
     _connectedBaseUrl = targetBaseUrl;
+    _connectedToken = token;
 
     socket.onConnect((_) {
       for (final room in _joinedRooms) {

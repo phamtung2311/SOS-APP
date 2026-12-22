@@ -5,7 +5,6 @@ import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
-import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/family_widgets.dart';
 
 /// Việc nhà: phụ huynh giao việc cho con kèm giờ nhắc (vd Ăn trưa 12:00),
@@ -36,6 +35,16 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
     );
   }
 
+  /// Lọc theo trạng thái: all | open | done | confirmed.
+  String _filter = 'all';
+
+  bool _matchesFilter(FamilyTask task) => switch (_filter) {
+    'open' => task.isOpen,
+    'done' => task.isDone,
+    'confirmed' => task.isConfirmed,
+    _ => true,
+  };
+
   @override
   Widget build(BuildContext context) {
     final appState = AppScope.of(context);
@@ -49,6 +58,11 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
         final others = appState.familyTasks
             .where((t) => !today.any((x) => x.id == t.id))
             .toList();
+        final filteredToday = today.where(_matchesFilter).toList();
+        final filteredOthers = others.where(_matchesFilter).toList();
+        final hasAnyTask = today.isNotEmpty || others.isNotEmpty;
+        final hasFilteredTask =
+            filteredToday.isNotEmpty || filteredOthers.isNotEmpty;
         return Scaffold(
           backgroundColor: AppColors.backgroundLight,
           appBar: AppBar(
@@ -56,6 +70,8 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
             backgroundColor: AppColors.backgroundLight,
             elevation: 0,
           ),
+          // Chỉ một nút giao việc duy nhất: FAB này (không còn nút trùng
+          // ở giữa trang).
           floatingActionButton: isParent && children.isNotEmpty
               ? FloatingActionButton.extended(
                   key: const Key('create_task_fab'),
@@ -70,6 +86,8 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
               children: [
+                _todayProgressCard(today),
+                const SizedBox(height: 12),
                 Text(
                   family == null
                       ? 'Hãy tạo hoặc tham gia gia đình ở tab Gia đình trước khi giao việc nhà.'
@@ -108,37 +126,40 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                     body: 'Thêm con bằng mã mời ở tab Gia đình rồi quay lại giao việc.',
                   ),
                 ],
-                if (isParent && children.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  FilledButton.icon(
-                    key: const Key('create_task_btn'),
-                    onPressed: () => _showCreateTaskSheet(appState),
-                    icon: const Icon(Icons.add_task_rounded),
-                    label: const Text('Giao việc mới cho con'),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                  ),
-                ],
-                const FamilySectionTitle('VIỆC HÔM NAY'),
-                if (today.isEmpty)
+                const SizedBox(height: 16),
+                _filterRow(),
+                if (hasAnyTask && !hasFilteredTask) ...[
+                  const SizedBox(height: 16),
                   _emptyCard(
-                    icon: Icons.task_alt_rounded,
-                    title: 'Hôm nay chưa có việc nhà',
-                    body: isParent
-                        ? 'Giao việc đầu tiên cho con, ví dụ ăn trưa lúc 12:00.'
-                        : 'Bạn chưa có việc nào hôm nay.',
-                  )
-                else
-                  for (final task in today) ...[
-                    _taskTile(appState, task),
-                    const SizedBox(height: 10),
-                  ],
-                if (others.isNotEmpty) ...[
-                  const FamilySectionTitle('VIỆC KHÁC'),
-                  for (final task in others) ...[
-                    _taskTile(appState, task),
-                    const SizedBox(height: 10),
+                    icon: Icons.filter_alt_off_rounded,
+                    title: 'Không có việc nào ở trạng thái này',
+                    body: 'Thử chọn bộ lọc khác để xem các việc còn lại.',
+                  ),
+                ] else ...[
+                  const FamilySectionTitle('VIỆC HÔM NAY'),
+                  if (filteredToday.isEmpty)
+                    _emptyCard(
+                      icon: Icons.task_alt_rounded,
+                      title: today.isEmpty
+                          ? 'Hôm nay chưa có việc nhà'
+                          : 'Hôm nay không có việc ở trạng thái này',
+                      body: today.isEmpty
+                          ? isParent
+                                ? 'Bấm nút Giao việc để giao việc đầu tiên cho con, ví dụ ăn trưa lúc 12:00.'
+                                : 'Bạn chưa có việc nào hôm nay.'
+                          : 'Thử chọn bộ lọc khác để xem các việc còn lại.',
+                    )
+                  else
+                    for (final task in filteredToday) ...[
+                      _taskTile(appState, task),
+                      const SizedBox(height: 10),
+                    ],
+                  if (filteredOthers.isNotEmpty) ...[
+                    const FamilySectionTitle('VIỆC KHÁC'),
+                    for (final task in filteredOthers) ...[
+                      _taskTile(appState, task),
+                      const SizedBox(height: 10),
+                    ],
                   ],
                 ],
               ],
@@ -146,6 +167,148 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
           ),
         );
       },
+    );
+  }
+
+  /// Thẻ tiến độ việc hôm nay: đã xong (gồm đã xác nhận) / tổng số việc.
+  Widget _todayProgressCard(List<FamilyTask> today) {
+    final total = today.length;
+    final completed = today
+        .where((task) => task.isDone || task.isConfirmed)
+        .length;
+    final open = today.where((task) => task.isOpen).length;
+    final ratio = total == 0 ? 0.0 : completed / total;
+    return Container(
+      key: const Key('today_tasks_progress_card'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.borderLight),
+        boxShadow: AppColors.softShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF059669).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(
+                  Icons.task_alt_rounded,
+                  color: Color(0xFF059669),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Tiến độ hôm nay',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      total == 0
+                          ? 'Hôm nay chưa có việc nào'
+                          : open == 0
+                          ? 'Đã xong hết việc hôm nay'
+                          : 'Còn $open việc chưa xong',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '$completed/$total',
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            key: const Key('today_tasks_progress_bar'),
+            value: ratio,
+            minHeight: 8,
+            borderRadius: BorderRadius.circular(999),
+            backgroundColor: AppColors.surfaceSubtle,
+            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF059669)),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            total == 0
+                ? '0 việc đã xong / 0 việc hôm nay'
+                : '$completed việc đã xong / $total việc hôm nay '
+                      '(${(ratio * 100).round()}%)',
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterRow() {
+    const filters = <(String, String)>[
+      ('all', 'Tất cả'),
+      ('open', 'Chưa xong'),
+      ('done', 'Đã xong'),
+      ('confirmed', 'Đã xác nhận'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (value, label) in filters) ...[
+            FilterChip(
+              key: Key('task_filter_$value'),
+              label: Text(label),
+              selected: _filter == value,
+              showCheckmark: false,
+              onSelected: (_) => setState(() => _filter = value),
+              selectedColor: AppColors.accentBlueBg,
+              backgroundColor: AppColors.surface,
+              side: BorderSide(
+                color: _filter == value
+                    ? AppColors.accentBlue.withValues(alpha: 0.5)
+                    : AppColors.borderLight,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(999),
+              ),
+              labelStyle: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: _filter == value
+                    ? AppColors.accentBlueDark
+                    : AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ],
+      ),
     );
   }
 
@@ -208,11 +371,185 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
         ],
       );
     }
-    return FamilyTaskTile(
-      key: Key('family_task_${task.id}'),
-      task: task,
+    return _taskCard(
+      task,
       assigneeName: assignee?.displayName,
       trailing: trailing,
+    );
+  }
+
+  /// Icon + màu + nhãn tag theo danh mục việc.
+  (IconData, Color, String) _categoryStyle(
+    String category,
+  ) => switch (category) {
+    'meal' => (Icons.restaurant_rounded, const Color(0xFFEA580C), 'Ăn uống'),
+    'chore' => (
+      Icons.cleaning_services_rounded,
+      AppColors.accentBlue,
+      'Việc nhà',
+    ),
+    'study' => (Icons.menu_book_rounded, const Color(0xFF7C3AED), 'Học tập'),
+    'medicine' => (Icons.medication_rounded, const Color(0xFFDB2777), 'Thuốc'),
+    'sleep' => (Icons.bedtime_rounded, const Color(0xFF6366F1), 'Giờ ngủ'),
+    'errand' => (
+      Icons.shopping_bag_rounded,
+      const Color(0xFF0D9488),
+      'Việc vặt',
+    ),
+    _ => (Icons.task_alt_rounded, AppColors.textSecondary, 'Khác'),
+  };
+
+  (Color, IconData) _statusStyle(FamilyTask task) => switch (task.status) {
+    'confirmed' => (const Color(0xFF059669), Icons.verified_rounded),
+    'done' => (AppColors.accentBlue, Icons.check_circle_rounded),
+    'overdue' => (AppColors.danger, Icons.schedule_rounded),
+    _ =>
+      task.isOverdue
+          ? (AppColors.danger, Icons.schedule_rounded)
+          : (const Color(0xFFD97706), Icons.pending_actions_rounded),
+  };
+
+  Widget _taskChip({
+    required IconData icon,
+    required String label,
+    required Color color,
+    bool filled = false,
+  }) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: filled ? color : color.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: filled ? color : color.withValues(alpha: 0.25)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: filled ? Colors.white : color),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: filled ? Colors.white : color,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _taskCard(FamilyTask task, {String? assigneeName, Widget? trailing}) {
+    final (categoryIcon, categoryColor, categoryLabel) = _categoryStyle(
+      task.category,
+    );
+    final (statusColor, statusIcon) = _statusStyle(task);
+    final remind = task.remindAt;
+    final finished = task.isDone || task.isConfirmed;
+    return Container(
+      key: Key('family_task_${task.id}'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: task.isOverdue && task.isOpen
+              ? AppColors.danger.withValues(alpha: 0.45)
+              : AppColors.borderLight,
+          width: task.isOverdue && task.isOpen ? 1.2 : 1,
+        ),
+        boxShadow: AppColors.softShadow,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: categoryColor.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(categoryIcon, color: categoryColor, size: 23),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  task.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: finished
+                        ? AppColors.textSecondary
+                        : AppColors.textPrimary,
+                    decoration: finished ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  [
+                    if (assigneeName != null && assigneeName.isNotEmpty)
+                      assigneeName,
+                    if (task.dueAt != null)
+                      'Hạn ${familyTimeLabel(task.dueAt)}',
+                    task.repeatLabel,
+                  ].join(' · '),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                if (task.description != null &&
+                    task.description!.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    task.description!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (remind != null)
+                      _taskChip(
+                        icon: Icons.alarm_rounded,
+                        label: 'Nhắc ${familyTimeLabel(remind)}',
+                        color: task.isOverdue && task.isOpen
+                            ? AppColors.danger
+                            : const Color(0xFFD97706),
+                        filled: true,
+                      ),
+                    _taskChip(
+                      icon: categoryIcon,
+                      label: categoryLabel,
+                      color: categoryColor,
+                    ),
+                    _taskChip(
+                      icon: statusIcon,
+                      label: task.statusLabel,
+                      color: statusColor,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing],
+        ],
+      ),
     );
   }
 
