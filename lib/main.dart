@@ -25,7 +25,8 @@ import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
 import 'package:sos_safe_family/presentation/screens/contacts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/profile_screen.dart';
 import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
-export 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart' show AuditLogScreen;
+export 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart'
+    show AuditLogScreen;
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
 import 'package:sos_safe_family/presentation/widgets/incoming_call_banner.dart';
 import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
@@ -317,7 +318,9 @@ class _MessengerNotificationOverlayState
     final appState = AppScope.of(context);
     final notification = appState.activeChatNotification;
     if (notification != null) {
-      debugPrint('[MessengerOverlay] 🎨 build notification: ${notification.text}');
+      debugPrint(
+        '[MessengerOverlay] 🎨 build notification: ${notification.text}',
+      );
     }
 
     if (notification != null) {
@@ -354,8 +357,10 @@ class _MessengerNotificationOverlayState
                   duration: const Duration(milliseconds: 280),
                   opacity: isVisible ? 1.0 : 0.0,
                   child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
                     child: _displayNotification != null
                         ? _MessengerBannerCard(
                             notification: _displayNotification!,
@@ -387,8 +392,7 @@ class _MessengerNotificationOverlayState
                   navigatorKey.currentState?.popUntil((route) => route.isFirst);
                   appState.setSelectedNavIndex(2);
                   final active = appState.activeSos;
-                  if (active != null &&
-                      (active.lat != 0 || active.lng != 0)) {
+                  if (active != null && (active.lat != 0 || active.lng != 0)) {
                     String? targetMemberId;
                     if (!appState.isMySos) {
                       for (final m in appState.familyMembers) {
@@ -469,7 +473,8 @@ class _MessengerBannerCard extends StatelessWidget {
                       shape: BoxShape.circle,
                       color: const Color(0xFF0084FF).withValues(alpha: 0.15),
                     ),
-                    child: (notification.senderPhotoUrl != null &&
+                    child:
+                        (notification.senderPhotoUrl != null &&
                             notification.senderPhotoUrl!.isNotEmpty)
                         ? Image.network(
                             notification.senderPhotoUrl!,
@@ -491,18 +496,20 @@ class _MessengerBannerCard extends StatelessWidget {
                                 ),
                               );
                             },
-                            errorBuilder: (context, error, stackTrace) => Center(
-                              child: Text(
-                                notification.senderName.isNotEmpty
-                                    ? notification.senderName[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  color: Color(0xFF0084FF),
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 19,
+                            errorBuilder: (context, error, stackTrace) =>
+                                Center(
+                                  child: Text(
+                                    notification.senderName.isNotEmpty
+                                        ? notification.senderName[0]
+                                              .toUpperCase()
+                                        : '?',
+                                    style: const TextStyle(
+                                      color: Color(0xFF0084FF),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 19,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
                           )
                         : Center(
                             child: Text(
@@ -567,10 +574,12 @@ class _MessengerBannerCard extends StatelessWidget {
                         const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 1),
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
                           decoration: BoxDecoration(
-                            color:
-                                const Color(0xFF0084FF).withValues(alpha: 0.1),
+                            color: const Color(0xFF0084FF)
+                                .withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: const Text(
@@ -720,9 +729,9 @@ class _MainScreenState extends State<MainScreen> {
     required AppState appState,
   }) {
     final isSelected = _selectedIndex == index;
-    // Kiểu Bump: tab đang chọn là viên thuốc đen, icon/chữ trắng.
-    const activeColor = Colors.white;
-    const inactiveColor = AppColors.iconInactive;
+    // Dock đen kính mờ kiểu Bump: tab chọn là viên thuốc trắng, chữ đen.
+    const activeColor = Color(0xFF111318);
+    const inactiveColor = Color(0x99FFFFFF);
 
     return Expanded(
       child: _BottomNavItem(
@@ -754,7 +763,10 @@ class _MainScreenState extends State<MainScreen> {
       animation: AppScope.read(context),
       builder: (context, _) {
         final appState = AppScope.read(context);
-        final targetIndex = appState.selectedNavIndex.clamp(0, _pages.length - 1);
+        final targetIndex = appState.selectedNavIndex.clamp(
+          0,
+          _pages.length - 1,
+        );
         if (_selectedIndex != targetIndex) {
           _selectedIndex = targetIndex;
         }
@@ -789,10 +801,7 @@ class _MainScreenState extends State<MainScreen> {
           body: Stack(
             children: [
               SizedBox.expand(
-                child: IndexedStack(
-                  index: _selectedIndex,
-                  children: _pages,
-                ),
+                child: IndexedStack(index: _selectedIndex, children: _pages),
               ),
               // Banner cuộc gọi đến (nằm trên tất cả màn hình).
               if (_incomingCall != null)
@@ -804,8 +813,10 @@ class _MainScreenState extends State<MainScreen> {
                     bottom: false,
                     child: IncomingCallBanner(
                       session: _incomingCall!,
-                      onAccept: () => _openIncomingCall(appState, _incomingCall!),
-                      onReject: () => _rejectIncomingCall(appState, _incomingCall!),
+                      onAccept: () =>
+                          _openIncomingCall(appState, _incomingCall!),
+                      onReject: () =>
+                          _rejectIncomingCall(appState, _incomingCall!),
                     ),
                   ),
                 ),
@@ -861,7 +872,9 @@ class _MainScreenState extends State<MainScreen> {
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                     ),
-                                    if (appState.lastGeofenceAlert!.distanceKm !=
+                                    if (appState
+                                            .lastGeofenceAlert!
+                                            .distanceKm !=
                                         null)
                                       Text(
                                         'Hiện cách ${appState.lastGeofenceAlert!.distanceKm!.toStringAsFixed(1)} km',
@@ -957,9 +970,7 @@ class _MainScreenState extends State<MainScreen> {
     return RadarSosFab(
       isActive: appState.isSosActive,
       onTap: disabled ? null : () => _openSosCountdown(appState),
-      onLongPressStart: disabled
-          ? null
-          : (_) => _openSosCountdown(appState),
+      onLongPressStart: disabled ? null : (_) => _openSosCountdown(appState),
     );
   }
 
@@ -1061,13 +1072,19 @@ class _FlatBottomNavBar extends StatelessWidget {
           key: navBarKey,
           height: 68,
           decoration: BoxDecoration(
-            color: AppColors.surface.withValues(alpha: 0.96),
+            color: const Color(0xFF111318).withValues(alpha: 0.92),
             borderRadius: BorderRadius.circular(34),
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.95),
+              color: Colors.white.withValues(alpha: 0.16),
               width: 1.0,
             ),
-            boxShadow: AppColors.dockShadow,
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x38111318),
+                blurRadius: 28,
+                offset: Offset(0, 12),
+              ),
+            ],
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(34),
@@ -1133,7 +1150,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: selected ? AppColors.primary : Colors.transparent,
+              color: selected ? Colors.white : Colors.transparent,
               borderRadius: BorderRadius.circular(20),
             ),
             child: Column(
@@ -1201,11 +1218,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
 /// và phân tầng thị giác tương phản cao. Bảo toàn 100% các chuỗi text định danh, sự kiện
 /// và widget type `SosEmergencyBanner` / `_SosEmergencyBanner`.
 class SosEmergencyBanner extends StatelessWidget {
-  const SosEmergencyBanner({
-    super.key,
-    required this.appState,
-    this.onOpenMap,
-  });
+  const SosEmergencyBanner({super.key, required this.appState, this.onOpenMap});
 
   final AppState appState;
   final VoidCallback? onOpenMap;
@@ -1316,34 +1329,34 @@ class SosEmergencyBanner extends StatelessWidget {
                     ),
                   )
                 : appState.sosError != null
-                    ? const Row(
-                        children: [
-                          Icon(
-                            Icons.warning_amber_rounded,
+                ? const Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: Color(0xFFFFCDD2),
+                        size: 14,
+                      ),
+                      SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Chưa gửi được tới máy chủ (Đang lưu cục bộ)',
+                          style: TextStyle(
                             color: Color(0xFFFFCDD2),
-                            size: 14,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
                           ),
-                          SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              'Chưa gửi được tới máy chủ (Đang lưu cục bộ)',
-                              style: TextStyle(
-                                color: Color(0xFFFFCDD2),
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : Text(
-                        'Đã mã hóa E2EE • Đang gửi tới gia đình…',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.82),
-                          fontSize: 11,
-                          fontWeight: FontWeight.normal,
                         ),
                       ),
+                    ],
+                  )
+                : Text(
+                    'Đã mã hóa E2EE • Đang gửi tới gia đình…',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.82),
+                      fontSize: 11,
+                      fontWeight: FontWeight.normal,
+                    ),
+                  ),
           ),
           if (appState.isRecordingSosAudio || active.hasAudio)
             Padding(
@@ -1391,7 +1404,9 @@ class SosEmergencyBanner extends StatelessWidget {
                         context.mounted) {
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                         const SnackBar(
-                          content: Text('Mã PIN không đúng. Cảnh báo SOS vẫn đang bật.'),
+                          content: Text(
+                            'Mã PIN không đúng. Cảnh báo SOS vẫn đang bật.',
+                          ),
                           backgroundColor: Color(0xFFD32F2F),
                         ),
                       );
@@ -1413,7 +1428,9 @@ class SosEmergencyBanner extends StatelessWidget {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text('Lỗi cập nhật trạng thái an toàn: $e'),
+                              child: Text(
+                                'Lỗi cập nhật trạng thái an toàn: $e',
+                              ),
                             ),
                           ],
                         ),
@@ -1435,7 +1452,10 @@ class SosEmergencyBanner extends StatelessWidget {
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.white,
                 foregroundColor: const Color(0xFFB71C1C),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
                 minimumSize: const Size(0, 32),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: RoundedRectangleBorder(
@@ -1792,4 +1812,3 @@ class SosEmergencyBanner extends StatelessWidget {
 }
 
 typedef _SosEmergencyBanner = SosEmergencyBanner;
-

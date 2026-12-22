@@ -156,7 +156,7 @@ void main() {
 
       final container = tester.widget<Container>(navBarFinder);
       final decoration = container.decoration as BoxDecoration;
-      expect(decoration.color, AppColors.surface.withValues(alpha: 0.96));
+      expect(decoration.color, const Color(0xFF111318).withValues(alpha: 0.92));
       expect(decoration.borderRadius, BorderRadius.circular(34));
       expect(decoration.boxShadow, isNotEmpty);
     });

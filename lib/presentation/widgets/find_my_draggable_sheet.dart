@@ -14,6 +14,7 @@ import 'package:sos_safe_family/data/services/directions_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
 import 'package:sos_safe_family/presentation/widgets/journey_tracker_sheet.dart';
+import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/member_zenly_card.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 
@@ -24,7 +25,9 @@ const Key findMyTabGeofencesKey = Key('find_my_tab_geofences');
 const Key findMyTabJourneyKey = Key('find_my_tab_journey');
 const Key findMyQuickGuideButtonKey = Key('find_my_quick_guide_button');
 const Key findMyStartJourneyButtonKey = Key('find_my_start_journey_button');
-const Key findMyLookupTripCodeButtonKey = Key('find_my_lookup_trip_code_button');
+const Key findMyLookupTripCodeButtonKey = Key(
+  'find_my_lookup_trip_code_button',
+);
 
 Key findMyMemberCardKey(String memberId) => Key('find_my_member_$memberId');
 Key findMyMemberLocateKey(String memberId) => Key('find_my_locate_$memberId');
@@ -260,11 +263,13 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
     }
   }
 
-  void _handlePointerUp(PointerUpEvent event, ScrollController scrollController) {
+  void _handlePointerUp(
+    PointerUpEvent event,
+    ScrollController scrollController,
+  ) {
     if (event.pointer != _activePointer) return;
     _velocityTracker?.addPosition(event.timeStamp, event.position);
-    final double vy =
-        _velocityTracker?.getVelocity().pixelsPerSecond.dy ?? 0.0;
+    final double vy = _velocityTracker?.getVelocity().pixelsPerSecond.dy ?? 0.0;
     final double? startSize = _dragStartSize;
     final double maxReached = _maxReachedSize;
     final double minReached = _minReachedSize;
@@ -342,12 +347,14 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   onPointerUp: (e) => _handlePointerUp(e, scrollController),
                   onPointerCancel: _handlePointerCancel,
                   child: Container(
-                    decoration: const BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(AppColors.sheetRadius),
+                    margin: const EdgeInsets.fromLTRB(12, 0, 12, 74),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(32),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.7),
                       ),
-                      boxShadow: AppColors.dockShadow,
+                      boxShadow: BumpStyle.floatShadow,
                     ),
                     clipBehavior: Clip.hardEdge,
                     child: ScrollConfiguration(
@@ -364,18 +371,20 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                         controller: scrollController,
                         physics: const ClampingScrollPhysics(),
                         scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 112),
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 28),
                         children: [
                           // 1 & 2. Drag handle + Peek Header: dùng Listener thay vì GestureDetector
                           // để không tranh chấp GestureArena -> vuốt ăn ngay từ pixel đầu tiên (0px touch-slop).
                           Listener(
                             behavior: HitTestBehavior.opaque,
-                            onPointerDown: (e) => _headerTapDownPos = e.position,
+                            onPointerDown: (e) =>
+                                _headerTapDownPos = e.position,
                             onPointerUp: (e) {
                               final downPos = _headerTapDownPos;
                               _headerTapDownPos = null;
                               if (downPos == null || _didDragSheet) return;
-                              if ((e.position - downPos).distance > 10.0) return;
+                              if ((e.position - downPos).distance > 10.0)
+                                return;
                               final ctrl = _effectiveController;
                               if (!ctrl.isAttached) return;
                               final double nextSize = ctrl.size < 0.36
@@ -396,7 +405,10 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                                     key: findMyHandleKey,
                                     width: 36,
                                     height: 4,
-                                    margin: const EdgeInsets.only(top: 4, bottom: 8),
+                                    margin: const EdgeInsets.only(
+                                      top: 4,
+                                      bottom: 8,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: const Color(0xFFCBD5E1),
                                       borderRadius: BorderRadius.circular(10),
@@ -432,7 +444,8 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                                       appState.currentJourney != null) ...[
                                     JourneyTrackerSheet(
                                       journey: appState.currentJourney!,
-                                      onComplete: () => appState.completeJourney(),
+                                      onComplete: () =>
+                                          appState.completeJourney(),
                                       onCancel: () => appState.cancelJourney(),
                                     ),
                                     const SizedBox(height: 12),
@@ -468,13 +481,12 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
     final bool hasLowBattery = members.any(
       (m) => m.battery != null && m.battery! <= 20,
     );
-
     final bool hasGeofenceExitAlert =
         appState.lastGeofenceAlert != null &&
         appState.lastGeofenceAlert!.isExit;
 
     String statusLabel = 'Tất cả an toàn';
-    Color statusColor = AppColors.emeraldGreen;
+    Color statusColor = const Color(0xFF16A34A);
     IconData statusIcon = Icons.shield_rounded;
 
     if (appState.isSosActive) {
@@ -499,74 +511,108 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       statusIcon = Icons.battery_alert_rounded;
     }
 
-    return Row(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Vòng tròn gia đình',
-                style: const TextStyle(
+        Row(
+          children: [
+            const Flexible(
+              flex: 3,
+              fit: FlexFit.loose,
+              child: Text(
+                'Bạn bè của bạn',
+                style: TextStyle(
                   fontWeight: FontWeight.w800,
-                  fontSize: 16,
-                  color: AppColors.textPrimary,
+                  fontSize: 17,
+                  letterSpacing: -0.3,
+                  color: BumpStyle.ink,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              Text(
-                '${members.length} thành viên đang chia sẻ',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              members.isEmpty ? 'chưa có ai' : '${members.length} người',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: BumpStyle.inkSoft,
               ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: StatusPill(
-            label: statusLabel,
-            icon: statusIcon,
-            foregroundColor: statusColor,
-            backgroundColor: statusColor.withValues(alpha: 0.12),
-            borderColor: statusColor.withValues(alpha: 0.25),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            iconSize: 14,
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Tooltip(
-          message: 'Hướng dẫn sử dụng Bản đồ gia đình',
-          child: Material(
-            color: const Color(0x14007AFF),
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: findMyQuickGuideButtonKey,
-              onTap: _showQuickGuideSheet,
-              customBorder: const CircleBorder(),
-              child: const SizedBox(
-                width: 30,
-                height: 30,
-                child: Icon(
-                  Icons.help_outline_rounded,
-                  size: 18,
-                  color: Color(0xFF007AFF),
+            ),
+            const Expanded(child: SizedBox()),
+            const SizedBox(width: 8),
+            Flexible(
+              flex: 2,
+              fit: FlexFit.loose,
+              child: StatusPill(
+                label: statusLabel,
+                icon: statusIcon,
+                foregroundColor: statusColor,
+                backgroundColor: statusColor.withValues(alpha: 0.12),
+                borderColor: statusColor.withValues(alpha: 0.25),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                iconSize: 14,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Tooltip(
+              message: 'Hướng dẫn sử dụng Bản đồ bạn bè',
+              child: Material(
+                color: BumpStyle.ink.withValues(alpha: 0.06),
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: findMyQuickGuideButtonKey,
+                  onTap: _showQuickGuideSheet,
+                  customBorder: const CircleBorder(),
+                  child: const SizedBox(
+                    width: 30,
+                    height: 30,
+                    child: Icon(
+                      Icons.help_outline_rounded,
+                      size: 18,
+                      color: BumpStyle.ink,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
+        if (members.isNotEmpty)
+          ValueListenableBuilder<bool>(
+            valueListenable: _showTabsNotifier,
+            builder: (context, showTabs, _) {
+              if (showTabs) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: BumpNearbyCarousel(
+                  members: members,
+                  selectedMemberId: widget.selectedMemberId,
+                  distanceLabelOf: _distanceLabelOf,
+                  onMemberTap: (member) => widget.onMemberTap?.call(member),
+                ),
+              );
+            },
+          ),
       ],
     );
+  }
+
+  String? _distanceLabelOf(FamilyMemberItem member) {
+    final mine = widget.myLocation;
+    final theirs = member.location;
+    if (mine == null || theirs == null) return null;
+    final meters = const Distance().as(LengthUnit.Meter, mine, theirs);
+    if (meters < 1000) return '${meters.round()} m';
+    return '${(meters / 1000).toStringAsFixed(1)} km';
   }
 
   /// Mở bảng hướng dẫn nhanh các biểu tượng & chức năng trên màn hình Bản đồ.
@@ -653,43 +699,37 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                       icon: Icons.groups_rounded,
                       color: const Color(0xFF007AFF),
                       title: 'Nút nhóm người (góc trên phải)',
-                      desc:
-                          'Thu phóng bản đồ để xem vị trí của toàn bộ thành viên gia đình cùng lúc.',
+                      desc: 'Thu phóng bản đồ để xem vị trí của toàn bộ thành viên gia đình cùng lúc.',
                     ),
                     _buildGuideItem(
                       icon: Icons.near_me_rounded,
                       color: const Color(0xFF007AFF),
                       title: 'Nút mũi tên định vị (góc trên phải)',
-                      desc:
-                          'Cập nhật GPS thực tế của bạn và đồng bộ vị trí mới nhất của người thân.',
+                      desc: 'Cập nhật GPS thực tế của bạn và đồng bộ vị trí mới nhất của người thân.',
                     ),
                     _buildGuideItem(
                       icon: Icons.notifications_outlined,
                       color: const Color(0xFFEF6C00),
                       title: 'Nút chuông thông báo',
-                      desc:
-                          'Xem lại nhật ký cảnh báo SOS, sự kiện ra/vào vùng an toàn và lời mời kết nối.',
+                      desc: 'Xem lại nhật ký cảnh báo SOS, sự kiện ra/vào vùng an toàn và lời mời kết nối.',
                     ),
                     _buildGuideItem(
                       icon: Icons.shield_rounded,
                       color: AppColors.emeraldGreen,
                       title: 'Tab Vùng an toàn (Geofence)',
-                      desc:
-                          'Khoanh vùng Nhà riêng, Trường học... Chạm tên vùng để xem trên bản đồ, gạt công tắc để bật/tắt cảnh báo tự động, bấm biểu tượng Sửa hoặc Xóa ở bên phải.',
+                      desc: 'Khoanh vùng Nhà riêng, Trường học... Chạm tên vùng để xem trên bản đồ, gạt công tắc để bật/tắt cảnh báo tự động, bấm biểu tượng Sửa hoặc Xóa ở bên phải.',
                     ),
                     _buildGuideItem(
                       icon: Icons.alt_route_rounded,
                       color: const Color(0xFF2E7D32),
                       title: 'Tab Hành trình',
-                      desc:
-                          'Chia sẻ chuyến đi theo thời gian thực hoặc tạo mã 6 số có thời hạn (60 phút) để người thân theo dõi đến khi bạn tới nơi an toàn.',
+                      desc: 'Chia sẻ chuyến đi theo thời gian thực hoặc tạo mã 6 số có thời hạn (60 phút) để người thân theo dõi đến khi bạn tới nơi an toàn.',
                     ),
                     _buildGuideItem(
                       icon: Icons.sos_rounded,
                       color: const Color(0xFFDC2626),
                       title: 'Nút đỏ SOS ở thanh dưới',
-                      desc:
-                          'Gửi cảnh báo khẩn cấp kèm vị trí GPS & ghi âm ngắn được mã hóa đầu cuối (E2EE) tới toàn bộ vòng tròn gia đình.',
+                      desc: 'Gửi cảnh báo khẩn cấp kèm vị trí GPS & ghi âm ngắn được mã hóa đầu cuối (E2EE) tới toàn bộ vòng tròn gia đình.',
                     ),
                   ],
                 ),
@@ -1360,9 +1400,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
 
   Future<void> _openCreateOrEditSafeZone({Geofence? existingZone}) async {
     final appState = widget.appState;
-    final accepted = appState.familyMembers
-        .where((m) => m.isAccepted)
-        .toList();
+    final accepted = appState.familyMembers.where((m) => m.isAccepted).toList();
 
     final personalOption = SafeZoneTargetOption(
       uid: _personalTargetUid,
@@ -1484,7 +1522,9 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('Đã lưu vùng an toàn "${picked.name}" ($radiusStr)'),
+                child: Text(
+                  'Đã lưu vùng an toàn "${picked.name}" ($radiusStr)',
+                ),
               ),
             ],
           ),
