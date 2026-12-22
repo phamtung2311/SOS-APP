@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sos_safe_family/core/backend_config.dart';
 
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
@@ -371,7 +372,7 @@ class _AvatarBlockState extends State<_AvatarBlock>
               radius: 55,
               backgroundColor: const Color(0xFF1E293B),
               foregroundColor: Colors.white,
-              backgroundImage: hasPhoto ? NetworkImage(peerPhotoUrl) : null,
+              backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(peerPhotoUrl)) : null,
               onBackgroundImageError: hasPhoto ? (e, s) {} : null,
               child: hasPhoto
                   ? null

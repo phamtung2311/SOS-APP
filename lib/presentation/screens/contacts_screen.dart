@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
@@ -932,7 +933,7 @@ class _CircleScreenState extends State<CircleScreen> {
                 backgroundColor: req.avatarColor,
                 foregroundColor: Colors.white,
                 backgroundImage: (req.photoUrl != null && req.photoUrl!.isNotEmpty)
-                    ? NetworkImage(req.photoUrl!)
+                    ? NetworkImage(BackendConfig.resolvePhotoUrl(req.photoUrl!))
                     : null,
                 child: (req.photoUrl != null && req.photoUrl!.isNotEmpty)
                     ? null
@@ -1041,7 +1042,7 @@ class _CircleScreenState extends State<CircleScreen> {
                 backgroundColor: out.avatarColor.withValues(alpha: 0.6),
                 foregroundColor: Colors.white,
                 backgroundImage: (out.photoUrl != null && out.photoUrl!.isNotEmpty)
-                    ? NetworkImage(out.photoUrl!)
+                    ? NetworkImage(BackendConfig.resolvePhotoUrl(out.photoUrl!))
                     : null,
                 child: (out.photoUrl != null && out.photoUrl!.isNotEmpty)
                     ? null

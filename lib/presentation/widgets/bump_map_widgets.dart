@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:sos_safe_family/core/backend_config.dart';
 
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
@@ -116,7 +117,7 @@ class BumpAvatar extends StatelessWidget {
           child: ClipOval(
             child: (member.photoUrl != null && member.photoUrl!.isNotEmpty)
                 ? Image.network(
-                    member.photoUrl!,
+                    BackendConfig.resolvePhotoUrl(member.photoUrl!),
                     fit: BoxFit.cover,
                     // Đang tải ảnh: giữ chữ cái trên màu riêng, ảnh về thì
                     // hiện dần; tải lỗi cũng quay về chữ cái.
@@ -356,7 +357,7 @@ class BumpOwnMarker extends StatelessWidget {
               child: ClipOval(
                 child: (photoUrl != null && photoUrl!.isNotEmpty)
                     ? Image.network(
-                        photoUrl!,
+                        BackendConfig.resolvePhotoUrl(photoUrl!),
                         fit: BoxFit.cover,
                         loadingBuilder: (_, child, progress) =>
                             progress == null ? child : _fallback(),

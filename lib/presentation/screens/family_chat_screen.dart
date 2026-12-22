@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -891,7 +892,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
             foregroundColor: Colors.white,
             backgroundImage:
                 (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                ? NetworkImage(_peerPhotoUrl!)
+                ? NetworkImage(BackendConfig.resolvePhotoUrl(_peerPhotoUrl!))
                 : null,
             onBackgroundImageError:
                 (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
@@ -1696,7 +1697,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                   foregroundColor: Colors.white,
                   backgroundImage:
                       (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                      ? NetworkImage(_peerPhotoUrl!)
+                      ? NetworkImage(BackendConfig.resolvePhotoUrl(_peerPhotoUrl!))
                       : null,
                   onBackgroundImageError:
                       (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)

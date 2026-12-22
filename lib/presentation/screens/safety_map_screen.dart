@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sos_safe_family/core/backend_config.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -255,7 +256,7 @@ class _MapScreenState extends State<MapScreen> {
                   foregroundColor: Colors.white,
                   backgroundImage:
                       (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                      ? NetworkImage(member.photoUrl!)
+                      ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
                       : null,
                   onBackgroundImageError:
                       (member.photoUrl != null && member.photoUrl!.isNotEmpty)
@@ -2558,7 +2559,7 @@ class _ActiveRouteHUD extends StatelessWidget {
                         radius: 16,
                         backgroundColor: member.avatarColor,
                         backgroundImage: member.photoUrl?.isNotEmpty == true
-                            ? NetworkImage(member.photoUrl!)
+                            ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
                             : null,
                         child: member.photoUrl?.isNotEmpty == true
                             ? null
@@ -2754,7 +2755,7 @@ class SingleMemberMapCard extends StatelessWidget {
                     radius: 24,
                     backgroundColor: member.avatarColor,
                     backgroundImage: member.photoUrl?.isNotEmpty == true
-                        ? NetworkImage(member.photoUrl!)
+                        ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
                         : null,
                     child: member.photoUrl?.isNotEmpty == true
                         ? null

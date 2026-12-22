@@ -2446,6 +2446,71 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  bool _isUpdatingAvatar = false;
+  bool get isUpdatingAvatar => _isUpdatingAvatar;
+
+  /// Tải ảnh đại diện tự chọn lên backend. [imageBytes] đã được nén phía
+  /// client (image_picker max 512px). Trả null nếu thành công, chuỗi lỗi
+  /// thân thiện nếu không. Thành công cập nhật avatar khắp app ngay.
+  Future<String?> updateAvatar(Uint8List imageBytes) async {
+    final api = _tryGetApi();
+    if (api == null) return 'Chưa kết nối máy chủ';
+    if (imageBytes.length > 2 * 1024 * 1024) {
+      return 'Ảnh quá lớn (tối đa 2MB), hãy chọn ảnh khác';
+    }
+    _isUpdatingAvatar = true;
+    notifyListeners();
+    try {
+      final resp = await api.uploadAvatar(base64Encode(imageBytes));
+      final avatar = resp['avatar'] is Map
+          ? Map<String, dynamic>.from(resp['avatar'] as Map)
+          : const <String, dynamic>{};
+      final photoUrl = avatar['photoUrl']?.toString();
+      if (photoUrl == null || photoUrl.isEmpty) {
+        return 'Máy chủ không trả về ảnh mới';
+      }
+      if (_userProfile != null) {
+        _userProfile = _userProfile!.copyWith(photoUrl: photoUrl);
+      }
+      return null;
+    } on BackendApiException catch (e) {
+      return switch (e.statusCode) {
+        413 => 'Ảnh quá lớn (tối đa 2MB), hãy chọn ảnh khác',
+        429 => 'Bạn đổi ảnh hơi nhiều rồi, chờ một lúc nhé',
+        400 => 'Ảnh không hợp lệ, hãy chọn ảnh JPEG/PNG/WebP khác',
+        _ => e.message,
+      };
+    } catch (e) {
+      debugPrint('[AppState] updateAvatar failed: $e');
+      return 'Không tải được ảnh, kiểm tra kết nối rồi thử lại';
+    } finally {
+      _isUpdatingAvatar = false;
+      notifyListeners();
+    }
+  }
+
+  /// Xóa ảnh đại diện tự tải lên, quay về chữ cái (ảnh Google sẽ được nạp
+  /// lại ở lần đồng bộ hồ sơ tiếp theo nếu có).
+  Future<String?> deleteAvatar() async {
+    final api = _tryGetApi();
+    if (api == null) return 'Chưa kết nối máy chủ';
+    _isUpdatingAvatar = true;
+    notifyListeners();
+    try {
+      await api.deleteAvatar();
+      if (_userProfile != null) {
+        _userProfile = _userProfile!.copyWith(clearPhotoUrl: true);
+      }
+      return null;
+    } catch (e) {
+      debugPrint('[AppState] deleteAvatar failed: $e');
+      return 'Không xóa được ảnh, thử lại sau';
+    } finally {
+      _isUpdatingAvatar = false;
+      notifyListeners();
+    }
+  }
+
   /// "Tôi đang tới" cho SOS đang active của người khác.
   Future<bool> ackActiveSos() async {
     final api = _tryGetApi();

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
@@ -354,7 +355,7 @@ class _ActiveFamilyAvatarTile extends StatelessWidget {
                             member.avatarColor.withValues(alpha: 0.16),
                         backgroundImage: (member.photoUrl != null &&
                                 member.photoUrl!.isNotEmpty)
-                            ? NetworkImage(member.photoUrl!)
+                            ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
                             : null,
                         child: (member.photoUrl == null ||
                                 member.photoUrl!.isEmpty)

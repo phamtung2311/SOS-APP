@@ -73,6 +73,7 @@ export function createMemoryRepositories() {
   const communityRisksMap = new Map(); // id -> CommunityRiskReport
   const sosRespondersMap = new Map(); // sosId -> Map<uid, responder>
   const buzzesList = [];
+  const avatarsMap = new Map(); // uid -> { contentType, data, sha256, updatedAt }
   const isGhostActive = (u) => Boolean(u?.ghostUntil && new Date(u.ghostUntil).getTime() > Date.now());
 
   const ensureUser = (uid, email = null, displayName = null) => {
@@ -132,7 +133,10 @@ export function createMemoryRepositories() {
         uid,
         email: payload.email ? payload.email.trim().toLowerCase() : (prev?.email ?? ''),
         displayName: payload.displayName ?? prev?.displayName ?? 'Người dùng',
-        photoUrl: payload.photoUrl ?? prev?.photoUrl ?? null,
+        photoUrl:
+          typeof prev?.photoUrl === 'string' && prev.photoUrl.startsWith('/api/avatars/')
+            ? prev.photoUrl
+            : (payload.photoUrl ?? prev?.photoUrl ?? null),
         publicKey: payload.publicKey ?? prev?.publicKey ?? null,
         fingerprint:
           payload.fingerprint ?? payload.publicKeyFingerprint ?? prev?.fingerprint ?? null,
@@ -201,6 +205,28 @@ export function createMemoryRepositories() {
     async getGhostStatus(uid) {
       const u = usersMap.get(uid);
       return { uid, isGhost: isGhostActive(u), ghostUntil: isGhostActive(u) ? u.ghostUntil : null };
+    },
+    async saveAvatar(uid, { contentType, data, sha256 }) {
+      ensureUser(uid);
+      const now = new Date().toISOString();
+      avatarsMap.set(uid, { contentType, data: Buffer.from(data), sha256, updatedAt: now });
+      const photoUrl = `/api/avatars/${encodeURIComponent(uid)}?v=${String(sha256).slice(0, 12)}`;
+      const prev = usersMap.get(uid);
+      usersMap.set(uid, { ...prev, photoUrl, updatedAt: now });
+      return { uid, photoUrl, contentType, byteSize: data.length, sha256, updatedAt: now };
+    },
+    async getAvatar(uid) {
+      const a = avatarsMap.get(uid);
+      if (!a) return null;
+      return { uid, contentType: a.contentType, data: Buffer.from(a.data), sha256: a.sha256, byteSize: a.data.length, updatedAt: a.updatedAt };
+    },
+    async deleteAvatar(uid) {
+      const existed = avatarsMap.delete(uid);
+      const prev = usersMap.get(uid);
+      if (prev && typeof prev.photoUrl === 'string' && prev.photoUrl.startsWith(`/api/avatars/${encodeURIComponent(uid)}`)) {
+        usersMap.set(uid, { ...prev, photoUrl: null, updatedAt: new Date().toISOString() });
+      }
+      return { uid, deleted: existed, photoUrl: usersMap.get(uid)?.photoUrl ?? null };
     },
     async listCircleMemberUids(uid) {
       return Array.from(circleMembers.get(uid) ?? []);

@@ -112,6 +112,17 @@ extension BackendApiClientExtensions on BackendApiClient {
 
   Future<Map<String, dynamic>> getGhostMode() => get('/api/users/me/ghost');
 
+  /// Tải ảnh đại diện tự chọn lên backend (base64, server kiểm tra magic
+  /// bytes + giới hạn 2MB). Trả về { avatar: { photoUrl, ... } }.
+  Future<Map<String, dynamic>> uploadAvatar(String imageBase64) =>
+      post('/api/users/me/avatar', {'imageBase64': imageBase64});
+
+  /// Xóa ảnh đại diện tự tải lên, quay về chữ cái/ảnh Google.
+  Future<Map<String, dynamic>> deleteAvatar() async {
+    await delete('/api/users/me/avatar');
+    return const <String, dynamic>{};
+  }
+
   Future<void> deleteSafeZone(String zoneId) =>
       delete('/api/geofences/zones/$zoneId');
 }

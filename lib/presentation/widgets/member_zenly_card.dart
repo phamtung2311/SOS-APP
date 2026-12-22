@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
@@ -410,7 +411,7 @@ class _Avatar extends StatelessWidget {
           radius: radius,
           backgroundColor: member.avatarColor,
           foregroundColor: Colors.white,
-          backgroundImage: hasPhoto ? NetworkImage(member.photoUrl!) : null,
+          backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!)) : null,
           onBackgroundImageError: hasPhoto ? (e, s) {} : null,
           child: hasPhoto
               ? null

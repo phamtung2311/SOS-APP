@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -1141,7 +1142,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                     backgroundColor: member.avatarColor,
                     backgroundImage:
                         (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                        ? NetworkImage(member.photoUrl!)
+                        ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
                         : null,
                     child:
                         (member.photoUrl != null && member.photoUrl!.isNotEmpty)

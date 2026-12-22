@@ -1,8 +1,9 @@
-
 import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
@@ -13,6 +14,229 @@ import 'package:sos_safe_family/presentation/screens/emergency_medical_card_scre
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
 import 'package:sos_safe_family/presentation/widgets/key_recovery_dialog.dart';
+
+/// Chọn ảnh từ thư viện, trả bytes đã nén. Tách typedef để test tiêm mock.
+typedef AvatarImagePicker = Future<Uint8List?> Function();
+
+Future<Uint8List?> pickAvatarImageFromGallery() async {
+  final picked = await ImagePicker().pickImage(
+    source: ImageSource.gallery,
+    maxWidth: 512,
+    maxHeight: 512,
+    imageQuality: 85,
+  );
+  return picked?.readAsBytes();
+}
+
+/// Avatar hồ sơ chạm để đổi ảnh: chọn từ thư viện → xem trước → tải lên;
+/// hoặc xóa ảnh tự tải lên. [onUpload]/[onDelete] trả null khi thành công,
+/// chuỗi lỗi khi thất bại (khớp AppState.updateAvatar/deleteAvatar).
+class ProfileAvatarEditor extends StatefulWidget {
+  const ProfileAvatarEditor({
+    super.key,
+    required this.displayName,
+    required this.photoUrl,
+    required this.onUpload,
+    required this.onDelete,
+    this.picker = pickAvatarImageFromGallery,
+    this.radius = 30,
+  });
+
+  final String displayName;
+  final String? photoUrl;
+  final Future<String?> Function(Uint8List bytes) onUpload;
+  final Future<String?> Function() onDelete;
+  final AvatarImagePicker picker;
+  final double radius;
+
+  @override
+  State<ProfileAvatarEditor> createState() => _ProfileAvatarEditorState();
+}
+
+class _ProfileAvatarEditorState extends State<ProfileAvatarEditor> {
+  bool _busy = false;
+
+  void _snack(String message, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: error ? Colors.red.shade700 : AppColors.safeGreen,
+      ),
+    );
+  }
+
+  Future<void> _pickAndPreview() async {
+    Uint8List? bytes;
+    try {
+      bytes = await widget.picker();
+    } catch (_) {
+      _snack('Không mở được thư viện ảnh', error: true);
+      return;
+    }
+    if (bytes == null || !mounted) return;
+    final pickedBytes = bytes;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Đổi ảnh đại diện'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(radius: 56, backgroundImage: MemoryImage(pickedBytes)),
+            const SizedBox(height: 12),
+            const Text(
+              'Ảnh này sẽ hiển thị với thành viên trong vòng tròn của bạn.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: Colors.black54),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Dùng ảnh này'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    final error = await widget.onUpload(pickedBytes);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    _snack(error ?? 'Đã đổi ảnh đại diện', error: error != null);
+  }
+
+  Future<void> _delete() async {
+    setState(() => _busy = true);
+    final error = await widget.onDelete();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    _snack(error ?? 'Đã xóa ảnh đại diện', error: error != null);
+  }
+
+  void _showOptions() {
+    if (_busy) return;
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            ListTile(
+              leading: const Icon(Icons.photo_library_rounded),
+              title: const Text('Chọn ảnh từ thư viện'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickAndPreview();
+              },
+            ),
+            if (widget.photoUrl != null && widget.photoUrl!.isNotEmpty)
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: Colors.red,
+                ),
+                title: const Text('Xóa ảnh đại diện'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _delete();
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _initial() => Container(
+    color: AppColors.accentBlue,
+    alignment: Alignment.center,
+    child: Text(
+      widget.displayName.isNotEmpty ? widget.displayName[0].toUpperCase() : 'U',
+      style: TextStyle(
+        fontSize: widget.radius * 0.85,
+        fontWeight: FontWeight.bold,
+        color: Colors.white,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPhoto = widget.photoUrl != null && widget.photoUrl!.isNotEmpty;
+    return Semantics(
+      button: true,
+      label: 'Đổi ảnh đại diện',
+      child: GestureDetector(
+        onTap: _showOptions,
+        child: Stack(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  width: 2,
+                ),
+              ),
+              child: ClipOval(
+                child: SizedBox(
+                  width: widget.radius * 2,
+                  height: widget.radius * 2,
+                  child: hasPhoto
+                      ? Image.network(
+                          BackendConfig.resolvePhotoUrl(widget.photoUrl!),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => _initial(),
+                        )
+                      : _initial(),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: AppColors.accentBlue,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2),
+                ),
+                child: _busy
+                    ? const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.camera_alt_rounded,
+                        size: 11,
+                        color: Colors.white,
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -29,7 +253,9 @@ class ProfileScreen extends StatelessWidget {
   }
 
   void _showTestAccountDialog(BuildContext context, AppState state) {
-    final nameCtrl = TextEditingController(text: state.userProfile?.displayName ?? '');
+    final nameCtrl = TextEditingController(
+      text: state.userProfile?.displayName ?? '',
+    );
     final emailCtrl = TextEditingController(text: state.currentUserEmail ?? '');
 
     showModalBottomSheet(
@@ -73,7 +299,11 @@ class ProfileScreen extends StatelessWidget {
               const SizedBox(height: 16),
               const Text(
                 'Chọn nhanh tài khoản kiểm thử (M1 - M50):',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.black87),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black87,
+                ),
               ),
               const SizedBox(height: 8),
               SizedBox(
@@ -87,7 +317,13 @@ class ProfileScreen extends StatelessWidget {
                       final demoEmail = 'm$num@gmail.com';
                       final demoName = 'Thành viên M$num';
                       return ActionChip(
-                        label: Text('M$num', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        label: Text(
+                          'M$num',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         backgroundColor: const Color(0xFFE8F5E9),
                         side: const BorderSide(color: Color(0xFFA5D6A7)),
                         visualDensity: VisualDensity.compact,
@@ -109,9 +345,7 @@ class ProfileScreen extends StatelessWidget {
                                     ),
                                     const SizedBox(width: 8),
                                     Expanded(
-                                      child: Text(
-                                        'Đã đăng nhập: $demoEmail',
-                                      ),
+                                      child: Text('Đã đăng nhập: $demoEmail'),
                                     ),
                                   ],
                                 ),
@@ -131,7 +365,9 @@ class ProfileScreen extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: 'Tên hiển thị',
                   prefixIcon: const Icon(Icons.badge_outlined),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
@@ -140,7 +376,9 @@ class ProfileScreen extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: 'Email tài khoản',
                   prefixIcon: const Icon(Icons.email_outlined),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -149,7 +387,9 @@ class ProfileScreen extends StatelessWidget {
                 height: 48,
                 child: ElevatedButton.icon(
                   onPressed: () async {
-                    if (nameCtrl.text.trim().isEmpty || emailCtrl.text.trim().isEmpty) return;
+                    if (nameCtrl.text.trim().isEmpty ||
+                        emailCtrl.text.trim().isEmpty)
+                      return;
                     Navigator.pop(ctx);
                     await state.signInWithTestAccount(
                       email: emailCtrl.text.trim(),
@@ -179,11 +419,16 @@ class ProfileScreen extends StatelessWidget {
                     }
                   },
                   icon: const Icon(Icons.key_rounded),
-                  label: const Text('Đăng nhập & Kích hoạt Keystore', style: TextStyle(fontWeight: FontWeight.bold)),
+                  label: const Text(
+                    'Đăng nhập & Kích hoạt Keystore',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF2E7D32),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
@@ -296,35 +541,11 @@ class ProfileScreen extends StatelessWidget {
                     child: user != null
                         ? Row(
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.45),
-                                    width: 2,
-                                  ),
-                                ),
-                                child: CircleAvatar(
-                                  radius: 30,
-                                  backgroundColor: AppColors.accentBlue,
-                                  backgroundImage: user.photoUrl != null
-                                      ? NetworkImage(user.photoUrl!)
-                                      : null,
-                                  child: user.photoUrl == null
-                                      ? Text(
-                                          user.displayName.isNotEmpty
-                                              ? user.displayName[0]
-                                                  .toUpperCase()
-                                              : 'U',
-                                          style: const TextStyle(
-                                            fontSize: 26,
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.white,
-                                          ),
-                                        )
-                                      : null,
-                                ),
+                              ProfileAvatarEditor(
+                                displayName: user.displayName,
+                                photoUrl: user.photoUrl,
+                                onUpload: state.updateAvatar,
+                                onDelete: state.deleteAvatar,
                               ),
                               const SizedBox(width: 16),
                               Expanded(
@@ -349,8 +570,9 @@ class ProfileScreen extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 13,
-                                        color: Colors.white
-                                            .withValues(alpha: 0.75),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.75,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(height: 10),
@@ -379,7 +601,9 @@ class ProfileScreen extends StatelessWidget {
                                     width: 60,
                                     height: 60,
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.14),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.14,
+                                      ),
                                       shape: BoxShape.circle,
                                     ),
                                     child: const Icon(
@@ -391,7 +615,8 @@ class ProfileScreen extends StatelessWidget {
                                   const SizedBox(width: 14),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         const Text(
                                           'Chưa đăng nhập',
@@ -406,8 +631,9 @@ class ProfileScreen extends StatelessWidget {
                                           'Đăng nhập Google để bật mã hóa đầu cuối cho gia đình',
                                           style: TextStyle(
                                             fontSize: 12.5,
-                                            color: Colors.white
-                                                .withValues(alpha: 0.78),
+                                            color: Colors.white.withValues(
+                                              alpha: 0.78,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -427,15 +653,17 @@ class ProfileScreen extends StatelessWidget {
                                             await state.signInWithGoogle();
                                           } catch (e) {
                                             if (context.mounted) {
-                                              final message = _authErrorMessage(e);
+                                              final message = _authErrorMessage(
+                                                e,
+                                              );
                                               ScaffoldMessenger.of(context)
                                                   .showSnackBar(
-                                                SnackBar(
-                                                  content: Text(message),
-                                                  backgroundColor:
-                                                      AppColors.danger,
-                                                ),
-                                              );
+                                                    SnackBar(
+                                                      content: Text(message),
+                                                      backgroundColor:
+                                                          AppColors.danger,
+                                                    ),
+                                                  );
                                             }
                                           }
                                         },
@@ -448,7 +676,10 @@ class ProfileScreen extends StatelessWidget {
                                             color: Colors.white,
                                           ),
                                         )
-                                      : const Icon(Icons.login_rounded, size: 20),
+                                      : const Icon(
+                                          Icons.login_rounded,
+                                          size: 20,
+                                        ),
                                   label: Text(
                                     state.isAuthLoading
                                         ? 'Đang xác thực...'
@@ -476,9 +707,9 @@ class ProfileScreen extends StatelessWidget {
                                     onPressed: state.isAuthLoading
                                         ? null
                                         : () => _showTestAccountDialog(
-                                              context,
-                                              state,
-                                            ),
+                                            context,
+                                            state,
+                                          ),
                                     icon: const Icon(
                                       Icons.science_outlined,
                                       size: 19,
@@ -492,8 +723,9 @@ class ProfileScreen extends StatelessWidget {
                                     ),
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: const Color(0xFF6EE7B7),
-                                      backgroundColor:
-                                          Colors.white.withValues(alpha: 0.08),
+                                      backgroundColor: Colors.white.withValues(
+                                        alpha: 0.08,
+                                      ),
                                       side: BorderSide(
                                         color: const Color(0xFF6EE7B7)
                                             .withValues(alpha: 0.6),
@@ -555,9 +787,7 @@ class ProfileScreen extends StatelessWidget {
                     bgStart: const Color(0xFFF5F3FF),
                     bgEnd: const Color(0xFFEDE9FE),
                     onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const AuditLogScreen(),
-                      ),
+                      MaterialPageRoute(builder: (_) => const AuditLogScreen()),
                     ),
                   ),
                 ),
@@ -566,461 +796,466 @@ class ProfileScreen extends StatelessWidget {
             const SizedBox(height: 22),
 
             // Nhóm Cài đặt & Bảo mật
-          const SectionHeader('CÀI ĐẶT & BẢO MẬT'),
-          GroupedSurfaceCard(
-            children: [
-              ListTile(
-                leading: const AppIconBox(
-                  icon: Icons.badge_outlined,
-                  iconColor: AppColors.safeGreen,
-                  backgroundColor: AppColors.safeBg,
-                ),
-                title: const Text(
-                  'Tài khoản đang đăng nhập',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
+            const SectionHeader('CÀI ĐẶT & BẢO MẬT'),
+            GroupedSurfaceCard(
+              children: [
+                ListTile(
+                  leading: const AppIconBox(
+                    icon: Icons.badge_outlined,
+                    iconColor: AppColors.safeGreen,
+                    backgroundColor: AppColors.safeBg,
                   ),
-                ),
-                subtitle: Text(
-                  user != null ? user.email : 'Chưa đăng nhập',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
+                  title: const Text(
+                    'Tài khoản đang đăng nhập',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
-                ),
-                trailing: user != null
-                    ? IconButton(
-                        tooltip: 'Sao chép UID',
-                        icon: const Icon(
-                          Icons.copy_rounded,
-                          size: 18,
-                          color: AppColors.accentBlue,
-                        ),
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: user.uid),
-                          );
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Đã sao chép UID tài khoản'),
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        },
-                      )
-                    : null,
-                onTap: user == null
-                    ? null
-                    : () {
-                        showDialog<void>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Thông tin tài khoản'),
-                            content: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Email',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                SelectableText(
-                                  user.email,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                const Text(
-                                  'Mã định danh (UID)',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                SelectableText(
-                                  user.uid,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontFamily: 'monospace',
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.of(ctx).pop(),
-                                child: const Text('Đóng'),
+                  subtitle: Text(
+                    user != null ? user.email : 'Chưa đăng nhập',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: user != null
+                      ? IconButton(
+                          tooltip: 'Sao chép UID',
+                          icon: const Icon(
+                            Icons.copy_rounded,
+                            size: 18,
+                            color: AppColors.accentBlue,
+                          ),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: user.uid),
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Đã sao chép UID tài khoản'),
+                                duration: Duration(seconds: 2),
                               ),
-                              FilledButton.icon(
-                                onPressed: () async {
-                                  await Clipboard.setData(
-                                    ClipboardData(text: user.uid),
-                                  );
-                                  if (!ctx.mounted) return;
-                                  Navigator.of(ctx).pop();
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Đã sao chép UID tài khoản'),
-                                      duration: Duration(seconds: 2),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.copy_rounded, size: 16),
-                                label: const Text('Sao chép UID'),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-              ),
-              ListTile(
-                leading: const AppIconBox(
-                  icon: Icons.medical_services_outlined,
-                  iconColor: AppColors.danger,
-                  backgroundColor: AppColors.dangerBg,
-                ),
-                title: const Text(
-                  'Thẻ Y tế Khẩn cấp & Mã QR',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                subtitle: const Text(
-                  'Lưu riêng trên thiết bị • Mã QR cứu hộ ngoại tuyến',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                trailing: const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.iconInactive,
-                ),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => EmergencyMedicalCardScreen(
-                        appState: state,
-                      ),
-                    ),
-                  );
-                },
-              ),
-              ListTile(
-                leading: const AppIconBox(
-                  icon: Icons.shield_outlined,
-                  iconColor: AppColors.danger,
-                  backgroundColor: AppColors.dangerBg,
-                ),
-                title: const Text(
-                  'Bảo mật',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                subtitle: const Text(
-                  'Sinh trắc học, chống chụp màn hình & nhật ký',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                trailing: const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.iconInactive,
-                ),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const SecurityScreen(),
-                    ),
-                  );
-                },
-              ),
-              ListTile(
-                leading: const AppIconBox(
-                  icon: Icons.phone_android_rounded,
-                  iconColor: AppColors.accentBlue,
-                  backgroundColor: AppColors.accentBlueBg,
-                ),
-                title: const Text(
-                  'Thiết bị liên kết',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                subtitle: Text(
-                  '${kIsWeb ? 'Web' : (Platform.isIOS ? 'iOS' : 'Android')} • Đã xác thực bảo mật',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                trailing: const StatusPill(
-                  label: 'Đang dùng',
-                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  fontSize: 11,
-                ),
-                onTap: () {
-                  final osName = kIsWeb
-                      ? 'Web'
-                      : '${Platform.operatingSystem} (${Platform.operatingSystemVersion})';
-                  showDialog<void>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: const Text('Thông tin thiết bị hiện tại'),
-                      content: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Hệ điều hành: $osName'),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Vân tay khóa bảo mật: ${user?.publicKeyFingerprint ?? 'Chưa đăng nhập'}',
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Sao lưu khóa E2EE v2: ${state.hasRemoteE2eeBackup ? 'Đã sao lưu trên máy chủ' : 'Chưa sao lưu'}',
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Khóa nhạy cảm (7 ngày): ${state.sensitiveDataLockEnabled ? 'Đang bật' : 'Đã tắt (mặc định)'}',
-                          ),
-                        ],
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Đóng'),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              ListTile(
-                leading: const AppIconBox(
-                  icon: Icons.key_rounded,
-                  iconColor: Color(0xFF7E57C2),
-                  backgroundColor: Color(0xFFF3E8FF),
-                ),
-                title: const Text(
-                  'Khóa bảo mật cá nhân',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                subtitle: Text(
-                  user != null
-                      ? 'Vân tay: ${user.publicKeyFingerprint}'
-                      : 'Khóa riêng tư lưu trữ trong Android Keystore',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                trailing: user != null
-                    ? IconButton(
-                        icon: const Icon(
-                          Icons.info_outline_rounded,
-                          color: Color(0xFF7E57C2),
-                        ),
-                        onPressed: () {
-                          showModalBottomSheet(
+                            );
+                          },
+                        )
+                      : null,
+                  onTap: user == null
+                      ? null
+                      : () {
+                          showDialog<void>(
                             context: context,
-                            shape: const RoundedRectangleBorder(
-                              borderRadius: BorderRadius.vertical(
-                                top: Radius.circular(20),
-                              ),
-                            ),
-                            builder: (ctx) => Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Thông tin tài khoản'),
+                              content: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Row(
-                                    children: [
-                                      Icon(Icons.security, color: Color(0xFF7E57C2)),
-                                      SizedBox(width: 8),
-                                      Text(
-                                        'Chứng Chỉ Khóa Bảo Mật',
-                                        style: TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 16),
                                   const Text(
-                                    'Mã vân tay an toàn (Out-of-band Fingerprint):',
+                                    'Email',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       color: AppColors.textSecondary,
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
+                                  const SizedBox(height: 2),
                                   SelectableText(
-                                    user.publicKeyFingerprint,
+                                    user.email,
                                     style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppColors.accentBlue,
-                                      letterSpacing: 1.2,
+                                      fontSize: 14,
+                                      color: AppColors.textPrimary,
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 12),
                                   const Text(
-                                    'Khóa công khai (Public Key Base64):',
+                                    'Mã định danh (UID)',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       color: AppColors.textSecondary,
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
+                                  const SizedBox(height: 2),
                                   SelectableText(
-                                    user.publicKeyB64,
+                                    user.uid,
                                     style: const TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 13,
                                       fontFamily: 'monospace',
+                                      color: AppColors.textPrimary,
                                     ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  const Row(
-                                    children: [
-                                      Icon(
-                                        Icons.verified_user_rounded,
-                                        color: AppColors.safeGreen,
-                                        size: 18,
-                                      ),
-                                      SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          'Khóa riêng tư được bảo vệ trong phần cứng bảo mật của thiết bị',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: AppColors.textSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
                                   ),
                                 ],
                               ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(),
+                                  child: const Text('Đóng'),
+                                ),
+                                FilledButton.icon(
+                                  onPressed: () async {
+                                    await Clipboard.setData(
+                                      ClipboardData(text: user.uid),
+                                    );
+                                    if (!ctx.mounted) return;
+                                    Navigator.of(ctx).pop();
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Đã sao chép UID tài khoản',
+                                        ),
+                                        duration: Duration(seconds: 2),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.copy_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Sao chép UID'),
+                                ),
+                              ],
                             ),
                           );
                         },
-                      )
-                    : const Icon(
-                        Icons.verified_user_rounded,
-                        color: AppColors.safeGreen,
-                        size: 20,
-                      ),
-              ),
-              if (user != null)
+                ),
                 ListTile(
                   leading: const AppIconBox(
-                    icon: Icons.logout_rounded,
+                    icon: Icons.medical_services_outlined,
                     iconColor: AppColors.danger,
                     backgroundColor: AppColors.dangerBg,
                   ),
                   title: const Text(
-                    'Đăng xuất',
+                    'Thẻ Y tế Khẩn cấp & Mã QR',
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: AppColors.danger,
+                      color: AppColors.textPrimary,
                     ),
                   ),
                   subtitle: const Text(
-                    'Đăng xuất tài khoản khỏi thiết bị này',
+                    'Lưu riêng trên thiết bị • Mã QR cứu hộ ngoại tuyến',
                     style: TextStyle(
                       fontSize: 12.5,
                       color: AppColors.textSecondary,
                     ),
                   ),
-                  onTap: () async {
-                    final confirmed = await showDialog<bool>(
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.iconInactive,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            EmergencyMedicalCardScreen(appState: state),
+                      ),
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: const AppIconBox(
+                    icon: Icons.shield_outlined,
+                    iconColor: AppColors.danger,
+                    backgroundColor: AppColors.dangerBg,
+                  ),
+                  title: const Text(
+                    'Bảo mật',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Sinh trắc học, chống chụp màn hình & nhật ký',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.iconInactive,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const SecurityScreen()),
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: const AppIconBox(
+                    icon: Icons.phone_android_rounded,
+                    iconColor: AppColors.accentBlue,
+                    backgroundColor: AppColors.accentBlueBg,
+                  ),
+                  title: const Text(
+                    'Thiết bị liên kết',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${kIsWeb ? 'Web' : (Platform.isIOS ? 'iOS' : 'Android')} • Đã xác thực bảo mật',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const StatusPill(
+                    label: 'Đang dùng',
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    fontSize: 11,
+                  ),
+                  onTap: () {
+                    final osName = kIsWeb
+                        ? 'Web'
+                        : '${Platform.operatingSystem} (${Platform.operatingSystemVersion})';
+                    showDialog<void>(
                       context: context,
                       builder: (ctx) => AlertDialog(
-                        title: const Text('Xác nhận đăng xuất'),
-                        content: const Text(
-                          'Bạn có chắc chắn muốn đăng xuất? Khóa riêng tư trong Keystore vẫn được bảo vệ an toàn cho lần đăng nhập tới.',
+                        title: const Text('Thông tin thiết bị hiện tại'),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Hệ điều hành: $osName'),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Vân tay khóa bảo mật: ${user?.publicKeyFingerprint ?? 'Chưa đăng nhập'}',
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Sao lưu khóa E2EE v2: ${state.hasRemoteE2eeBackup ? 'Đã sao lưu trên máy chủ' : 'Chưa sao lưu'}',
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Khóa nhạy cảm (7 ngày): ${state.sensitiveDataLockEnabled ? 'Đang bật' : 'Đã tắt (mặc định)'}',
+                            ),
+                          ],
                         ),
                         actions: [
                           TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('Hủy'),
-                          ),
-                          ElevatedButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.danger,
-                              foregroundColor: Colors.white,
-                            ),
-                            child: const Text('Đăng xuất'),
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: const Text('Đóng'),
                           ),
                         ],
                       ),
                     );
-                    if (confirmed == true) {
-                      await state.signOut();
-                    }
                   },
                 ),
-            ],
-          ),
-          const SizedBox(height: 20),
+                ListTile(
+                  leading: const AppIconBox(
+                    icon: Icons.key_rounded,
+                    iconColor: Color(0xFF7E57C2),
+                    backgroundColor: Color(0xFFF3E8FF),
+                  ),
+                  title: const Text(
+                    'Khóa bảo mật cá nhân',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    user != null
+                        ? 'Vân tay: ${user.publicKeyFingerprint}'
+                        : 'Khóa riêng tư lưu trữ trong Android Keystore',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: user != null
+                      ? IconButton(
+                          icon: const Icon(
+                            Icons.info_outline_rounded,
+                            color: Color(0xFF7E57C2),
+                          ),
+                          onPressed: () {
+                            showModalBottomSheet(
+                              context: context,
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: BorderRadius.vertical(
+                                  top: Radius.circular(20),
+                                ),
+                              ),
+                              builder: (ctx) => Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Row(
+                                      children: [
+                                        Icon(
+                                          Icons.security,
+                                          color: Color(0xFF7E57C2),
+                                        ),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'Chứng Chỉ Khóa Bảo Mật',
+                                          style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 16),
+                                    const Text(
+                                      'Mã vân tay an toàn (Out-of-band Fingerprint):',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    SelectableText(
+                                      user.publicKeyFingerprint,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.accentBlue,
+                                        letterSpacing: 1.2,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    const Text(
+                                      'Khóa công khai (Public Key Base64):',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    SelectableText(
+                                      user.publicKeyB64,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    const Row(
+                                      children: [
+                                        Icon(
+                                          Icons.verified_user_rounded,
+                                          color: AppColors.safeGreen,
+                                          size: 18,
+                                        ),
+                                        SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            'Khóa riêng tư được bảo vệ trong phần cứng bảo mật của thiết bị',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        )
+                      : const Icon(
+                          Icons.verified_user_rounded,
+                          color: AppColors.safeGreen,
+                          size: 20,
+                        ),
+                ),
+                if (user != null)
+                  ListTile(
+                    leading: const AppIconBox(
+                      icon: Icons.logout_rounded,
+                      iconColor: AppColors.danger,
+                      backgroundColor: AppColors.dangerBg,
+                    ),
+                    title: const Text(
+                      'Đăng xuất',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.danger,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      'Đăng xuất tài khoản khỏi thiết bị này',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    onTap: () async {
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Xác nhận đăng xuất'),
+                          content: const Text(
+                            'Bạn có chắc chắn muốn đăng xuất? Khóa riêng tư trong Keystore vẫn được bảo vệ an toàn cho lần đăng nhập tới.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Hủy'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.danger,
+                                foregroundColor: Colors.white,
+                              ),
+                              child: const Text('Đăng xuất'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true) {
+                        await state.signOut();
+                      }
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
 
-          // Thông tin ứng dụng
-          const SectionHeader('THÔNG TIN'),
-          const GroupedSurfaceCard(
-            children: [
-              ListTile(
-                leading: AppIconBox(
-                  icon: Icons.info_outline_rounded,
-                  iconColor: AppColors.textSecondary,
-                  backgroundColor: AppColors.surfaceSubtle,
-                ),
-                title: Text(
-                  'SOS An Toàn Gia Đình',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
+            // Thông tin ứng dụng
+            const SectionHeader('THÔNG TIN'),
+            const GroupedSurfaceCard(
+              children: [
+                ListTile(
+                  leading: AppIconBox(
+                    icon: Icons.info_outline_rounded,
+                    iconColor: AppColors.textSecondary,
+                    backgroundColor: AppColors.surfaceSubtle,
+                  ),
+                  title: Text(
+                    'SOS An Toàn Gia Đình',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Phiên bản 1.0.0 • Bảo vệ an toàn gia đình',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                 ),
-                subtitle: Text(
-                  'Phiên bản 1.0.0 • Bảo vệ an toàn gia đình',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1129,7 +1364,9 @@ class _SecurityScreenState extends State<SecurityScreen> {
     if (!_hasRegisteredPin) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
-          content: Text('Vui lòng thiết lập mã PIN chính 6 số trước khi tạo Duress PIN.'),
+          content: Text(
+            'Vui lòng thiết lập mã PIN chính 6 số trước khi tạo Duress PIN.',
+          ),
         ),
       );
       return;
@@ -1168,7 +1405,11 @@ class _SecurityScreenState extends State<SecurityScreen> {
         SnackBar(
           content: Row(
             children: [
-              const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+              const Icon(
+                Icons.error_outline_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
               const SizedBox(width: 8),
               Expanded(child: Text('$e')),
             ],
@@ -1202,7 +1443,11 @@ class _SecurityScreenState extends State<SecurityScreen> {
         SnackBar(
           content: Row(
             children: [
-              const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+              const Icon(
+                Icons.error_outline_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
               const SizedBox(width: 8),
               Expanded(child: Text('$e')),
             ],
@@ -1265,9 +1510,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
           children: [
             Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
             SizedBox(width: 8),
-            Expanded(
-              child: Text('Đã lưu mã PIN 6 số (phiên mở khóa 7 ngày)'),
-            ),
+            Expanded(child: Text('Đã lưu mã PIN 6 số (phiên mở khóa 7 ngày)')),
           ],
         ),
         backgroundColor: AppColors.safeGreen,
@@ -1354,8 +1597,9 @@ class _SecurityScreenState extends State<SecurityScreen> {
                     activeTrackColor: AppUiKit.switchActiveColor,
                     inactiveThumbColor: Colors.white,
                     inactiveTrackColor: AppColors.borderLight,
-                    trackOutlineColor:
-                        const WidgetStatePropertyAll<Color>(Colors.transparent),
+                    trackOutlineColor: const WidgetStatePropertyAll<Color>(
+                      Colors.transparent,
+                    ),
                     onChanged: (value) => appState.setFlagSecure(value),
                   ),
                 ],
@@ -1391,8 +1635,9 @@ class _SecurityScreenState extends State<SecurityScreen> {
                     activeTrackColor: AppUiKit.switchActiveColor,
                     inactiveThumbColor: Colors.white,
                     inactiveTrackColor: AppColors.borderLight,
-                    trackOutlineColor:
-                        const WidgetStatePropertyAll<Color>(Colors.transparent),
+                    trackOutlineColor: const WidgetStatePropertyAll<Color>(
+                      Colors.transparent,
+                    ),
                     onChanged: (enabled) async {
                       if (enabled && !_hasRegisteredPin) {
                         final created = await _showPinSetupDialog(appState);
@@ -1703,9 +1948,8 @@ class _SecurityScreenState extends State<SecurityScreen> {
                   side: const BorderSide(color: AppColors.borderLight),
                 ),
                 child: Theme(
-                  data: Theme.of(context).copyWith(
-                    dividerColor: Colors.transparent,
-                  ),
+                  data: Theme.of(context)
+                      .copyWith(dividerColor: Colors.transparent),
                   child: ExpansionTile(
                     leading: const AppIconBox(
                       icon: Icons.history_rounded,
@@ -1735,32 +1979,35 @@ class _SecurityScreenState extends State<SecurityScreen> {
                             ),
                           ]
                         : auditLogs
-                            .map(
-                              (log) => Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 6),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Icon(
-                                      Icons.access_time_filled,
-                                      size: 16,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        log,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          color: AppColors.textPrimary,
+                              .map(
+                                (log) => Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(
+                                        Icons.access_time_filled,
+                                        size: 16,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          log,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            color: AppColors.textPrimary,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            )
-                            .toList(),
+                              )
+                              .toList(),
                   ),
                 ),
               ),

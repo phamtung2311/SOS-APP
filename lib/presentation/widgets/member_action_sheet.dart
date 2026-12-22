@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
@@ -262,7 +263,7 @@ class _CupertinoMemberHeader extends StatelessWidget {
                 foregroundColor: Colors.white,
                 backgroundImage:
                     (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                    ? NetworkImage(member.photoUrl!)
+                    ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
                     : null,
                 onBackgroundImageError:
                     (member.photoUrl != null && member.photoUrl!.isNotEmpty)

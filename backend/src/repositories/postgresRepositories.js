@@ -450,6 +450,14 @@ export function createPostgresRepositories(db) {
           created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (sos_id, responder_uid))`);
+        await db.query(`CREATE TABLE IF NOT EXISTS user_avatars (
+          uid VARCHAR(128) PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+          content_type VARCHAR(64) NOT NULL CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+          byte_size INTEGER NOT NULL CHECK (byte_size > 0 AND byte_size <= 2097152),
+          sha256 VARCHAR(64) NOT NULL,
+          data BYTEA NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
         await db.query(`CREATE TABLE IF NOT EXISTS buzzes (
           buzz_id VARCHAR(128) PRIMARY KEY,
           sender_uid VARCHAR(128) NOT NULL,
@@ -497,7 +505,10 @@ export function createPostgresRepositories(db) {
          ON CONFLICT (uid) DO UPDATE SET
            email = COALESCE(EXCLUDED.email, users.email),
            display_name = COALESCE(EXCLUDED.display_name, users.display_name),
-           photo_url = COALESCE(EXCLUDED.photo_url, users.photo_url),
+           photo_url = CASE
+             WHEN users.photo_url LIKE '/api/avatars/%' THEN users.photo_url
+             ELSE COALESCE(EXCLUDED.photo_url, users.photo_url)
+           END,
            public_key = COALESCE(EXCLUDED.public_key, users.public_key),
            public_key_fingerprint = COALESCE(EXCLUDED.public_key_fingerprint, users.public_key_fingerprint),
            keystore_protected = COALESCE(EXCLUDED.keystore_protected, users.keystore_protected),
@@ -578,6 +589,56 @@ export function createPostgresRepositories(db) {
       await ensureBumpSchema();
       const rows = await db.query('SELECT ghost_until FROM users WHERE uid = $1 LIMIT 1', [uid]);
       return { uid, ...ghostState(rows[0] ?? {}) };
+    },
+    async saveAvatar(uid, { contentType, data, sha256 }) {
+      await ensureBumpSchema();
+      await ensureUserExists(db, uid);
+      const photoUrl = `/api/avatars/${encodeURIComponent(uid)}?v=${String(sha256).slice(0, 12)}`;
+      const rows = await db.query(
+        `INSERT INTO user_avatars (uid, content_type, byte_size, sha256, data)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (uid) DO UPDATE SET
+           content_type = EXCLUDED.content_type,
+           byte_size = EXCLUDED.byte_size,
+           sha256 = EXCLUDED.sha256,
+           data = EXCLUDED.data,
+           updated_at = CURRENT_TIMESTAMP
+         RETURNING updated_at`,
+        [uid, contentType, data.length, sha256, data],
+      );
+      await db.query(
+        'UPDATE users SET photo_url = $1, updated_at = CURRENT_TIMESTAMP WHERE uid = $2',
+        [photoUrl, uid],
+      );
+      return { uid, photoUrl, contentType, byteSize: data.length, sha256, updatedAt: toIso(rows[0]?.updated_at) };
+    },
+    async getAvatar(uid) {
+      await ensureBumpSchema();
+      const rows = await db.query(
+        'SELECT uid, content_type, byte_size, sha256, data, updated_at FROM user_avatars WHERE uid = $1 LIMIT 1',
+        [uid],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        uid: r.uid,
+        contentType: r.content_type,
+        byteSize: Number(r.byte_size),
+        sha256: r.sha256,
+        data: Buffer.isBuffer(r.data) ? r.data : Buffer.from(r.data),
+        updatedAt: toIso(r.updated_at),
+      };
+    },
+    async deleteAvatar(uid) {
+      await ensureBumpSchema();
+      const rows = await db.query('DELETE FROM user_avatars WHERE uid = $1 RETURNING uid', [uid]);
+      await db.query(
+        `UPDATE users SET photo_url = NULL, updated_at = CURRENT_TIMESTAMP
+         WHERE uid = $1 AND photo_url LIKE '/api/avatars/%'`,
+        [uid],
+      );
+      const user = await users.getByUid(uid);
+      return { uid, deleted: rows.length > 0, photoUrl: user?.photoUrl ?? null };
     },
     async listCircleMemberUids(uid) {
       const rows = await db.query(

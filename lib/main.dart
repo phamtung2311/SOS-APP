@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'dart:ui';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -477,7 +478,7 @@ class _MessengerBannerCard extends StatelessWidget {
                         (notification.senderPhotoUrl != null &&
                             notification.senderPhotoUrl!.isNotEmpty)
                         ? Image.network(
-                            notification.senderPhotoUrl!,
+                            BackendConfig.resolvePhotoUrl(notification.senderPhotoUrl!),
                             width: 46,
                             height: 46,
                             fit: BoxFit.cover,

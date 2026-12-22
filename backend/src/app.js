@@ -26,6 +26,7 @@ import { createPublicJourneysRouter } from './routes/publicJourneys.js';
 import { createDeadManSwitchesRouter } from './routes/deadManSwitches.js';
 import { createCommunityRisksRouter } from './routes/communityRisks.js';
 import { createBuzzesRouter } from './routes/buzzes.js';
+import { createAvatarsRouter } from './routes/avatars.js';
 import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
 import { createFcmService } from './services/fcmService.js';
 import { createSecurityTelemetryService } from './services/securityTelemetryService.js';
@@ -44,6 +45,7 @@ export function createApp({
   guestLookupRateLimitOptions,
   communityRiskRateLimitOptions,
   buzzRateLimitOptions,
+  avatarRateLimitOptions,
 } = {}) {
   const activeRepos = repos ?? createPostgresRepositories(db ?? createPostgresDb());
   const activeAuth =
@@ -82,6 +84,10 @@ export function createApp({
 
   app.use(createHealthRouter({ repos: activeRepos }));
 
+  // Ảnh đại diện công khai (không auth, xem giải thích riêng tư trong
+  // routes/avatars.js). Đặt trước router /api có auth.
+  app.use('/api/avatars', createAvatarsRouter({ repos: activeRepos }));
+
   // Public Guest Live-Tracking API (Zero-Knowledge, no Firebase Auth, strict anti-brute-force rate limit)
   app.use(
     '/api/public/journeys',
@@ -95,7 +101,16 @@ export function createApp({
 
   const api = express.Router();
   api.use(activeAuth);
-  api.use('/users', createUsersRouter({ repos: activeRepos, realtime }));
+  api.use(
+    '/users',
+    createUsersRouter({
+      repos: activeRepos,
+      realtime,
+      telemetry: activeTelemetry,
+      enableRateLimit,
+      avatarRateLimitOptions,
+    }),
+  );
   api.use('/key-backups', createKeyBackupsRouter({ repos: activeRepos, telemetry: activeTelemetry }));
   api.use(
     '/pairing-codes',

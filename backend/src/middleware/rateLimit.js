@@ -309,3 +309,35 @@ export function createBuzzRateLimit({
     },
   });
 }
+
+/**
+ * Giới hạn tải ảnh đại diện: tối đa 20 lần/giờ/UID, tính mọi lần gọi
+ * (kể cả file bị từ chối) để chống lạm dụng băng thông/lưu trữ.
+ */
+export function createAvatarRateLimit({
+  windowMs = 60 * 60 * 1000,
+  max = 20,
+  telemetry = null,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.uid || req.ip || 'anonymous',
+    validate: false,
+    handler: async (req, res) => {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'LOW',
+        ipAddress: req.ip ?? null,
+        metadata: { limiter: 'avatar_upload', method: req.method, path: req.originalUrl },
+      });
+      res.status(429).json({
+        error: 'AVATAR_RATE_LIMITED',
+        message: 'Bạn đổi ảnh đại diện hơi nhiều rồi, chờ một lúc nhé.',
+      });
+    },
+  });
+}

@@ -1,12 +1,25 @@
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
+import { createAvatarRateLimit } from '../middleware/rateLimit.js';
+import {
+  MAX_AVATAR_BYTES,
+  decodeAvatarBase64,
+  sha256Hex,
+  sniffAvatarImageType,
+} from '../services/avatarImage.js';
 
 const VALID_RELATIONS = new Set([
   'Bố', 'Mẹ', 'Bố/Mẹ', 'Con', 'Con gái', 'Con trai', 'Ông', 'Bà', 'Ông/Bà', 'Cháu', 'Vợ', 'Chồng',
   'Anh', 'Chị', 'Anh/Chị', 'Em', 'Bạn bè', 'Người thân', 'Khác',
 ]);
 
-export function createUsersRouter({ repos, realtime = null }) {
+export function createUsersRouter({
+  repos,
+  realtime = null,
+  telemetry = null,
+  enableRateLimit = true,
+  avatarRateLimitOptions,
+} = {}) {
   const router = Router();
 
   router.get('/by-email', async (req, res, next) => {
@@ -55,6 +68,59 @@ export function createUsersRouter({ repos, realtime = null }) {
         keystoreProtected: body.keystoreProtected,
       });
       res.json({ user });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Đổi ảnh đại diện của CHÍNH mình. Body JSON: { imageBase64 } (chấp nhận
+  // tiền tố data URL). Server tự nhận diện định dạng bằng magic bytes,
+  // giới hạn 2MB sau nén, tên/URL do server sinh. Tài khoản bị khóa đã bị
+  // auth middleware chặn 403 ACCOUNT_LOCKED trước khi tới đây.
+  const avatarUploadGuard = enableRateLimit
+    ? createAvatarRateLimit({ telemetry, ...avatarRateLimitOptions })
+    : (req, res, next) => next();
+
+  router.post('/me/avatar', avatarUploadGuard, async (req, res, next) => {
+    try {
+      const buffer = decodeAvatarBase64(req.body?.imageBase64);
+      if (!buffer) {
+        return next(httpError(400, 'INVALID_IMAGE', 'imageBase64 is required and must be valid base64'));
+      }
+      if (buffer.length > MAX_AVATAR_BYTES) {
+        return next(httpError(413, 'PAYLOAD_TOO_LARGE', 'Avatar image must be at most 2MB'));
+      }
+      const contentType = sniffAvatarImageType(buffer);
+      if (!contentType) {
+        return next(httpError(400, 'INVALID_IMAGE', 'Only JPEG, PNG or WebP images are accepted'));
+      }
+      const saved = await repos.users.saveAvatar(req.uid, {
+        contentType,
+        data: buffer,
+        sha256: sha256Hex(buffer),
+      });
+      const members = await repos.users.listCircleMemberUids(req.uid);
+      realtime?.emitToUsers([req.uid, ...members], 'profile:updated', {
+        uid: req.uid,
+        photoUrl: saved.photoUrl,
+      });
+      res.status(201).json({ avatar: saved });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Xóa ảnh tự tải lên: photoUrl về null (client hiện chữ cái, hoặc lần
+  // đồng bộ hồ sơ Google tiếp theo sẽ nạp lại ảnh Google).
+  router.delete('/me/avatar', avatarUploadGuard, async (req, res, next) => {
+    try {
+      const result = await repos.users.deleteAvatar(req.uid);
+      const members = await repos.users.listCircleMemberUids(req.uid);
+      realtime?.emitToUsers([req.uid, ...members], 'profile:updated', {
+        uid: req.uid,
+        photoUrl: result.photoUrl,
+      });
+      res.json({ avatar: result });
     } catch (err) {
       next(err);
     }

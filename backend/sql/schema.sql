@@ -440,3 +440,19 @@ CREATE TABLE IF NOT EXISTS buzzes (
 );
 CREATE INDEX IF NOT EXISTS idx_buzzes_recipient_time ON buzzes (recipient_uid, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_buzzes_sender_time ON buzzes (sender_uid, created_at DESC);
+
+-- 24. Ảnh đại diện tự tải lên trong app (đợt B).
+-- Lưu bytes trực tiếp trong PostgreSQL: không cần object storage riêng,
+-- sao lưu cùng database, thay ảnh là ghi đè một dòng duy nhất theo uid
+-- nên không để lại file rác. Giới hạn 2MB/ảnh do tầng API kiểm tra.
+-- users.photo_url trỏ tới /api/avatars/<uid>?v=<hash> để mọi nơi hiển thị
+-- avatar tự cập nhật; tham số v là tiền tố SHA-256 để phá cache khi đổi ảnh.
+CREATE TABLE IF NOT EXISTS user_avatars (
+  uid VARCHAR(128) PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  content_type VARCHAR(64) NOT NULL CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  byte_size INTEGER NOT NULL CHECK (byte_size > 0 AND byte_size <= 2097152),
+  sha256 VARCHAR(64) NOT NULL,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

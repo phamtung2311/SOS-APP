@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/models/call_session.dart';
 
 /// Banner cuộc gọi đến nổi trên cùng màn hình.
@@ -44,7 +45,7 @@ class IncomingCallBanner extends StatelessWidget {
             radius: 22,
             backgroundColor: const Color(0xFF334155),
             foregroundColor: Colors.white,
-            backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
+            backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(photoUrl)) : null,
             onBackgroundImageError: hasPhoto ? (e, s) {} : null,
             child: hasPhoto
                 ? null

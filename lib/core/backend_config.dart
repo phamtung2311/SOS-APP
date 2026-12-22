@@ -53,6 +53,16 @@ class BackendConfig {
     return _resolvedBaseUrl ?? _nativeCandidates.first;
   }
 
+  /// Chuẩn hóa URL ảnh đại diện: avatar tự tải lên được backend lưu dạng
+  /// đường dẫn tương đối `/api/avatars/<uid>?v=<hash>` để không phụ thuộc
+  /// host lúc tải lên (127.0.0.1 / 10.0.2.2 / LAN). URL tuyệt đối của
+  /// Google/Firebase giữ nguyên.
+  static String resolvePhotoUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.startsWith('/')) return '$apiBaseUrl$trimmed';
+    return trimmed;
+  }
+
   static Future<String> probeReachableBaseUrl() {
     if (!hasDynamicCandidates) {
       return Future<String>.value(apiBaseUrl);
