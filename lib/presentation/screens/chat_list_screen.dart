@@ -26,6 +26,14 @@ class _ChatListScreenState extends State<ChatListScreen> {
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppScope.read(context).refreshFamilyData();
+    });
+  }
+
+  @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
@@ -68,13 +76,17 @@ class _ChatListScreenState extends State<ChatListScreen> {
   }
 
   void _openChat(BuildContext context, FamilyMemberItem member) {
+    // Cả nhà dùng chung một nhóm chat gia đình.
+    final state = AppScope.read(context);
+    if (!state.hasFamily) {
+      state.setSelectedNavIndex(1);
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => FamilyChatScreen(
-          memberName: member.displayName,
-          memberId: member.id,
-          peerEmail: member.email,
-          peerPhotoUrl: member.photoUrl,
+        builder: (_) => FamilyChatScreen.familyGroup(
+          familyId: state.myFamily?.id,
+          familyName: state.myFamily?.name,
         ),
       ),
     );
@@ -83,16 +95,21 @@ class _ChatListScreenState extends State<ChatListScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final allAccepted = state.familyMembers.where((m) => m.isAccepted).toList();
+    // Chat chỉ trong gia đình: chỉ thành viên của gia đình mới hiện hội thoại.
+    final allAccepted = state.familyMembers
+        .where((m) => m.isAccepted && state.isFamilyMemberUid(m.id))
+        .toList();
     final q = _query.trim().toLowerCase();
     final filteredMembers = q.isEmpty
         ? allAccepted
         : allAccepted
-            .where((m) =>
-                m.displayName.toLowerCase().contains(q) ||
-                m.name.toLowerCase().contains(q) ||
-                m.relation.toLowerCase().contains(q))
-            .toList();
+              .where(
+                (m) =>
+                    m.displayName.toLowerCase().contains(q) ||
+                    m.name.toLowerCase().contains(q) ||
+                    m.relation.toLowerCase().contains(q),
+              )
+              .toList();
 
     return SensitiveAccessGate(
       title: 'Tin nhắn gia đình',
@@ -139,7 +156,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
                   const SizedBox(width: 8),
                   AppUiKit.floatingCircleButton(
                     icon: Icons.person_add_alt_1_rounded,
-                    tooltip: 'Thêm thành viên',
+                    tooltip: 'Thêm thành viên gia đình',
                     size: 40,
                     iconColor: AppColors.accentBlue,
                     onTap: () => state.setSelectedNavIndex(1),
@@ -209,6 +226,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 16),
+              _FamilyGroupCard(state: state),
               const SizedBox(height: 20),
 
               // Dải ngang "Gia đình trực tuyến" (Active Family Strip)
@@ -227,9 +246,10 @@ class _ChatListScreenState extends State<ChatListScreen> {
                         member: member,
                         onTap: () => _openChat(context, member),
                       ),
-                    _InviteMoreAvatarTile(
-                      onTap: () => state.setSelectedNavIndex(1),
-                    ),
+                    if (state.isFamilyParentAccount)
+                      _InviteMoreAvatarTile(
+                        onTap: () => state.setSelectedNavIndex(1),
+                      ),
                   ],
                 ),
               ),
@@ -278,8 +298,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                   MemberDetailScreen(member: member),
                             ),
                           ),
-                          onCall: () =>
-                              _startQuickCall(context, state, member),
+                          onCall: () => _startQuickCall(context, state, member),
                           onLocate: () {
                             if (member.location != null && member.isSharing) {
                               state.focusLocation(
@@ -302,11 +321,127 @@ class _ChatListScreenState extends State<ChatListScreen> {
   }
 }
 
+/// Thẻ Nhóm gia đình ở đầu danh sách chat: cảnh báo hệ thống + thành viên.
+class _FamilyGroupCard extends StatelessWidget {
+  const _FamilyGroupCard({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final family = state.myFamily;
+    final latestAlert = state.latestFamilyAlert;
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        key: const Key('chat_family_group_card'),
+        borderRadius: BorderRadius.circular(20),
+        onTap: () {
+          if (family == null) {
+            state.setSelectedNavIndex(1);
+          } else {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => FamilyChatScreen.familyGroup(
+                  familyId: family.id,
+                  familyName: family.name,
+                ),
+              ),
+            );
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: AppColors.borderLight),
+            boxShadow: AppColors.ambientShadow,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: AppColors.brandGradient,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(
+                  Icons.groups_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      family == null ? 'Chưa có gia đình' : 'Nhóm gia đình',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      family == null
+                          ? 'Tạo gia đình hoặc nhập mã mời để chat với người thân'
+                          : state.familyGroupChatPreview != null
+                          ? state.familyGroupChatPreview!.lastMessageText
+                          : latestAlert != null
+                          ? 'Cảnh báo hệ thống: ${latestAlert.title}'
+                          : '${family.name} · ${family.members.length} thành viên',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (state.unreadFamilyAlertCount + state.familyGroupUnreadCount >
+                  0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${state.unreadFamilyAlertCount + state.familyGroupUnreadCount}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 4),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.iconInactive,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ActiveFamilyAvatarTile extends StatelessWidget {
-  const _ActiveFamilyAvatarTile({
-    required this.member,
-    required this.onTap,
-  });
+  const _ActiveFamilyAvatarTile({required this.member, required this.onTap});
 
   final FamilyMemberItem member;
   final VoidCallback onTap;
@@ -351,13 +486,18 @@ class _ActiveFamilyAvatarTile extends StatelessWidget {
                       ),
                       padding: const EdgeInsets.all(2),
                       child: CircleAvatar(
-                        backgroundColor:
-                            member.avatarColor.withValues(alpha: 0.16),
-                        backgroundImage: (member.photoUrl != null &&
+                        backgroundColor: member.avatarColor.withValues(
+                          alpha: 0.16,
+                        ),
+                        backgroundImage:
+                            (member.photoUrl != null &&
                                 member.photoUrl!.isNotEmpty)
-                            ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
+                            ? NetworkImage(
+                                BackendConfig.resolvePhotoUrl(member.photoUrl!),
+                              )
                             : null,
-                        child: (member.photoUrl == null ||
+                        child:
+                            (member.photoUrl == null ||
                                 member.photoUrl!.isEmpty)
                             ? Text(
                                 initial,
@@ -462,41 +602,41 @@ class _EmptyChats extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
-        decoration: AppColors.cardDecoration(),
-        child: const Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIconSquircle(
-              icon: Icons.forum_rounded,
-              iconColor: AppColors.accentBlue,
-              gradientStart: Color(0xFFEFF6FF),
-              gradientEnd: Color(0xFFDBEAFE),
-              size: 56,
-              iconSize: 28,
-              borderRadius: 18,
-            ),
-            SizedBox(height: 16),
-            Text(
-              'Chưa có cuộc trò chuyện',
-              style: TextStyle(
-                fontSize: 16.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-                letterSpacing: -0.3,
-              ),
-            ),
-            SizedBox(height: 6),
-            Text(
-              'Thêm thành viên vào vòng tròn gia đình để bắt đầu chat E2EE bảo mật.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                color: AppColors.textSecondary,
-                height: 1.4,
-              ),
-            ),
-          ],
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+    decoration: AppColors.cardDecoration(),
+    child: const Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AppIconSquircle(
+          icon: Icons.forum_rounded,
+          iconColor: AppColors.accentBlue,
+          gradientStart: Color(0xFFEFF6FF),
+          gradientEnd: Color(0xFFDBEAFE),
+          size: 56,
+          iconSize: 28,
+          borderRadius: 18,
         ),
-      );
+        SizedBox(height: 16),
+        Text(
+          'Chưa có cuộc trò chuyện',
+          style: TextStyle(
+            fontSize: 16.5,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textPrimary,
+            letterSpacing: -0.3,
+          ),
+        ),
+        SizedBox(height: 6),
+        Text(
+          'Tạo gia đình hoặc nhập mã mời ở tab Gia đình, rồi thêm thành viên để bắt đầu chat E2EE bảo mật.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+            height: 1.4,
+          ),
+        ),
+      ],
+    ),
+  );
 }

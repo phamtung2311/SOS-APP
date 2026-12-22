@@ -132,7 +132,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(of: dock, matching: find.text('Danh bạ')),
+        find.descendant(of: dock, matching: find.text('Gia đình')),
         findsOneWidget,
       );
       expect(
@@ -179,7 +179,7 @@ void main() {
       }
       expect(find.text('Mã PIN (6 chữ số)'), findsNothing);
 
-      await tester.tap(find.text('Danh bạ'));
+      await tester.tap(find.text('Gia đình'));
       for (int i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }

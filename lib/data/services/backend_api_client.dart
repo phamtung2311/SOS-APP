@@ -64,8 +64,12 @@ extension BackendApiClientExtensions on BackendApiClient {
     int maxOutsideMinutes = 0,
     bool isActive = true,
     String? zoneId,
+    String? familyId,
+    Map<String, dynamic>? recipientKeys,
   }) => post('/api/geofences/zones', {
     'zoneId': ?zoneId,
+    'familyId': ?familyId,
+    'recipientKeys': ?recipientKeys,
     'targetUid': targetUid,
     'zoneName': zoneName,
     'zoneType': zoneType,
@@ -95,19 +99,27 @@ extension BackendApiClientExtensions on BackendApiClient {
     'isActive': ?isActive,
   });
 
-  Future<Map<String, dynamic>> ackSos(String sosId) =>
-      post('/api/sos-events/$sosId/ack', {});
+  Future<Map<String, dynamic>> ackSos(
+    String sosId, {
+    String? responderName,
+  }) => post('/api/sos-events/$sosId/ack', {
+    'responderName': ?responderName,
+  });
 
-  Future<Map<String, dynamic>> sendBuzz(String recipientUid, {String? message}) =>
-      post('/api/buzzes', {
-        'recipientUid': recipientUid,
-        'message': ?message,
-      });
+  /// Chat nhóm gia đình V2: mỗi gia đình một nhóm; gọi lặp lại vẫn trả
+  /// cùng chat (idempotent). peerUid phải cùng gia đình với người gọi.
+  Future<Map<String, dynamic>> ensureFamilyChat({
+    String? familyId,
+    String? peerUid,
+  }) => post('/api/chats', {'familyId': ?familyId, 'peerUid': ?peerUid});
+
+  Future<Map<String, dynamic>> getFamilyChat(String familyId) =>
+      get('/api/families/$familyId/chat');
 
   Future<Map<String, dynamic>> setGhostMode({int? durationMinutes}) =>
       put('/api/users/me/ghost', {
-        if (durationMinutes == null) 'enabled': false,
-        if (durationMinutes != null) 'durationMinutes': durationMinutes,
+        'enabled': durationMinutes != null,
+        'durationMinutes': ?durationMinutes,
       });
 
   Future<Map<String, dynamic>> getGhostMode() => get('/api/users/me/ghost');
@@ -125,6 +137,129 @@ extension BackendApiClientExtensions on BackendApiClient {
 
   Future<void> deleteSafeZone(String zoneId) =>
       delete('/api/geofences/zones/$zoneId');
+
+  // --- Gia đình: quản lý thành viên, cảnh báo, việc nhà ---
+  Future<Map<String, dynamic>> createFamily(
+    String name, {
+    String? relation,
+  }) => post('/api/families', {'name': name, 'relation': ?relation});
+
+  Future<Map<String, dynamic>> getFamily(String familyId) =>
+      get('/api/families/$familyId');
+
+  Future<Map<String, dynamic>> getMyFamilies() => get('/api/families/me');
+
+  Future<Map<String, dynamic>> createFamilyInviteCode(
+    String familyId, {
+    required String role,
+    String? relation,
+  }) => post('/api/families/$familyId/invite-codes', {
+    'role': role,
+    'relation': ?relation,
+  });
+
+  Future<Map<String, dynamic>> joinFamily(String code) =>
+      post('/api/families/join', {'code': code});
+
+  Future<Map<String, dynamic>> addFamilyMember(
+    String familyId, {
+    required String uid,
+    required String role,
+    String? relation,
+  }) => post('/api/families/$familyId/members', {
+    'uid': uid,
+    'role': role,
+    'relation': ?relation,
+  });
+
+  Future<Map<String, dynamic>> updateFamilyMember(
+    String familyId,
+    String uid, {
+    String? role,
+    String? relation,
+  }) => patch('/api/families/$familyId/members/$uid', {
+    'role': ?role,
+    'relation': ?relation,
+  });
+
+  Future<void> removeFamilyMember(String familyId, String uid) =>
+      delete('/api/families/$familyId/members/$uid');
+
+  Future<void> leaveFamily(String familyId) =>
+      delete('/api/families/$familyId/members/me');
+
+  Future<Map<String, dynamic>> getFamilyAlerts(String familyId) =>
+      get('/api/families/$familyId/alerts');
+
+  Future<Map<String, dynamic>> markFamilyAlertRead(
+    String familyId,
+    String alertId,
+  ) => post('/api/families/$familyId/alerts/$alertId/read', {});
+
+  Future<Map<String, dynamic>> setFamilySignalSettings(
+    String familyId,
+    String uid, {
+    required int thresholdMinutes,
+  }) => put('/api/families/$familyId/members/$uid/signal-settings', {
+    'thresholdMinutes': thresholdMinutes,
+  });
+
+  Future<Map<String, dynamic>> getFamilyTasks(String familyId) =>
+      get('/api/families/$familyId/tasks');
+
+  Future<Map<String, dynamic>> createFamilyTask(
+    String familyId, {
+    required String assigneeUid,
+    required String title,
+    String? description,
+    DateTime? remindAt,
+    DateTime? dueAt,
+    String repeat = 'none',
+    String category = 'chore',
+  }) => post('/api/families/$familyId/tasks', {
+    'assigneeUid': assigneeUid,
+    'title': title,
+    'category': category,
+    'description': ?description,
+    'remindAt': ?remindAt?.toUtc().toIso8601String(),
+    'dueAt': ?dueAt?.toUtc().toIso8601String(),
+    'repeat': repeat,
+  });
+
+  Future<Map<String, dynamic>> updateFamilyTask(
+    String familyId,
+    String taskId, {
+    String? title,
+    String? description,
+    String? assigneeUid,
+    DateTime? remindAt,
+    DateTime? dueAt,
+    String? repeat,
+    String? status,
+    String? category,
+  }) => patch('/api/families/$familyId/tasks/$taskId', {
+    'title': ?title,
+    'category': ?category,
+    'description': ?description,
+    'assigneeUid': ?assigneeUid,
+    'remindAt': ?remindAt?.toUtc().toIso8601String(),
+    'dueAt': ?dueAt?.toUtc().toIso8601String(),
+    'repeat': ?repeat,
+    'status': ?status,
+  });
+
+  Future<Map<String, dynamic>> markFamilyTaskDone(
+    String familyId,
+    String taskId,
+  ) => post('/api/families/$familyId/tasks/$taskId/done', {});
+
+  Future<Map<String, dynamic>> confirmFamilyTask(
+    String familyId,
+    String taskId,
+  ) => post('/api/families/$familyId/tasks/$taskId/confirm', {});
+
+  Future<void> deleteFamilyTask(String familyId, String taskId) =>
+      delete('/api/families/$familyId/tasks/$taskId');
 }
 
 class BackendApiException implements Exception {
@@ -186,8 +321,7 @@ class HttpBackendApiClient implements BackendApiClient {
   String? _demoToken;
   void Function(String message)? onAccountLocked;
 
-  String get _effectiveBaseUrl =>
-      _explicitBaseUrl ?? BackendConfig.apiBaseUrl;
+  String get _effectiveBaseUrl => _explicitBaseUrl ?? BackendConfig.apiBaseUrl;
 
   bool get _canFallbackDynamically =>
       _ownsClient &&
@@ -222,7 +356,9 @@ class HttpBackendApiClient implements BackendApiClient {
             .getIdToken(refresh)
             .timeout(const Duration(seconds: 6));
       } catch (e) {
-        debugPrint('[BackendApiClient] getIdToken(refresh=$refresh) failed: $e');
+        debugPrint(
+          '[BackendApiClient] getIdToken(refresh=$refresh) failed: $e',
+        );
         token = null;
       }
     }

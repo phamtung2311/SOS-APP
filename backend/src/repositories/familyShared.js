@@ -1,0 +1,115 @@
+// Helpers dùng chung cho repository gia đình (memory + PostgreSQL) — Schema V2.
+// API giữ 2 vai trò 'parent'/'child'; CSDL lưu family_role chi tiết hơn
+// (head/parent/guardian/child/elder/member) và family_relation dạng mã,
+// kèm relation_label tiếng Việt để hiển thị.
+export const FAMILY_ROLES = new Set(['parent', 'child']);
+export const PARENT_DB_ROLES = new Set(['head', 'parent', 'guardian']);
+
+export function apiRoleFromDb(dbRole) {
+  return PARENT_DB_ROLES.has(dbRole) ? 'parent' : 'child';
+}
+
+export function dbRoleFromApi(role, { isCreator = false } = {}) {
+  if (role === 'parent') return isCreator ? 'head' : 'parent';
+  return 'child';
+}
+
+const RELATION_LABEL_TO_CODE = new Map([
+  ['Bố', 'bo'], ['Mẹ', 'me'], ['Bố/Mẹ', 'nguoi_giam_ho'],
+  ['Con', 'con'], ['Con trai', 'con_trai'], ['Con gái', 'con_gai'],
+  ['Ông', 'ong'], ['Bà', 'ba'], ['Ông/Bà', 'nguoi_than'], ['Cháu', 'chau'],
+  ['Vợ', 'vo'], ['Chồng', 'chong'],
+  ['Anh', 'anh_chi_em'], ['Chị', 'anh_chi_em'], ['Anh/Chị', 'anh_chi_em'], ['Em', 'anh_chi_em'],
+  ['Người giám hộ', 'nguoi_giam_ho'], ['Người thân', 'nguoi_than'], ['Khác', 'nguoi_than'],
+]);
+const RELATION_CODE_TO_LABEL = new Map([
+  ['bo', 'Bố'], ['me', 'Mẹ'], ['con', 'Con'], ['con_trai', 'Con trai'], ['con_gai', 'Con gái'],
+  ['ong', 'Ông'], ['ba', 'Bà'], ['chau', 'Cháu'], ['vo', 'Vợ'], ['chong', 'Chồng'],
+  ['anh_chi_em', 'Anh/Chị'], ['nguoi_giam_ho', 'Bố/Mẹ'], ['nguoi_than', 'Người thân'],
+]);
+
+export function relationCodeForLabel(label, role = null) {
+  const text = typeof label === 'string' ? label.trim() : '';
+  if (RELATION_LABEL_TO_CODE.has(text)) return RELATION_LABEL_TO_CODE.get(text);
+  if (RELATION_CODE_TO_LABEL.has(text)) return text;
+  return role === 'parent' ? 'nguoi_giam_ho' : role === 'child' ? 'con' : 'nguoi_than';
+}
+
+export function relationLabelFor(code, label = null) {
+  const text = typeof label === 'string' ? label.trim() : '';
+  if (text) return text;
+  return RELATION_CODE_TO_LABEL.get(code) ?? 'Người thân';
+}
+
+export function defaultRelationForRole(role) {
+  return role === 'parent' ? 'Bố/Mẹ' : 'Con';
+}
+
+// Nhãn quan hệ của `other` nhìn từ phía `viewer` (danh sách thành viên gia
+// đình dùng chung). Ưu tiên relation tự khai của other khi hợp vai trò.
+export function circleRelationFor(viewer, other) {
+  const declared = typeof other?.relation === 'string' ? other.relation.trim() : '';
+  if (viewer.role === 'parent' && other.role === 'child') {
+    return declared && declared !== 'Bố/Mẹ' ? declared : 'Con';
+  }
+  if (viewer.role === 'child' && other.role === 'parent') {
+    return declared && declared !== 'Con' ? declared : 'Bố/Mẹ';
+  }
+  return declared || 'Người thân';
+}
+
+export function reciprocalRelation(relation) {
+  switch ((relation ?? '').trim()) {
+    case 'Mẹ': case 'Bố': case 'Bố/Mẹ': return 'Con';
+    case 'Con': case 'Con trai': case 'Con gái': return 'Bố/Mẹ';
+    case 'Ông': case 'Bà': case 'Ông/Bà': return 'Cháu';
+    case 'Cháu': return 'Ông/Bà';
+    case 'Vợ': return 'Chồng';
+    case 'Chồng': return 'Vợ';
+    case 'Anh': case 'Chị': case 'Anh/Chị': return 'Em';
+    case 'Em': return 'Anh/Chị';
+    default: return 'Người thân';
+  }
+}
+
+// Loại cảnh báo API <-> family_alerts.alert_type (Schema V2).
+const ALERT_API_TO_DB = new Map([
+  ['safe_zone_exit', 'geofence_exit'],
+  ['safe_zone_enter', 'geofence_enter'],
+  ['signal_lost', 'location_signal_lost'],
+  ['signal_recovered', 'signal_recovered'],
+  ['task_reminder', 'task_reminder'],
+  ['task_overdue', 'task_overdue'],
+  ['task_done', 'task_done'],
+  ['sos_emergency', 'sos_emergency'],
+  ['dead_man_triggered', 'dead_man_triggered'],
+]);
+const ALERT_DB_TO_API = new Map([...ALERT_API_TO_DB.entries()].map(([a, b]) => [b, a]));
+export const alertTypeToDb = (type) => ALERT_API_TO_DB.get(type) ?? type;
+export const alertTypeFromDb = (type) => ALERT_DB_TO_API.get(type) ?? type;
+
+export function alertSeverityForDbType(dbType) {
+  if (dbType === 'sos_emergency' || dbType === 'dead_man_triggered') return 'CRITICAL';
+  if (['geofence_enter', 'signal_recovered', 'task_done'].includes(dbType)) return 'INFO';
+  if (dbType === 'task_reminder') return 'WARNING';
+  return 'HIGH';
+}
+
+// Trạng thái việc nhà API <-> task_occurrences.status (Schema V2).
+const TASK_API_TO_DB = new Map([
+  ['pending', 'pending'], ['overdue', 'overdue'],
+  ['done', 'completed'], ['confirmed', 'verified'],
+]);
+const TASK_DB_TO_API = new Map([...TASK_API_TO_DB.entries()].map(([a, b]) => [b, a]));
+export const taskStatusToDb = (status) => TASK_API_TO_DB.get(status) ?? status;
+export const taskStatusFromDb = (status) => TASK_DB_TO_API.get(status) ?? status;
+
+export function toIsoOrNull(value) {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+export function isGhostUntilActive(ghostUntil) {
+  return Boolean(ghostUntil && new Date(ghostUntil).getTime() > Date.now());
+}

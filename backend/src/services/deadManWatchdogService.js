@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { createFcmService } from './fcmService.js';
 import { buildPublicGuestJourneyResponse } from './guestJourneyPayload.js';
 import { buildSignedWatchdogEvidence } from './evidenceLedgerService.js';
+import { createFamilyAlert } from './familyAlerts.js';
 
 /**
  * Hybrid Server-Backed Dead Man's Switch Watchdog & Covert Duress Trigger Service.
@@ -63,6 +64,7 @@ export function createDeadManWatchdogService({
 
     const event = await repos.sosEvents.create({
       sosId,
+      familyId: claimed.familyId ?? timer.familyId ?? null,
       senderUid: timer.userId,
       senderName,
       senderEmail,
@@ -97,7 +99,20 @@ export function createDeadManWatchdogService({
       }
     }
 
+    await repos.deadManSwitches.linkTriggeredSos?.(timer.id, event.sosId).catch(() => null);
     const members = (await repos.users?.listCircleMemberUids?.(timer.userId)) ?? [];
+    if (event.familyId && repos.families?.createAlert) {
+      await createFamilyAlert({
+        repos, realtime, fcmService,
+        familyId: event.familyId,
+        childUid: timer.userId,
+        type: 'dead_man_triggered',
+        title: 'Cảnh báo khẩn cấp tự động',
+        body: `${senderName} không xác nhận an toàn đúng hẹn.`,
+        metadata: { sosId: event.sosId, timerId: timer.id, triggerSource },
+        recipientUids: members,
+      }).catch(() => null);
+    }
     realtime?.emitToUsers?.([timer.userId, ...members], 'sos:updated', event);
     telemetry?.emitSosAlert?.(event, {
       evidenceCount: watchdogEvidence ? 1 : 0,

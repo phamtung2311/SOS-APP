@@ -22,22 +22,36 @@ export function createSafeZonesRouter({ repos, realtime }) {
       const radiusKm = Number(body.radiusKm);
       const maxOutsideMinutes =
         body.maxOutsideMinutes !== undefined ? Number(body.maxOutsideMinutes) : 0;
-      if (!targetUid || !encryptedZone || !zoneName || !Number.isFinite(radiusKm) || radiusKm <= 0) {
-        return next(httpError(400, 'BAD_REQUEST', 'targetUid, zoneName, encryptedZone and positive radiusKm are required'));
+      if (!targetUid || !encryptedZone || !zoneName || !Number.isFinite(radiusKm) || radiusKm <= 0 || radiusKm > 50) {
+        return next(httpError(400, 'BAD_REQUEST', 'targetUid, zoneName, encryptedZone and radiusKm in (0, 50] are required'));
+      }
+      const zoneType = String(body.zoneType ?? 'custom').trim() || 'custom';
+      if (!['home', 'school', 'tutoring', 'relative', 'hospital', 'custom'].includes(zoneType)) {
+        return next(httpError(400, 'BAD_REQUEST', 'Invalid zoneType'));
       }
       if (!Number.isFinite(maxOutsideMinutes) || maxOutsideMinutes < 0 || maxOutsideMinutes > 1440) {
         return next(httpError(400, 'BAD_REQUEST', 'maxOutsideMinutes must be between 0 and 1440'));
       }
-      if (req.uid !== targetUid && !(await repos.users.isCircleMember(req.uid, targetUid))) {
-        return next(httpError(403, 'FORBIDDEN', 'Target is not in your circle'));
+      // Chỉ phụ huynh trong cùng gia đình mới tạo vùng an toàn (trigger
+      // RBAC ở CSDL chặn thêm một lớp). Tự tạo vùng cho chính mình cũng
+      // phải là phụ huynh của một gia đình.
+      const shared = await repos.families.sharedMemberships(req.uid, targetUid);
+      const parentShared = shared.find((m) => m.myRole === 'parent'
+        && (!body.familyId || m.familyId === String(body.familyId).trim()));
+      if (!parentShared) {
+        return next(httpError(403, 'FORBIDDEN',
+          'Only a parent in the same family can create a safe zone'));
       }
       const zone = await repos.safeZones.upsert({
         zoneId: String(body.zoneId ?? `zone_${crypto.randomUUID()}`),
+        familyId: parentShared.familyId,
         guardianUid: req.uid,
         targetUid,
         zoneName,
-        zoneType: String(body.zoneType ?? 'custom').trim() || 'custom',
+        zoneType,
         encryptedZone,
+        recipientKeys: (body.recipientKeys && typeof body.recipientKeys === 'object')
+          ? body.recipientKeys : {},
         radiusKm,
         cooldownMinutes: body.cooldownMinutes != null ? Number(body.cooldownMinutes) : 5,
         maxOutsideMinutes: Math.round(maxOutsideMinutes),

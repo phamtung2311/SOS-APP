@@ -10,8 +10,6 @@ import { errorHandler, httpError } from './middleware/errorHandler.js';
 import { createHealthRouter } from './routes/health.js';
 import { createUsersRouter } from './routes/users.js';
 import { createKeyBackupsRouter } from './routes/keyBackups.js';
-import { createPairingCodesRouter } from './routes/pairingCodes.js';
-import { createInvitationsRouter } from './routes/invitations.js';
 import { createLocationsRouter } from './routes/locations.js';
 import { createGeofenceEventsRouter } from './routes/geofenceEvents.js';
 import { createSafeZonesRouter } from './routes/safeZones.js';
@@ -24,10 +22,10 @@ import { createSecurityEventsRouter } from './routes/securityEvents.js';
 import { createAdminSocRouter } from './routes/adminSoc.js';
 import { createPublicJourneysRouter } from './routes/publicJourneys.js';
 import { createDeadManSwitchesRouter } from './routes/deadManSwitches.js';
-import { createCommunityRisksRouter } from './routes/communityRisks.js';
-import { createBuzzesRouter } from './routes/buzzes.js';
 import { createAvatarsRouter } from './routes/avatars.js';
+import { createFamiliesRouter } from './routes/families.js';
 import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
+import { createFamilyWatchdogService } from './services/familyWatchdogService.js';
 import { createFcmService } from './services/fcmService.js';
 import { createSecurityTelemetryService } from './services/securityTelemetryService.js';
 
@@ -38,13 +36,12 @@ export function createApp({
   fcmService = createFcmService(),
   telemetryService = null,
   deadManWatchdog = null,
+  familyWatchdog = null,
   authMiddleware,
   tokenVerifier,
   enableRateLimit = true,
   sosRateLimitOptions,
   guestLookupRateLimitOptions,
-  communityRiskRateLimitOptions,
-  buzzRateLimitOptions,
   avatarRateLimitOptions,
 } = {}) {
   const activeRepos = repos ?? createPostgresRepositories(db ?? createPostgresDb());
@@ -61,6 +58,9 @@ export function createApp({
       fcmService,
       telemetry: activeTelemetry,
     });
+  const activeFamilyWatchdog =
+    familyWatchdog ??
+    createFamilyWatchdogService({ repos: activeRepos, realtime, fcmService });
 
   const app = express();
   app.disable('x-powered-by');
@@ -112,12 +112,16 @@ export function createApp({
     }),
   );
   api.use('/key-backups', createKeyBackupsRouter({ repos: activeRepos, telemetry: activeTelemetry }));
-  api.use(
-    '/pairing-codes',
-    createPairingCodesRouter({ repos: activeRepos, realtime, telemetry: activeTelemetry }),
-  );
-  api.use('/invitations', createInvitationsRouter({ repos: activeRepos, realtime }));
-  api.use('/locations', createLocationsRouter({ repos: activeRepos, realtime }));
+  // Mô hình bạn bè V1 đã bỏ hẳn ở Schema Gia đình V2: endpoint cũ trả 410
+  // rõ ràng thay vì 404 để client cũ biết đường chuyển sang /families.
+  const removedFamilyModel = (req, res, next) =>
+    next(httpError(410, 'REMOVED_FAMILY_MODEL',
+      'This friend-model endpoint was removed; use the family APIs under /api/families'));
+  api.use('/pairing-codes', removedFamilyModel);
+  api.use('/invitations', removedFamilyModel);
+  api.use('/buzzes', removedFamilyModel);
+  api.use('/community-risks', removedFamilyModel);
+  api.use('/locations', createLocationsRouter({ repos: activeRepos, realtime, familyWatchdog: activeFamilyWatchdog }));
   api.use('/geofence-events', createGeofenceEventsRouter({ repos: activeRepos, realtime, fcmService }));
   api.use('/geofences/zones', createSafeZonesRouter({ repos: activeRepos, realtime }));
   api.use(
@@ -133,15 +137,8 @@ export function createApp({
   );
   api.use('/journeys', createJourneysRouter({ repos: activeRepos, realtime }));
   api.use(
-    '/buzzes',
-    createBuzzesRouter({
-      repos: activeRepos,
-      realtime,
-      fcmService,
-      telemetry: activeTelemetry,
-      enableRateLimit,
-      buzzRateLimitOptions,
-    }),
+    '/families',
+    createFamiliesRouter({ repos: activeRepos, realtime, fcmService }),
   );
   api.use('/chats', createChatsRouter({ repos: activeRepos, realtime }));
   api.use('/calls', createCallsRouter({ repos: activeRepos, realtime }));
@@ -151,16 +148,6 @@ export function createApp({
     createDeadManSwitchesRouter({
       repos: activeRepos,
       watchdog: activeWatchdog,
-    }),
-  );
-  api.use(
-    '/community-risks',
-    createCommunityRisksRouter({
-      repos: activeRepos,
-      realtime,
-      telemetry: activeTelemetry,
-      enableRateLimit,
-      communityRiskRateLimitOptions,
     }),
   );
   api.use(
@@ -182,6 +169,7 @@ export function createApp({
 
   app.use('/api', api);
   app.use(errorHandler);
+  app.locals.familyWatchdog = activeFamilyWatchdog;
 
   return app;
 }

@@ -4,6 +4,7 @@ import { httpError } from '../middleware/errorHandler.js';
 import { createSosAbuseGuard, createSosRateLimit } from '../middleware/rateLimit.js';
 import { buildPublicGuestJourneyResponse } from '../services/guestJourneyPayload.js';
 import { createFcmService } from '../services/fcmService.js';
+import { createFamilyAlert } from '../services/familyAlerts.js';
 import {
   EVIDENCE_EVENT_TYPES,
   GENESIS_PREV_HASH,
@@ -272,7 +273,7 @@ export function createSosEventsRouter({
       const event = await repos.sosEvents.getById(req.params.sosId);
       if (!event) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
       const allowed = await repos.users.isCircleMember(event.senderUid, req.uid);
-      if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in sender family circle'));
+      if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in the SOS family'));
       const responders = (await repos.sosEvents.listResponders?.(event.sosId)) ?? [];
       res.json({ event: { ...event, responders }, responders });
     } catch (err) {
@@ -314,8 +315,16 @@ export function createSosEventsRouter({
         });
       }
 
+      const familyId = await repos.families?.resolveFamilyId?.(
+        req.uid, body.familyId ? String(body.familyId).trim() : null,
+      );
+      if (repos.families && !familyId) {
+        return next(httpError(409, 'FAMILY_REQUIRED',
+          'Create or join a family before sending SOS'));
+      }
       const event = await repos.sosEvents.create({
         sosId,
+        familyId,
         senderUid: req.uid,
         senderName: String(body.senderName ?? 'Thành viên'),
         senderEmail: body.senderEmail ?? req.email ?? null,
@@ -349,6 +358,21 @@ export function createSosEventsRouter({
 
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', event);
+      // Cảnh báo SOS vào trung tâm cảnh báo gia đình (family_alerts).
+      if (familyId && repos.families?.createAlert) {
+        await createFamilyAlert({
+          repos, realtime, fcmService,
+          familyId,
+          childUid: req.uid,
+          type: 'sos_emergency',
+          title: 'SOS khẩn cấp',
+          body: `${event.senderName ?? 'Thành viên'} vừa phát SOS khẩn cấp.`,
+          metadata: { sosId: event.sosId, triggerSource: event.triggerSource },
+          recipientUids: members,
+          // Push SOS chuyên dụng gửi riêng bên dưới, tránh 2 push trùng.
+          skipFcm: true,
+        }).catch(() => null);
+      }
       telemetry?.emitSosAlert?.(event, {
         evidenceCount: initialEvidenceEntry ? 1 : 0,
         evidenceChainStatus: initialEvidenceEntry ? 'signed' : 'unsigned',
@@ -442,7 +466,7 @@ export function createSosEventsRouter({
     }
   });
 
-  // "Tôi đang tới": thành viên cùng vòng xác nhận đang tới hỗ trợ SOS active.
+  // "Tôi đang tới": thành viên cùng gia đình của SOS xác nhận đang tới hỗ trợ.
   router.post('/:sosId/ack', async (req, res, next) => {
     try {
       const existing = await repos.sosEvents.getById(req.params.sosId);
@@ -450,13 +474,18 @@ export function createSosEventsRouter({
       if (existing.senderUid === req.uid) {
         return next(httpError(400, 'BAD_REQUEST', 'SOS sender cannot ack their own SOS'));
       }
-      const allowed = await repos.users.isCircleMember(existing.senderUid, req.uid);
-      if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in sender family circle'));
+      const ackMember = existing.familyId
+        ? await repos.families.getMember(existing.familyId, req.uid)
+        : null;
+      const allowed = ackMember
+        ?? (await repos.users.isCircleMember(existing.senderUid, req.uid));
+      if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in the SOS family'));
       if (existing.status !== 'active') {
         return next(httpError(409, 'SOS_NOT_ACTIVE', 'SOS is no longer active'));
       }
       const profile = await repos.users.getByUid(req.uid).catch(() => null);
       const responder = await repos.sosEvents.ackResponder(existing.sosId, {
+        familyId: existing.familyId,
         responderUid: req.uid,
         responderName: String(req.body?.responderName ?? profile?.displayName ?? req.user?.name ?? 'Thành viên'),
       });
@@ -472,7 +501,7 @@ export function createSosEventsRouter({
         const tokens = (Array.isArray(tokenRows) ? tokenRows : [])
           .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))
           .filter((t) => typeof t === 'string' && t.trim().length > 0);
-        await fcmService?.sendBuzzNotification?.({
+        await fcmService?.sendFamilyAlertNotification?.({
           tokens,
           title: 'Có người đang tới hỗ trợ',
           body: `${responder.responderName ?? 'Thành viên'} đang tới chỗ bạn`,
@@ -636,7 +665,7 @@ export function createSosEventsRouter({
       if (!existing) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
       const allowed = await repos.users.isCircleMember(existing.senderUid, req.uid);
       if (!allowed) {
-        return next(httpError(403, 'FORBIDDEN', 'Not in sender family circle'));
+        return next(httpError(403, 'FORBIDDEN', 'Not in the SOS family'));
       }
       const entries = await repos.evidenceLedger.listBySosId(existing.sosId);
       const verification = verifyEvidenceChain(entries);

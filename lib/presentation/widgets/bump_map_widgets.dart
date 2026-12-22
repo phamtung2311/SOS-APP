@@ -1,11 +1,12 @@
 import 'dart:ui';
+
 import 'package:sos_safe_family/core/backend_config.dart';
 
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 
-/// Ngôn ngữ thiết kế "bạn bè trên bản đồ" v2 (lấy cảm hứng bố cục từ các
+/// Ngôn ngữ thiết kế "gia đình trên bản đồ" v2 (lấy cảm hứng bố cục từ các
 /// ứng dụng chia sẻ vị trí xã hội như Bump — không sao chép tài sản hay
 /// nhận diện của ứng dụng đó):
 ///
@@ -97,59 +98,59 @@ class BumpAvatar extends StatelessWidget {
     return Opacity(
       opacity: member.isGhost ? 0.45 : 1,
       child: Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: member.avatarColor,
-            border: Border.all(color: ringColor ?? Colors.white, width: 3),
-            boxShadow: [
-              BoxShadow(
-                color: member.avatarColor.withValues(alpha: 0.45),
-                blurRadius: 14,
-                offset: const Offset(0, 5),
-              ),
-            ],
-          ),
-          child: ClipOval(
-            child: (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                ? Image.network(
-                    BackendConfig.resolvePhotoUrl(member.photoUrl!),
-                    fit: BoxFit.cover,
-                    // Đang tải ảnh: giữ chữ cái trên màu riêng, ảnh về thì
-                    // hiện dần; tải lỗi cũng quay về chữ cái.
-                    loadingBuilder: (_, child, progress) =>
-                        progress == null ? child : _initial(),
-                    frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
-                        wasSynchronouslyLoaded || frame != null
-                        ? child
-                        : _initial(),
-                    errorBuilder: (_, _, _) => _initial(),
-                  )
-                : _initial(),
-          ),
-        ),
-        if (showStatusDot)
-          Positioned(
-            right: -1,
-            bottom: -1,
-            child: Container(
-              width: dot,
-              height: dot,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: member.isGhost
-                    ? const Color(0xFF8A93A3)
-                    : member.isSharing
-                    ? BumpStyle.live
-                    : const Color(0xFFC3CAD4),
-                border: Border.all(color: Colors.white, width: 2.5),
-              ),
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: member.avatarColor,
+              border: Border.all(color: ringColor ?? Colors.white, width: 3),
+              boxShadow: [
+                BoxShadow(
+                  color: member.avatarColor.withValues(alpha: 0.45),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: ClipOval(
+              child: (member.photoUrl != null && member.photoUrl!.isNotEmpty)
+                  ? Image.network(
+                      BackendConfig.resolvePhotoUrl(member.photoUrl!),
+                      fit: BoxFit.cover,
+                      // Đang tải ảnh: giữ chữ cái trên màu riêng, ảnh về thì
+                      // hiện dần; tải lỗi cũng quay về chữ cái.
+                      loadingBuilder: (_, child, progress) =>
+                          progress == null ? child : _initial(),
+                      frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
+                          wasSynchronouslyLoaded || frame != null
+                          ? child
+                          : _initial(),
+                      errorBuilder: (_, _, _) => _initial(),
+                    )
+                  : _initial(),
             ),
           ),
+          if (showStatusDot)
+            Positioned(
+              right: -1,
+              bottom: -1,
+              child: Container(
+                width: dot,
+                height: dot,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: member.isGhost
+                      ? const Color(0xFF8A93A3)
+                      : member.isSharing
+                      ? BumpStyle.live
+                      : const Color(0xFFC3CAD4),
+                  border: Border.all(color: Colors.white, width: 2.5),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -299,7 +300,12 @@ class _PinTailPainter extends CustomPainter {
 /// Ghim vị trí của chính người dùng: vòng sóng xanh + ảnh đại diện thật
 /// nếu có, không thì avatar đen biểu tượng người.
 class BumpOwnMarker extends StatelessWidget {
-  const BumpOwnMarker({super.key, this.photoUrl, this.initial, this.isGhost = false});
+  const BumpOwnMarker({
+    super.key,
+    this.photoUrl,
+    this.initial,
+    this.isGhost = false,
+  });
 
   final String? photoUrl;
   final String? initial;
@@ -491,6 +497,19 @@ class BumpNearbyCarousel extends StatelessWidget {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (member.familyRoleLabel != null) ...[
+                            Text(
+                              member.familyRoleLabel!,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: selected
+                                    ? Colors.white70
+                                    : const Color(0xFF059669),
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                          ],
                           if (distance != null) ...[
                             Icon(
                               Icons.near_me_rounded,
@@ -562,7 +581,6 @@ class BumpMemberCard extends StatelessWidget {
     required this.onDirection,
     required this.onChat,
     required this.onDetail,
-    this.onBuzz,
     this.distanceMeters,
   });
 
@@ -572,7 +590,6 @@ class BumpMemberCard extends StatelessWidget {
   final VoidCallback onDirection;
   final VoidCallback onChat;
   final VoidCallback onDetail;
-  final VoidCallback? onBuzz;
 
   static const Key cardKey = Key('bump_member_card');
 
@@ -616,7 +633,10 @@ class BumpMemberCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${member.relationLabel} • $_distanceLabel',
+                        member.familyRoleLabel != null &&
+                                member.familyRoleLabel != member.relationLabel
+                            ? '${member.relationLabel} · ${member.familyRoleLabel} • $_distanceLabel'
+                            : '${member.relationLabel} • $_distanceLabel',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -731,27 +751,6 @@ class BumpMemberCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (onBuzz != null) ...[
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: onBuzz,
-                    icon: const Icon(Icons.vibration_rounded, size: 18),
-                    label: const Text('Buzz'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFFFFC531),
-                      foregroundColor: BumpStyle.ink,
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      textStyle: const TextStyle(
-                        fontFamily: 'AppSans',
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
-                      ),
-                    ),
-                  ),
-                ],
                 const SizedBox(width: 8),
                 IconButton.filledTonal(
                   onPressed: onDetail,

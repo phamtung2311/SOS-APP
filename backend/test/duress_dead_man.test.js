@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
 import { createSecurityTelemetryService } from '../src/services/securityTelemetryService.js';
 import { createDeadManWatchdogService } from '../src/services/deadManWatchdogService.js';
@@ -48,6 +49,7 @@ test('Dead Man Switch rejects plaintext lat/lng/pin/notePlaintext with 400 ZERO_
 
 test('Dead Man Switch full lifecycle: arm -> active -> heartbeat -> extend -> checkin & cancel (owner-only)', async () => {
   const repos = createMemoryRepositories();
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
   const app = createApp({
     repos,
     tokenVerifier: makeFakeVerifier(),
@@ -165,7 +167,7 @@ test('Server Watchdog (processExpiredTimers) triggers Zero-Knowledge SOS idempot
     email: 'bob@family.vn',
     displayName: 'Bob Tran',
   });
-  await repos.users.addCircleMember('alice_uid', 'bob_uid');
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
   await repos.users.saveFcmToken('bob_uid', 'fcm-bob-token');
 
   // Create armed timer that expires 5 seconds in the past (simulating dead battery/offline phone)
@@ -219,6 +221,7 @@ test('Server Watchdog (processExpiredTimers) triggers Zero-Knowledge SOS idempot
 
 test('Duress fake cancel & POST /api/sos-events triggerSource=duress_pin emit DURESS_SOS CRITICAL and appear in Admin SOC metadata', async () => {
   const repos = createMemoryRepositories();
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
   const socEmits = [];
   const fakeRealtime = {
     emitToSoc(event, payload) {
@@ -304,6 +307,7 @@ test('postgresRepositories.deadManSwitches executes parameterized SQL safely', a
         return [
           {
             id: 'dms-pg-1',
+            family_id: 'fam-pg-1',
             user_id: 'alice_uid',
             status: 'armed',
             duration_sec: 900,
@@ -329,6 +333,7 @@ test('postgresRepositories.deadManSwitches executes parameterized SQL safely', a
   const pgRepos = createPostgresRepositories(fakeDb);
   const created = await pgRepos.deadManSwitches.create({
     id: 'dms-pg-1',
+    familyId: 'fam-pg-1',
     userId: 'alice_uid',
     durationSec: 900,
     expiresAt: new Date(Date.now() + 900000).toISOString(),
@@ -343,5 +348,5 @@ test('postgresRepositories.deadManSwitches executes parameterized SQL safely', a
   await pgRepos.deadManSwitches.claimAndTrigger('dms-pg-1', 'sos-pg-1');
 
   assert.ok(queries.some((q) => q.sql.includes('INSERT INTO dead_man_switches')));
-  assert.ok(queries.some((q) => q.sql.includes("WHERE id = $2 AND status = 'armed'")));
+  assert.ok(queries.some((q) => q.sql.includes("WHERE id = $1 AND status = 'armed'")));
 });

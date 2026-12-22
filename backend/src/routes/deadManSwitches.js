@@ -92,9 +92,17 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
           ? body.recipientKeys
           : {};
 
+      const familyId = await repos.families.resolveFamilyId(
+        req.uid, body.familyId ? String(body.familyId).trim() : null,
+      );
+      if (!familyId) {
+        return next(httpError(409, 'FAMILY_REQUIRED',
+          'Create or join a family before arming a dead man switch'));
+      }
       const expiresAt = new Date(Date.now() + durationSec * 1000).toISOString();
       const timer = await repos.deadManSwitches.create({
         id: String(body.id ?? `dms_${crypto.randomUUID()}`).trim(),
+        familyId,
         userId: req.uid,
         durationSec,
         gracePeriodSec,

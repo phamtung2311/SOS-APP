@@ -47,7 +47,7 @@ class AppConstants {
   // ---- Navigation tabs (4 tabs + center SOS button) ----
   static const List<String> navTabs = [
     'Tin nhắn',
-    'Danh bạ',
+    'Gia đình',
     'Bản đồ',
     'Cá nhân',
   ];

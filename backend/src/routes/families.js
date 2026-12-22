@@ -1,0 +1,603 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { httpError } from '../middleware/errorHandler.js';
+import { createFamilyAlert } from '../services/familyAlerts.js';
+
+const ROLES = new Set(['parent', 'child']);
+const REPEATS = new Set(['none', 'daily', 'weekly']);
+const TASK_STATUSES = new Set(['pending', 'done', 'confirmed', 'overdue']);
+const INVITE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Gia đình (Schema V2): tạo nhà, mời bằng mã 6 số (CSDL lưu hash), quản lý
+ * thành viên/vai trò, nhóm chat gia đình, cảnh báo, ngưỡng mất tín hiệu và
+ * việc nhà (occurrence + reminder). Phụ huynh (parent) quản trị; con (child)
+ * nhận việc/cảnh báo. Ngoài gia đình bị 403 ở mọi endpoint theo familyId.
+ */
+export function createFamiliesRouter({ repos, realtime = null, fcmService = null } = {}) {
+  const router = Router();
+
+  const badRequest = (msg) => httpError(400, 'BAD_REQUEST', msg);
+
+  function parseRelation(value) {
+    if (value === undefined || value === null) return null;
+    const relation = String(value).trim();
+    if (!relation || relation.length > 64) throw badRequest('relation must be 1-64 characters');
+    return relation;
+  }
+
+  function parseRole(value, { required = true } = {}) {
+    if (value === undefined || value === null) {
+      if (required) throw badRequest("role must be 'parent' or 'child'");
+      return null;
+    }
+    const role = String(value).trim();
+    if (!ROLES.has(role)) throw badRequest("role must be 'parent' or 'child'");
+    return role;
+  }
+
+  function parseOptionalTime(value, field) {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) throw badRequest(`${field} must be a valid ISO timestamp`);
+    return d.toISOString();
+  }
+
+  async function requireFamily(familyId, uid) {
+    const family = await repos.families.getFamily(familyId, uid);
+    if (!family) throw httpError(404, 'NOT_FOUND', 'Family not found');
+    return family;
+  }
+
+  async function requireMember(familyId, uid) {
+    const family = await requireFamily(familyId, uid);
+    const me = family.members.find((m) => m.uid === uid);
+    if (!me) throw httpError(403, 'FORBIDDEN', 'Not a member of this family');
+    return { family, me };
+  }
+
+  async function requireParent(familyId, uid) {
+    const { family, me } = await requireMember(familyId, uid);
+    if (me.role !== 'parent') {
+      throw httpError(403, 'FORBIDDEN', 'Only a parent can do this');
+    }
+    return { family, me };
+  }
+
+  // Nạp tên/email từ token nếu hồ sơ chưa đồng bộ, để danh sách thành viên
+  // không hiện placeholder 'Người dùng' ngay sau khi tạo/tham gia nhà.
+  async function ensureOwnProfile(req) {
+    try {
+      const existing = await repos.users.getByUid(req.uid);
+      const needsName = !existing?.displayName || existing.displayName === 'Người dùng';
+      const needsEmail = !existing?.email;
+      if ((needsName && req.user?.name) || (needsEmail && req.email)) {
+        await repos.users.upsertProfile(req.uid, {
+          displayName: needsName ? req.user?.name : undefined,
+          email: needsEmail ? req.email : undefined,
+        });
+      }
+    } catch {
+      // Không chặn luồng gia đình vì đồng bộ hồ sơ.
+    }
+  }
+
+  async function emitFamilyUpdated(familyId, extraUids = []) {
+    const family = await repos.families.getFamily(familyId).catch(() => null);
+    const uids = new Set([...(family?.members.map((m) => m.uid) ?? []), ...extraUids]);
+    realtime?.emitToUsers([...uids], 'family:updated', { family });
+    return family;
+  }
+
+  // --- Tạo / liệt kê gia đình ---
+  router.post('/', async (req, res, next) => {
+    try {
+      const name = String(req.body?.name ?? '').trim();
+      if (!name || name.length > 160) {
+        return next(badRequest('name is required (max 160 characters)'));
+      }
+      const relation = parseRelation(req.body?.relation);
+      await ensureOwnProfile(req);
+      const family = await repos.families.createFamily({
+        id: `fam_${crypto.randomUUID()}`,
+        name,
+        createdBy: req.uid,
+        relation,
+      });
+      realtime?.emitToUsers([req.uid], 'family:updated', { family });
+      res.status(201).json({ family });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/me', async (req, res, next) => {
+    try {
+      const families = await repos.families.listForUser(req.uid);
+      res.json({ families });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Tham gia bằng mã mời 6 số (dùng 1 lần, TTL 10 phút).
+  router.post('/join', async (req, res, next) => {
+    try {
+      const code = String(req.body?.code ?? '').trim();
+      if (!/^\d{6}$/.test(code)) return next(badRequest('code must be a 6-digit string'));
+      const invite = await repos.families.getInviteCode(code);
+      if (!invite) return next(httpError(404, 'INVITE_NOT_FOUND', 'Invite code not found'));
+      if (invite.status !== 'active') {
+        return next(httpError(409, 'INVITE_USED', 'Invite code already used or revoked'));
+      }
+      if (Date.now() >= new Date(invite.expiresAt).getTime()) {
+        return next(httpError(400, 'INVITE_EXPIRED', 'Invite code has expired'));
+      }
+      const already = await repos.families.getMember(invite.familyId, req.uid);
+      if (already) {
+        return next(httpError(409, 'ALREADY_MEMBER', 'Already a member of this family'));
+      }
+      await ensureOwnProfile(req);
+      const consumed = await repos.families.consumeInviteCode(code, req.uid);
+      if (!consumed) {
+        return next(httpError(409, 'INVITE_USED', 'Invite code already used or revoked'));
+      }
+      const member = await repos.families.addMember({
+        familyId: invite.familyId,
+        uid: req.uid,
+        role: invite.role,
+        relation: invite.relation,
+      });
+      if (!member || member.conflict) {
+        return next(httpError(409, 'ALREADY_MEMBER', 'Already a member of this family'));
+      }
+      const family = await repos.families.getFamily(invite.familyId, req.uid);
+      await emitFamilyUpdated(invite.familyId);
+      res.json({ family });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:familyId', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      res.json({ family });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Mã mời ---
+  router.post('/:familyId/invite-codes', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const role = parseRole(req.body?.role);
+      const relation = parseRelation(req.body?.relation);
+      const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+      let invite = null;
+      for (let attempt = 0; attempt < 20 && !invite; attempt += 1) {
+        const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+        invite = await repos.families.createInviteCode({
+          code,
+          familyId: family.id,
+          role,
+          relation,
+          createdBy: req.uid,
+          expiresAt,
+        });
+      }
+      if (!invite) return next(httpError(500, 'INTERNAL_ERROR', 'Could not generate invite code'));
+      res.status(201).json({
+        code: invite.code,
+        expiresAt: invite.expiresAt,
+        role: invite.role,
+        relation: invite.relation,
+        familyId: family.id,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Thành viên ---
+  router.post('/:familyId/members', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const uid = String(req.body?.uid ?? '').trim();
+      if (!uid) return next(badRequest('uid is required'));
+      const role = parseRole(req.body?.role ?? 'child');
+      const relation = parseRelation(req.body?.relation);
+      const member = await repos.families.addMember({ familyId: family.id, uid, role, relation });
+      if (!member) return next(httpError(404, 'NOT_FOUND', 'Family not found'));
+      if (member.conflict) {
+        return next(httpError(409, 'ALREADY_MEMBER', 'Already a member of this family'));
+      }
+      await emitFamilyUpdated(family.id);
+      res.status(201).json({ member });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/:familyId/members/:uid', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const targetUid = String(req.params.uid ?? '').trim();
+      const target = family.members.find((m) => m.uid === targetUid);
+      if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
+      const role = req.body?.role === undefined ? undefined : parseRole(req.body.role);
+      const relation =
+        req.body?.relation === undefined ? undefined : parseRelation(req.body.relation);
+      if (role === undefined && relation === undefined) {
+        return next(badRequest('role or relation is required'));
+      }
+      if (target.role === 'parent' && role === 'child') {
+        const parents = family.members.filter((m) => m.role === 'parent');
+        if (parents.length <= 1) {
+          return next(
+            httpError(409, 'LAST_PARENT', 'Cannot demote the last parent of the family'),
+          );
+        }
+      }
+      const member = await repos.families.updateMember(family.id, targetUid, { role, relation });
+      await emitFamilyUpdated(family.id);
+      res.json({ member });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/:familyId/members/:uid', async (req, res, next) => {
+    try {
+      const familyId = req.params.familyId;
+      const rawTarget = String(req.params.uid ?? '').trim();
+      const isSelfLeave = rawTarget === 'me' || rawTarget === req.uid;
+      const targetUid = isSelfLeave ? req.uid : rawTarget;
+
+      let family;
+      if (isSelfLeave) {
+        ({ family } = await requireMember(familyId, req.uid));
+      } else {
+        ({ family } = await requireParent(familyId, req.uid));
+      }
+      const target = family.members.find((m) => m.uid === targetUid);
+      if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
+
+      // Phụ huynh cuối cùng không được rời/bị xóa khi nhà còn thành viên khác;
+      // thành viên duy nhất rời thì gia đình bị xóa theo.
+      if (target.role === 'parent' && family.members.length > 1) {
+        const parents = family.members.filter((m) => m.role === 'parent');
+        if (parents.length <= 1) {
+          return next(
+            httpError(409, 'LAST_PARENT', 'The last parent cannot leave while members remain'),
+          );
+        }
+      }
+      const result = await repos.families.removeMember(familyId, targetUid);
+      if (result?.forbidden) {
+        return next(httpError(403, 'GUARDIAN_LOCKED',
+          'Cannot remove a guardian-locked member before the guardian unlocks'));
+      }
+      await emitFamilyUpdated(familyId, family.members.map((m) => m.uid));
+      res.json({ ok: true, removedUid: targetUid, familyDeleted: Boolean(result?.familyDeleted) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Ngưỡng mất tín hiệu theo con ---
+  router.put('/:familyId/members/:uid/signal-settings', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const targetUid = String(req.params.uid ?? '').trim();
+      const target = family.members.find((m) => m.uid === targetUid);
+      if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
+      if (target.role !== 'child') {
+        return next(badRequest('Signal settings only apply to a child member'));
+      }
+      const threshold = Number(req.body?.thresholdMinutes);
+      if (
+        !Number.isInteger(threshold) ||
+        !(threshold === 0 || (threshold >= 5 && threshold <= 1440))
+      ) {
+        return next(badRequest('thresholdMinutes must be 0 (off) or between 5 and 1440'));
+      }
+      const member = await repos.families.setSignalSettings(family.id, targetUid, threshold);
+      res.json({
+        signalSettings: { familyId: family.id, uid: targetUid, thresholdMinutes: threshold },
+        member,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Cảnh báo ---
+  router.get('/:familyId/alerts', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const alerts = await repos.families.listAlerts(family.id, {
+        limit: Number(req.query.limit ?? 50),
+      });
+      res.json({ alerts });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:familyId/alerts/:alertId/read', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const alert = await repos.families.markAlertRead(family.id, req.params.alertId, req.uid);
+      if (!alert) return next(httpError(404, 'NOT_FOUND', 'Alert not found'));
+      res.json({ alert });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Việc nhà ---
+  function parseTaskFields(body, { partial = false } = {}) {
+    const out = {};
+    if (!partial || body.title !== undefined) {
+      const title = String(body.title ?? '').trim();
+      if (!title || title.length > 200) throw badRequest('title is required (max 200 characters)');
+      out.title = title;
+    }
+    if (body.description !== undefined) {
+      const description = String(body.description ?? '');
+      if (description.length > 1000) throw badRequest('description must be at most 1000 characters');
+      out.description = description;
+    } else if (!partial) {
+      out.description = '';
+    }
+    const remindAt = parseOptionalTime(body.remindAt, 'remindAt');
+    if (remindAt !== undefined) out.remindAt = remindAt;
+    else if (!partial) out.remindAt = null;
+    const dueAt = parseOptionalTime(body.dueAt, 'dueAt');
+    if (dueAt !== undefined) out.dueAt = dueAt;
+    else if (!partial) out.dueAt = null;
+    if (body.category !== undefined) {
+      const category = String(body.category).trim();
+      if (!['meal', 'chore', 'study', 'medicine', 'sleep', 'errand', 'other'].includes(category)) {
+        throw badRequest('Invalid task category');
+      }
+      out.category = category;
+    } else if (!partial) {
+      out.category = 'chore';
+    }
+    if (body.repeat !== undefined) {
+      const repeat = String(body.repeat).trim();
+      if (!REPEATS.has(repeat)) throw badRequest("repeat must be 'none', 'daily' or 'weekly'");
+      out.repeat = repeat;
+    } else if (!partial) {
+      out.repeat = 'none';
+    }
+    if (out.remindAt && out.dueAt && out.remindAt > out.dueAt) {
+      throw badRequest('remindAt must not be after dueAt');
+    }
+    return out;
+  }
+
+  const spawnNextOccurrence = (task) => repos.families.spawnNextOccurrence(task);
+
+  router.post('/:familyId/tasks', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const assigneeUid = String(req.body?.assigneeUid ?? '').trim();
+      const assignee = family.members.find((m) => m.uid === assigneeUid);
+      if (!assignee) return next(httpError(404, 'NOT_FOUND', 'Assignee is not a family member'));
+      if (assignee.role !== 'child') {
+        return next(badRequest('Tasks can only be assigned to a child member'));
+      }
+      const fields = parseTaskFields(req.body ?? {});
+      const task = await repos.families.createTask({
+        id: `ftask_${crypto.randomUUID()}`,
+        familyId: family.id,
+        createdBy: req.uid,
+        assigneeUid,
+        ...fields,
+      });
+      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', { task });
+      res.status(201).json({ task });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:familyId/tasks', async (req, res, next) => {
+    try {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      let tasks = await repos.families.listTasks(family.id);
+      if (me.role === 'child') tasks = tasks.filter((t) => t.assigneeUid === req.uid);
+      const status = req.query.status ? String(req.query.status).trim() : null;
+      if (status) {
+        if (!TASK_STATUSES.has(status)) return next(badRequest('Invalid status filter'));
+        tasks = tasks.filter((t) => t.status === status);
+      }
+      const date = req.query.date ? String(req.query.date).trim() : null;
+      if (date) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return next(badRequest('date must be YYYY-MM-DD'));
+        tasks = tasks.filter((t) => (t.dueAt ?? t.remindAt ?? '').startsWith(date));
+      }
+      if (req.query.assigneeUid) {
+        tasks = tasks.filter((t) => t.assigneeUid === String(req.query.assigneeUid).trim());
+      }
+      res.json({ tasks });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/:familyId/tasks/:taskId', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const task = await repos.families.getTask(family.id, req.params.taskId);
+      if (!task) return next(httpError(404, 'NOT_FOUND', 'Task not found'));
+      if (task.status === 'done' || task.status === 'confirmed') {
+        return next(httpError(409, 'TASK_CLOSED', 'Cannot edit a done/confirmed task'));
+      }
+      const patch = parseTaskFields(req.body ?? {}, { partial: true });
+      if (req.body?.assigneeUid !== undefined) {
+        const assigneeUid = String(req.body.assigneeUid).trim();
+        const assignee = family.members.find((m) => m.uid === assigneeUid);
+        if (!assignee || assignee.role !== 'child') {
+          return next(badRequest('Tasks can only be assigned to a child member'));
+        }
+        patch.assigneeUid = assigneeUid;
+      }
+      // Đổi giờ nhắc sang tương lai -> cho phép nhắc lại; gia hạn việc quá hạn
+      // -> về pending và cho phép báo quá hạn lại ở kỳ hạn mới.
+      if (patch.remindAt && new Date(patch.remindAt).getTime() > Date.now()) {
+        patch.remindedAt = null;
+      }
+      if (task.status === 'overdue' && patch.dueAt && new Date(patch.dueAt).getTime() > Date.now()) {
+        patch.status = 'pending';
+        patch.overdueAlertedAt = null;
+      }
+      const updated = await repos.families.updateTask(family.id, task.id, patch);
+      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', { task: updated });
+      res.json({ task: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Hủy việc = xóa (enum status theo hợp đồng không có 'cancelled').
+  router.delete('/:familyId/tasks/:taskId', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const deleted = await repos.families.deleteTask(family.id, req.params.taskId);
+      if (!deleted) return next(httpError(404, 'NOT_FOUND', 'Task not found'));
+      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', {
+        task: null,
+        deletedTaskId: req.params.taskId,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:familyId/tasks/:taskId/done', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const task = await repos.families.getTask(family.id, req.params.taskId);
+      if (!task) return next(httpError(404, 'NOT_FOUND', 'Task not found'));
+      if (task.assigneeUid !== req.uid) {
+        return next(httpError(403, 'FORBIDDEN', 'Only the assigned child can mark this task done'));
+      }
+      if (task.status !== 'pending' && task.status !== 'overdue') {
+        return next(httpError(409, 'TASK_CLOSED', 'Task is already done/confirmed'));
+      }
+      const updated = await repos.families.updateTask(family.id, task.id, {
+        status: 'done',
+        doneAt: new Date().toISOString(),
+      });
+      const nextTask = await spawnNextOccurrence(updated);
+      const child = family.members.find((m) => m.uid === req.uid);
+      const alert = await createFamilyAlert({
+        repos,
+        realtime,
+        fcmService,
+        familyId: family.id,
+        childUid: req.uid,
+        type: 'task_done',
+        title: 'Việc nhà đã hoàn thành',
+        body: `${child?.displayName ?? 'Con'} đã làm xong việc "${task.title}".`,
+        metadata: { taskId: task.id },
+        recipientUids: family.members.filter((m) => m.role === 'parent').map((m) => m.uid),
+      });
+      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', {
+        task: updated,
+        nextTask,
+        alert,
+      });
+      res.json({ task: updated, nextTask });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:familyId/tasks/:taskId/confirm', async (req, res, next) => {
+    try {
+      const { family } = await requireParent(req.params.familyId, req.uid);
+      const task = await repos.families.getTask(family.id, req.params.taskId);
+      if (!task) return next(httpError(404, 'NOT_FOUND', 'Task not found'));
+      if (task.status !== 'done') {
+        return next(httpError(409, 'TASK_NOT_DONE', 'Only a done task can be confirmed'));
+      }
+      const updated = await repos.families.updateTask(family.id, task.id, {
+        status: 'confirmed',
+        confirmedAt: new Date().toISOString(),
+        confirmedBy: req.uid,
+      });
+      const nextTask = await spawnNextOccurrence(updated);
+      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', {
+        task: updated,
+        nextTask,
+      });
+      res.json({ task: updated, nextTask });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Nhóm chat gia đình (family_chats/family_messages E2EE) ---
+  router.get('/:familyId/chat', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const chat = await repos.chats.getByFamilyId(family.id);
+      res.json({ chat });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/:familyId/chat/messages', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const chat = await repos.chats.getByFamilyId(family.id);
+      const messages = await repos.chats.listMessages(chat.chatId);
+      res.json({ chat, messages });
+    } catch (err) { next(err); }
+  });
+
+  router.post('/:familyId/chat/messages', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const body = req.body ?? {};
+      if ('plaintext' in body && body.plaintext !== null && body.plaintext !== undefined) {
+        return next(httpError(400, 'ZERO_KNOWLEDGE_VIOLATION',
+          'Plaintext message content is forbidden on server'));
+      }
+      if (!body.ciphertextBase64 || !body.nonceBase64 || !body.macBase64) {
+        return next(badRequest('ciphertextBase64, nonceBase64, and macBase64 are required'));
+      }
+      const chat = await repos.chats.getByFamilyId(family.id);
+      const message = await repos.chats.createMessage(chat.chatId, {
+        id: String(body.id ?? crypto.randomUUID()).trim(),
+        senderUid: req.uid,
+        senderName: body.senderName ?? 'Thành viên',
+        senderEmail: body.senderEmail ?? req.email ?? null,
+        senderPhotoUrl: body.senderPhotoUrl ?? null,
+        type: ['text', 'image', 'audio', 'location_pin'].includes(body.type) ? body.type : 'text',
+        ciphertextBase64: String(body.ciphertextBase64),
+        nonceBase64: String(body.nonceBase64),
+        macBase64: String(body.macBase64),
+        recipientKeys: (body.recipientKeys && typeof body.recipientKeys === 'object')
+          ? body.recipientKeys : {},
+        ephemeral: Boolean(body.ephemeral),
+        ephemeralDuration: body.ephemeralDuration != null ? Number(body.ephemeralDuration) : null,
+        ephemeralUntil: body.ephemeralUntil ?? null,
+        status: 'sent',
+        readBy: [],
+      });
+      realtime?.emitToRoom?.(`chat:${chat.chatId}`, 'chat:message', message);
+      realtime?.emitToUsers(chat.members, 'chat:message', message);
+      res.status(201).json({ chat, message });
+    } catch (err) { next(err); }
+  });
+
+  return router;
+}

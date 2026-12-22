@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math';
+
 import 'package:sos_safe_family/data/services/backend_api_client.dart';
 import 'package:sos_safe_family/data/services/realtime_socket_service.dart';
 
@@ -60,8 +62,20 @@ class FakeBackendStore {
   final Map<String, Set<String>> circleMembers = {};
   final Map<String, Map<String, dynamic>> keyBackups = {};
   final Map<String, String> fcmTokens = {};
-  final Map<String, Map<String, dynamic>> pairingCodes = {};
-  final Map<String, Map<String, dynamic>> invitations = {};
+  // --- Schema Gia đình V2 ---
+  final Map<String, Map<String, dynamic>> families = {};
+  final Map<String, Map<String, dynamic>> familyInviteCodes = {};
+  final Map<String, List<Map<String, dynamic>>> familyAlerts = {};
+  final Map<String, List<Map<String, dynamic>>> familyTasks = {};
+  final Map<String, List<Map<String, dynamic>>> sosResponders = {};
+  final Map<String, Map<String, dynamic>> ghostByUid = {};
+  final Map<String, Map<String, dynamic>> safeZones = {};
+  final Map<String, String> avatarByUid = {};
+  bool enforceFamilyForSos = false;
+  final List<String> removedApiCalls = [];
+  int _familySeq = 0;
+  int _taskSeq = 0;
+  int _alertSeq = 0;
   final Map<String, Map<String, dynamic>> locations = {};
   final List<Map<String, dynamic>> geofenceEvents = [];
   final Map<String, Map<String, dynamic>> sosEvents = {};
@@ -71,6 +85,23 @@ class FakeBackendStore {
   final Map<String, Map<String, dynamic>> calls = {};
 
   final FakeRealtimeSocketService realtime = FakeRealtimeSocketService();
+
+  Map<String, dynamic>? familyOf(String uid) {
+    for (final f in families.values) {
+      final members = f['members'] as List<Map<String, dynamic>>;
+      if (members.any((m) => m['uid'] == uid)) return f;
+    }
+    return null;
+  }
+
+  void syncCircleFromFamily(Map<String, dynamic> family) {
+    final members = (family['members'] as List<Map<String, dynamic>>)
+        .map((m) => m['uid'].toString())
+        .toList();
+    for (final uid in members) {
+      circleMembers[uid] = members.where((e) => e != uid).toSet();
+    }
+  }
 
   FakeBackendApiClient clientFor({required String uid, String? email}) {
     return FakeBackendApiClient(
@@ -100,10 +131,192 @@ class FakeBackendApiClient implements BackendApiClient {
 
   FakeRealtimeSocketService get realtime => store.realtime;
 
+  Never _removed(String method, String path) {
+    store.removedApiCalls.add('$method $path');
+    throw const BackendApiException(
+      410,
+      'Removed in family model',
+      code: 'REMOVED_FAMILY_MODEL',
+    );
+  }
+
+  bool _isRemoved(List<String> segs) =>
+      segs.length >= 2 &&
+      segs[0] == 'api' &&
+      const {
+        'buzzes',
+        'pairing-codes',
+        'invitations',
+        'community-risks',
+      }.contains(segs[1]);
+
+  Map<String, dynamic> _memberJson(Map<String, dynamic> m) {
+    final user = store.users[m['uid']] ?? const <String, dynamic>{};
+    final ghost = store.ghostByUid[m['uid']];
+    return <String, dynamic>{
+      'uid': m['uid'],
+      'displayName': user['displayName'] ?? m['displayName'] ?? 'Người thân',
+      'email': user['email'] ?? m['email'],
+      'photoUrl': store.avatarByUid[m['uid']] ?? user['photoUrl'],
+      'role': m['role'],
+      'dbRole': m['dbRole'] ?? m['role'],
+      'relation': m['relation'],
+      'guardianUid': m['guardianUid'],
+      'guardianLocked': m['guardianLocked'] ?? false,
+      'isGhost': ghost?['isGhost'] ?? false,
+      'ghostUntil': ghost?['ghostUntil'],
+      'signalThresholdMinutes': m['signalThresholdMinutes'] ?? 30,
+      'joinedAt': m['joinedAt'],
+    };
+  }
+
+  Map<String, dynamic> _familyJson(Map<String, dynamic> f) {
+    final members = f['members'] as List<Map<String, dynamic>>;
+    final me = members.where((m) => m['uid'] == actingUid).firstOrNull;
+    return <String, dynamic>{
+      'id': f['id'],
+      'name': f['name'],
+      'description': f['description'],
+      'createdBy': f['createdBy'],
+      'chatId': 'chat_${f['id']}',
+      'myRole': me?['role'],
+      'members': members.map(_memberJson).toList(),
+    };
+  }
+
+  Map<String, dynamic> _requireFamily(String familyId) {
+    final f = store.families[familyId];
+    if (f == null) {
+      throw const NotFoundException(404, 'Family not found');
+    }
+    final members = f['members'] as List<Map<String, dynamic>>;
+    if (!members.any((m) => m['uid'] == actingUid)) {
+      throw const BackendApiException(
+        403,
+        'Not a family member',
+        code: 'NOT_SAME_FAMILY',
+      );
+    }
+    return f;
+  }
+
+  bool _isParent(Map<String, dynamic> f) =>
+      (f['members'] as List<Map<String, dynamic>>).any(
+        (m) => m['uid'] == actingUid && m['role'] == 'parent',
+      );
+
+  void _requireParent(Map<String, dynamic> f) {
+    if (!_isParent(f)) {
+      throw const BackendApiException(403, 'Parent only', code: 'PARENT_ONLY');
+    }
+  }
+
+  Map<String, dynamic> _addAlert(
+    String familyId,
+    String type,
+    String title,
+    String body, {
+    String? childUid,
+  }) {
+    final alert = <String, dynamic>{
+      'id': 'alert_${++store._alertSeq}',
+      'familyId': familyId,
+      'childUid': childUid ?? actingUid,
+      'subjectUid': childUid ?? actingUid,
+      'type': type,
+      'title': title,
+      'body': body,
+      'metadata': <String, dynamic>{},
+      'createdAt': DateTime.now().toIso8601String(),
+      'readBy': <String>[],
+    };
+    store.familyAlerts.putIfAbsent(familyId, () => []).insert(0, alert);
+    store.realtime.emit('family:alert', {'alert': alert});
+    return alert;
+  }
+
+  Map<String, dynamic> _ensureFamilyChat(Map<String, dynamic> f) {
+    final chatId = 'chat_${f['id']}';
+    final members = (f['members'] as List<Map<String, dynamic>>)
+        .map((m) => m['uid'].toString())
+        .toList();
+    final chat = <String, dynamic>{
+      'chatId': chatId,
+      'familyId': f['id'],
+      'members': members,
+      'typing': null,
+    };
+    store.chats[chatId] = chat;
+    return Map<String, dynamic>.from(chat);
+  }
+
   @override
   Future<Map<String, dynamic>> get(String path) async {
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
+    if (_isRemoved(segs)) _removed('GET', path);
+    if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'families') {
+      if (segs.length == 3 && segs[2] == 'me') {
+        return {
+          'families': store.families.values
+              .where(
+                (f) => (f['members'] as List<Map<String, dynamic>>).any(
+                  (m) => m['uid'] == actingUid,
+                ),
+              )
+              .map(_familyJson)
+              .toList(),
+        };
+      }
+      if (segs.length >= 3) {
+        final f = _requireFamily(segs[2]);
+        if (segs.length == 3) return {'family': _familyJson(f)};
+        if (segs.length == 4 && segs[3] == 'alerts') {
+          return {
+            'alerts': (store.familyAlerts[segs[2]] ?? const [])
+                .map((a) => Map<String, dynamic>.from(a))
+                .toList(),
+          };
+        }
+        if (segs.length == 4 && segs[3] == 'tasks') {
+          final me = (f['members'] as List<Map<String, dynamic>>)
+              .where((m) => m['uid'] == actingUid)
+              .firstOrNull;
+          var tasks = store.familyTasks[segs[2]] ?? const [];
+          if (me?['role'] == 'child') {
+            tasks = tasks.where((t) => t['assigneeUid'] == actingUid).toList();
+          }
+          return {
+            'tasks': tasks.map((t) => Map<String, dynamic>.from(t)).toList(),
+          };
+        }
+        if (segs.length == 4 && segs[3] == 'chat') {
+          return {'chat': _ensureFamilyChat(f)};
+        }
+        if (segs.length == 5 && segs[3] == 'chat' && segs[4] == 'messages') {
+          final chatId = 'chat_${segs[2]}';
+          return {
+            'messages': (store.messages[chatId]?.values ?? const [])
+                .map((m) => Map<String, dynamic>.from(m))
+                .toList(),
+          };
+        }
+      }
+    }
+    if (path == '/api/geofences/zones') {
+      return {
+        'zones': store.safeZones.values
+            .map((z) => Map<String, dynamic>.from(z))
+            .toList(),
+      };
+    }
+    if (path == '/api/users/me/ghost') {
+      return {
+        'ghost':
+            store.ghostByUid[actingUid] ??
+            {'isGhost': false, 'ghostUntil': null},
+      };
+    }
 
     if (segs.length >= 3 && segs[0] == 'api' && segs[1] == 'users') {
       if (segs[2] == 'by-email') {
@@ -146,34 +359,6 @@ class FakeBackendApiClient implements BackendApiClient {
       };
     }
 
-    if (segs.length == 3 && segs[0] == 'api' && segs[1] == 'pairing-codes') {
-      final code = segs[2];
-      final pairing = store.pairingCodes[code];
-      if (pairing == null) {
-        throw const NotFoundException(
-          404,
-          'Pairing code not found',
-          code: 'NOT_FOUND',
-        );
-      }
-      return <String, dynamic>{'pairing': Map<String, dynamic>.from(pairing)};
-    }
-
-    if (segs.length == 2 && segs[0] == 'api' && segs[1] == 'invitations') {
-      final normEmail = actingEmail?.trim().toLowerCase();
-      final list = store.invitations.values
-          .where(
-            (i) =>
-                i['senderUid'] == actingUid ||
-                i['recipientUid'] == actingUid ||
-                (normEmail != null &&
-                    (i['toEmail']?.toString().toLowerCase() ?? '') == normEmail),
-          )
-          .map((i) => Map<String, dynamic>.from(i))
-          .toList();
-      return <String, dynamic>{'invitations': list};
-    }
-
     if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'locations') {
       if (segs.length == 3) {
         final loc = store.locations[segs[2]];
@@ -203,7 +388,10 @@ class FakeBackendApiClient implements BackendApiClient {
         if (evt == null) {
           throw const NotFoundException(404, 'SOS event not found');
         }
-        return <String, dynamic>{'event': Map<String, dynamic>.from(evt)};
+        return <String, dynamic>{
+          'event': Map<String, dynamic>.from(evt),
+          'responders': store.sosResponders[segs[2]] ?? const [],
+        };
       }
       return <String, dynamic>{
         'events': store.sosEvents.values
@@ -268,9 +456,11 @@ class FakeBackendApiClient implements BackendApiClient {
       if (segs[2] == 'outgoing') {
         final list = store.calls.values
             .where(
-              (c) =>
-                  !const <String>['ended', 'rejected', 'busy']
-                      .contains(c['status']),
+              (c) => !const <String>[
+                'ended',
+                'rejected',
+                'busy',
+              ].contains(c['status']),
             )
             .map((c) => Map<String, dynamic>.from(c))
             .toList();
@@ -286,6 +476,33 @@ class FakeBackendApiClient implements BackendApiClient {
     throw NotFoundException(404, 'Unknown GET route: $path');
   }
 
+  Map<String, dynamic> _postChatMessage(
+    String chatId,
+    Map<String, dynamic> data,
+  ) {
+    if (data['plaintext'] != null) {
+      throw const BackendApiException(
+        400,
+        'Plaintext forbidden',
+        code: 'ZERO_KNOWLEDGE_VIOLATION',
+      );
+    }
+    final msgId = (data['id'] ?? 'msg_${DateTime.now().microsecondsSinceEpoch}')
+        .toString();
+    final record = <String, dynamic>{
+      ...data,
+      'id': msgId,
+      'chatId': chatId,
+      'createdAt': data['createdAt'] ?? DateTime.now().toIso8601String(),
+    };
+    store.messages.putIfAbsent(
+      chatId,
+      () => <String, Map<String, dynamic>>{},
+    )[msgId] = record;
+    store.realtime.emit('chat:message', record);
+    return <String, dynamic>{'message': Map<String, dynamic>.from(record)};
+  }
+
   @override
   Future<Map<String, dynamic>> post(
     String path, [
@@ -294,76 +511,290 @@ class FakeBackendApiClient implements BackendApiClient {
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
     final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    if (_isRemoved(segs)) _removed('POST', path);
+    if (path == '/api/users/me/members') _removed('POST', path);
 
-    if (segs.length == 4 &&
-        segs[0] == 'api' &&
-        segs[1] == 'users' &&
-        segs[2] == 'me' &&
-        segs[3] == 'members') {
-      final memberUid = (data['memberUid'] ?? '').toString().trim();
-      if (memberUid.isNotEmpty && memberUid != actingUid) {
-        store.circleMembers.putIfAbsent(actingUid, () => <String>{}).add(memberUid);
-      }
-      return <String, dynamic>{
-        'ok': true,
-        'members': (store.circleMembers[actingUid] ?? const <String>{}).toList(),
+    // --- Gia đình V2 ---
+    if (path == '/api/families') {
+      final id = 'fam_${++store._familySeq}';
+      final user = store.users[actingUid] ?? const <String, dynamic>{};
+      final family = <String, dynamic>{
+        'id': id,
+        'name': data['name'] ?? 'Gia đình của bạn',
+        'description': data['description'],
+        'createdBy': actingUid,
+        'members': <Map<String, dynamic>>[
+          {
+            'uid': actingUid,
+            'displayName': user['displayName'] ?? 'Phụ huynh',
+            'email': user['email'] ?? actingEmail,
+            'role': 'parent',
+            'dbRole': 'head',
+            'relation': data['relation'] ?? 'Bố',
+            'signalThresholdMinutes': 30,
+            'joinedAt': DateTime.now().toIso8601String(),
+          },
+        ],
       };
+      store.families[id] = family;
+      store.syncCircleFromFamily(family);
+      return {'family': _familyJson(family)};
     }
-
-    if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'pairing-codes') {
-      if (segs.length == 4 && segs[3] == 'redeem') {
-        final code = segs[2];
-        final record = store.pairingCodes[code];
-        if (record == null) {
-          throw const NotFoundException(404, 'Pairing code not found');
-        }
-        if (record['status'] != 'active') {
-          throw const ConflictException(409, 'Pairing code not active');
-        }
-        if (record['uid'] == actingUid) {
-          throw const BackendApiException(403, 'Cannot self pair');
-        }
-        record['status'] = 'used';
-        record['usedByUid'] = actingUid;
-        record['usedAt'] = DateTime.now().toIso8601String();
-        store.addBidirectionalCircle(record['uid'].toString(), actingUid);
-        store.realtime.emit('pairing:used', record);
-        return <String, dynamic>{
-          'ok': true,
-          'pairing': Map<String, dynamic>.from(record),
+    if (path == '/api/families/join') {
+      final code = (data['code'] ?? '').toString();
+      final invite = store.familyInviteCodes[code];
+      if (invite == null) {
+        throw const NotFoundException(
+          404,
+          'Invite not found',
+          code: 'INVITE_NOT_FOUND',
+        );
+      }
+      if (invite['usedByUid'] != null) {
+        throw const ConflictException(409, 'Invite used', code: 'INVITE_USED');
+      }
+      final expires = DateTime.tryParse('${invite['expiresAt']}');
+      if (expires == null || DateTime.now().isAfter(expires)) {
+        throw const BackendApiException(
+          400,
+          'Invite expired',
+          code: 'INVITE_EXPIRED',
+        );
+      }
+      final family = store.families[invite['familyId']]!;
+      final members = family['members'] as List<Map<String, dynamic>>;
+      if (members.any((m) => m['uid'] == actingUid)) {
+        throw const ConflictException(
+          409,
+          'Already member',
+          code: 'ALREADY_MEMBER',
+        );
+      }
+      final user = store.users[actingUid] ?? const <String, dynamic>{};
+      members.add({
+        'uid': actingUid,
+        'displayName': user['displayName'] ?? 'Người thân',
+        'email': user['email'] ?? actingEmail,
+        'role': invite['role'],
+        'dbRole': invite['role'],
+        'relation': invite['relation'],
+        'signalThresholdMinutes': 30,
+        'joinedAt': DateTime.now().toIso8601String(),
+      });
+      invite['usedByUid'] = actingUid;
+      invite['status'] = 'used';
+      invite['usedAt'] = DateTime.now().toIso8601String();
+      store.syncCircleFromFamily(family);
+      store.realtime.emit('family:updated', {'familyId': family['id']});
+      return {'family': _familyJson(family)};
+    }
+    if (segs.length >= 4 && segs[0] == 'api' && segs[1] == 'families') {
+      final familyId = segs[2];
+      final family = _requireFamily(familyId);
+      final members = family['members'] as List<Map<String, dynamic>>;
+      if (segs.length == 4 && segs[3] == 'invite-codes') {
+        _requireParent(family);
+        String code;
+        do {
+          code = (100000 + Random.secure().nextInt(900000)).toString();
+        } while (store.familyInviteCodes.containsKey(code));
+        final expiresAt = DateTime.now().add(const Duration(minutes: 10));
+        store.familyInviteCodes[code] = {
+          'code': code,
+          'familyId': familyId,
+          'uid': actingUid,
+          'role': data['role'] ?? 'child',
+          'relation': data['relation'],
+          'status': 'active',
+          'createdAt': DateTime.now().toIso8601String(),
+          'expiresAt': expiresAt.toIso8601String(),
+          'usedByUid': null,
+        };
+        return {
+          'code': code,
+          'expiresAt': expiresAt.toIso8601String(),
+          'role': data['role'] ?? 'child',
+          'relation': data['relation'],
+          'familyId': familyId,
         };
       }
-
-      final code = data['code'].toString();
-      final ownerUid = (data['uid']?.toString().isNotEmpty == true)
-          ? data['uid'].toString()
-          : actingUid;
-      final record = <String, dynamic>{
-        'code': code,
-        'uid': ownerUid,
-        'name': data['name'] ?? 'Thành viên',
-        'email': data['email'] ?? actingEmail,
-        'status': 'active',
-        'createdAt': DateTime.now().toIso8601String(),
-        'expiresAt': data['expiresAt'],
-      };
-      store.pairingCodes[code] = record;
-      return <String, dynamic>{'pairing': Map<String, dynamic>.from(record)};
+      if (segs.length == 4 && segs[3] == 'members') {
+        _requireParent(family);
+        final uid = (data['uid'] ?? '').toString();
+        if (!members.any((m) => m['uid'] == uid)) {
+          final user = store.users[uid] ?? const <String, dynamic>{};
+          members.add({
+            'uid': uid,
+            'displayName': user['displayName'] ?? 'Người thân',
+            'email': user['email'],
+            'role': data['role'] ?? 'child',
+            'dbRole': data['role'] ?? 'child',
+            'relation': data['relation'],
+            'signalThresholdMinutes': 30,
+            'joinedAt': DateTime.now().toIso8601String(),
+          });
+          store.syncCircleFromFamily(family);
+        }
+        return {'family': _familyJson(family)};
+      }
+      if (segs.length == 6 && segs[3] == 'alerts' && segs[5] == 'read') {
+        final alerts = store.familyAlerts[familyId] ?? const [];
+        for (final a in alerts) {
+          if (a['id'] == segs[4]) {
+            final readBy = List<String>.from(a['readBy'] as List? ?? const []);
+            if (!readBy.contains(actingUid)) readBy.add(actingUid);
+            a['readBy'] = readBy;
+            return {'alert': Map<String, dynamic>.from(a)};
+          }
+        }
+        throw const NotFoundException(404, 'Alert not found');
+      }
+      if (segs.length == 4 && segs[3] == 'tasks') {
+        _requireParent(family);
+        final assignee = members
+            .where((m) => m['uid'] == data['assigneeUid'])
+            .firstOrNull;
+        if (assignee == null || assignee['role'] != 'child') {
+          throw const BackendApiException(
+            400,
+            'Assignee must be a child in family',
+            code: 'INVALID_ASSIGNEE',
+          );
+        }
+        final id = 'task_${++store._taskSeq}';
+        final task = <String, dynamic>{
+          'id': id,
+          'occurrenceId': id,
+          'taskId': id,
+          'familyId': familyId,
+          'createdBy': actingUid,
+          'assigneeUid': data['assigneeUid'],
+          'title': data['title'],
+          'description': data['description'],
+          'category': data['category'] ?? 'chore',
+          'remindAt': data['remindAt'],
+          'dueAt': data['dueAt'],
+          'repeat': data['repeat'] ?? 'none',
+          'status': 'pending',
+          'doneAt': null,
+          'confirmedAt': null,
+          'confirmedBy': null,
+          'createdAt': DateTime.now().toIso8601String(),
+        };
+        store.familyTasks.putIfAbsent(familyId, () => []).insert(0, task);
+        store.realtime.emit('family:task', {'task': task});
+        return {'task': Map<String, dynamic>.from(task)};
+      }
+      if (segs.length == 6 && segs[3] == 'tasks') {
+        final tasks = store.familyTasks[familyId] ?? const [];
+        final task = tasks.where((t) => t['id'] == segs[4]).firstOrNull;
+        if (task == null) throw const NotFoundException(404, 'Task not found');
+        if (segs[5] == 'done') {
+          if (task['assigneeUid'] != actingUid) {
+            throw const BackendApiException(403, 'Assignee only');
+          }
+          task['status'] = 'done';
+          task['doneAt'] = DateTime.now().toIso8601String();
+          _addAlert(
+            familyId,
+            'task_done',
+            'Con đã làm xong việc',
+            '${task['title']}',
+            childUid: actingUid,
+          );
+        } else if (segs[5] == 'confirm') {
+          _requireParent(family);
+          if (task['status'] != 'done') {
+            throw const ConflictException(
+              409,
+              'Task not done',
+              code: 'TASK_NOT_DONE',
+            );
+          }
+          task['status'] = 'confirmed';
+          task['confirmedAt'] = DateTime.now().toIso8601String();
+          task['confirmedBy'] = actingUid;
+        }
+        store.realtime.emit('family:task', {'task': task});
+        return {'task': Map<String, dynamic>.from(task)};
+      }
+      if (segs.length == 5 && segs[3] == 'chat' && segs[4] == 'messages') {
+        return _postChatMessage('chat_$familyId', data);
+      }
     }
-
-    if (segs.length == 2 && segs[0] == 'api' && segs[1] == 'invitations') {
-      final id = (data['id'] ?? 'inv_${store.invitations.length + 1}').toString();
-      final record = <String, dynamic>{
-        ...data,
-        'id': id,
-        'senderUid': data['senderUid'] ?? actingUid,
-        'fromUid': data['fromUid'] ?? actingUid,
-        'status': data['status'] ?? 'pending',
-        'createdAt': DateTime.now().toIso8601String(),
+    if (path == '/api/chats') {
+      final familyId = data['familyId']?.toString();
+      final peerUid = data['peerUid']?.toString();
+      if (familyId != null && familyId.isNotEmpty) {
+        return {'chat': _ensureFamilyChat(_requireFamily(familyId))};
+      }
+      if (peerUid != null && peerUid.isNotEmpty) {
+        final mine = store.familyOf(actingUid);
+        final theirs = store.familyOf(peerUid);
+        if (mine != null && theirs != null && mine['id'] == theirs['id']) {
+          return {'chat': _ensureFamilyChat(mine)};
+        }
+        if (mine != null || theirs != null) {
+          throw const BackendApiException(
+            403,
+            'Not same family',
+            code: 'NOT_SAME_FAMILY',
+          );
+        }
+        final parts = [actingUid, peerUid]..sort();
+        final chatId =
+            'chat_${parts[0].replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}_${parts[1].replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
+        final chat = <String, dynamic>{
+          'chatId': chatId,
+          'members': parts,
+          'typing': null,
+        };
+        store.chats[chatId] = chat;
+        return {'chat': Map<String, dynamic>.from(chat)};
+      }
+      throw const BackendApiException(400, 'familyId or peerUid required');
+    }
+    if (path == '/api/geofences/zones') {
+      final family = store.familyOf(actingUid);
+      if (family == null || !_isParent(family)) {
+        throw const BackendApiException(
+          403,
+          'Only parents create safe zones',
+          code: 'PARENT_ONLY',
+        );
+      }
+      final zoneId =
+          data['zoneId']?.toString() ?? 'zone_${store.safeZones.length + 1}';
+      final zone = <String, dynamic>{...data, 'zoneId': zoneId};
+      store.safeZones[zoneId] = zone;
+      return {'zone': Map<String, dynamic>.from(zone)};
+    }
+    if (path == '/api/users/me/avatar') {
+      final url = '/api/avatars/$actingUid?v=fake';
+      store.avatarByUid[actingUid] = url;
+      return {
+        'avatar': {'photoUrl': url},
       };
-      store.invitations[id] = record;
-      store.realtime.emit('invitation:updated', record);
-      return <String, dynamic>{'invitation': Map<String, dynamic>.from(record)};
+    }
+    if (segs.length == 4 && segs[1] == 'sos-events' && segs[3] == 'ack') {
+      final evt = store.sosEvents[segs[2]];
+      if (evt == null) throw const NotFoundException(404, 'SOS not found');
+      if (evt['senderUid'] == actingUid) {
+        throw const BackendApiException(400, 'Sender cannot ack own SOS');
+      }
+      final responders = store.sosResponders.putIfAbsent(segs[2], () => []);
+      if (!responders.any((r) => r['responderUid'] == actingUid)) {
+        responders.add({
+          'responderUid': actingUid,
+          'responderName': data['responderName'] ?? 'Người thân',
+          'createdAt': DateTime.now().toIso8601String(),
+        });
+      }
+      store.realtime.emit('sos:ack', {
+        'sosId': segs[2],
+        'responders': responders,
+      });
+      return {'responder': responders.last, 'responders': responders};
     }
 
     if (segs.length == 2 && segs[0] == 'api' && segs[1] == 'geofence-events') {
@@ -373,11 +804,42 @@ class FakeBackendApiClient implements BackendApiClient {
       };
       store.geofenceEvents.insert(0, record);
       store.realtime.emit('geofence:event', record);
-      return <String, dynamic>{'event': Map<String, dynamic>.from(record)};
+      final family = store.familyOf(actingUid);
+      Map<String, dynamic>? alert;
+      if (family != null) {
+        final action = (data['action'] ?? '').toString();
+        if (action.contains('exit')) {
+          alert = _addAlert(
+            family['id'].toString(),
+            'safe_zone_exit',
+            'Con đã ra khỏi vùng an toàn',
+            '${data['senderName'] ?? 'Con'} rời ${data['fenceName'] ?? 'vùng an toàn'}',
+          );
+        } else if (action == 'enter') {
+          alert = _addAlert(
+            family['id'].toString(),
+            'safe_zone_enter',
+            'Con đã về vùng an toàn',
+            '${data['senderName'] ?? 'Con'} vào ${data['fenceName'] ?? 'vùng an toàn'}',
+          );
+        }
+      }
+      return <String, dynamic>{
+        'event': Map<String, dynamic>.from(record),
+        if (alert != null) 'alert': alert,
+      };
     }
 
     if (segs.length == 2 && segs[0] == 'api' && segs[1] == 'sos-events') {
+      if (store.enforceFamilyForSos && store.familyOf(actingUid) == null) {
+        throw const ConflictException(
+          409,
+          'Create or join a family before sending SOS',
+          code: 'FAMILY_REQUIRED',
+        );
+      }
       final sosId = data['sosId'].toString();
+      data['familyId'] ??= store.familyOf(actingUid)?['id'];
       final record = <String, dynamic>{
         ...data,
         'sosId': sosId,
@@ -405,19 +867,7 @@ class FakeBackendApiClient implements BackendApiClient {
         segs[0] == 'api' &&
         segs[1] == 'chats' &&
         segs[3] == 'messages') {
-      final chatId = segs[2];
-      final msgId = (data['id'] ?? 'msg_${DateTime.now().microsecondsSinceEpoch}')
-          .toString();
-      final record = <String, dynamic>{
-        ...data,
-        'id': msgId,
-        'chatId': chatId,
-        'createdAt': data['createdAt'] ?? DateTime.now().toIso8601String(),
-      };
-      store.messages.putIfAbsent(chatId, () => <String, Map<String, dynamic>>{})[msgId] =
-          record;
-      store.realtime.emit('chat:message', record);
-      return <String, dynamic>{'message': Map<String, dynamic>.from(record)};
+      return _postChatMessage(segs[2], data);
     }
 
     if (segs.length == 2 && segs[0] == 'api' && segs[1] == 'calls') {
@@ -467,6 +917,55 @@ class FakeBackendApiClient implements BackendApiClient {
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
     final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    if (_isRemoved(segs)) _removed('PUT', path);
+    if (path == '/api/users/me/ghost') {
+      final enabled =
+          data['enabled'] == true ||
+          (data['durationMinutes'] is num &&
+              (data['durationMinutes'] as num) > 0);
+      if (enabled) {
+        final family = store.familyOf(actingUid);
+        final me = family == null
+            ? null
+            : (family['members'] as List<Map<String, dynamic>>)
+                  .where((m) => m['uid'] == actingUid)
+                  .firstOrNull;
+        if (me == null || me['role'] != 'parent') {
+          throw const BackendApiException(
+            403,
+            'Child cannot ghost',
+            code: 'CHILD_GHOST_FORBIDDEN',
+          );
+        }
+        final minutes = (data['durationMinutes'] as num?)?.toInt() ?? 60;
+        final until = DateTime.now().add(Duration(minutes: minutes));
+        store.ghostByUid[actingUid] = {
+          'isGhost': true,
+          'ghostUntil': until.toIso8601String(),
+        };
+      } else {
+        store.ghostByUid[actingUid] = {'isGhost': false, 'ghostUntil': null};
+      }
+      store.realtime.emit('ghost:updated', {
+        'uid': actingUid,
+        ...store.ghostByUid[actingUid]!,
+      });
+      return {'ghost': store.ghostByUid[actingUid]};
+    }
+    if (segs.length == 6 &&
+        segs[1] == 'families' &&
+        segs[3] == 'members' &&
+        segs[5] == 'signal-settings') {
+      final family = _requireFamily(segs[2]);
+      _requireParent(family);
+      final members = family['members'] as List<Map<String, dynamic>>;
+      final target = members.where((m) => m['uid'] == segs[4]).firstOrNull;
+      if (target == null || target['role'] != 'child') {
+        throw const BackendApiException(400, 'Target must be child');
+      }
+      target['signalThresholdMinutes'] = data['thresholdMinutes'];
+      return {'ok': true, 'thresholdMinutes': data['thresholdMinutes']};
+    }
 
     if (segs.length == 3 &&
         segs[0] == 'api' &&
@@ -562,26 +1061,46 @@ class FakeBackendApiClient implements BackendApiClient {
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
     final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
-
-    if (segs.length == 3 && segs[0] == 'api' && segs[1] == 'invitations') {
-      final id = segs[2];
-      final existing = store.invitations[id];
-      if (existing == null) {
-        throw const NotFoundException(404, 'Invitation not found');
+    if (_isRemoved(segs)) _removed('PATCH', path);
+    if (segs.length == 5 && segs[1] == 'families' && segs[3] == 'members') {
+      final family = _requireFamily(segs[2]);
+      _requireParent(family);
+      final members = family['members'] as List<Map<String, dynamic>>;
+      final target = members.where((m) => m['uid'] == segs[4]).firstOrNull;
+      if (target == null)
+        throw const NotFoundException(404, 'Member not found');
+      if (data['role'] == 'child' &&
+          target['role'] == 'parent' &&
+          members.where((m) => m['role'] == 'parent').length <= 1) {
+        throw const ConflictException(409, 'Last parent', code: 'LAST_PARENT');
       }
-      existing['status'] = data['status'];
-      existing['updatedAt'] = DateTime.now().toIso8601String();
-      if (data['status'] == 'accepted') {
-        final sUid = existing['senderUid']?.toString();
-        final rUid = existing['recipientUid']?.toString() ?? actingUid;
-        if (sUid != null && rUid.isNotEmpty && sUid != rUid) {
-          store.addBidirectionalCircle(sUid, rUid);
-        }
+      if (data['role'] != null) target['role'] = data['role'];
+      if (data['relation'] != null) target['relation'] = data['relation'];
+      return {'family': _familyJson(family)};
+    }
+    if (segs.length == 5 && segs[1] == 'families' && segs[3] == 'tasks') {
+      final family = _requireFamily(segs[2]);
+      _requireParent(family);
+      final task = (store.familyTasks[segs[2]] ?? const [])
+          .where((t) => t['id'] == segs[4])
+          .firstOrNull;
+      if (task == null) throw const NotFoundException(404, 'Task not found');
+      if (task['status'] == 'done' || task['status'] == 'confirmed') {
+        throw const ConflictException(409, 'Task closed', code: 'TASK_CLOSED');
       }
-      store.realtime.emit('invitation:updated', existing);
-      return <String, dynamic>{
-        'invitation': Map<String, dynamic>.from(existing),
-      };
+      task.addAll(data);
+      if (task['status'] == 'overdue') task['status'] = 'pending';
+      store.realtime.emit('family:task', {'task': task});
+      return {'task': Map<String, dynamic>.from(task)};
+    }
+    if (segs.length == 4 && segs[1] == 'geofences' && segs[2] == 'zones') {
+      final zone = store.safeZones[segs[3]];
+      if (zone == null) throw const NotFoundException(404, 'Zone not found');
+      zone.addAll(data);
+      return {'zone': Map<String, dynamic>.from(zone)};
+    }
+    if (segs.length == 5 && segs[1] == 'users' && segs[2] == 'circle') {
+      return {'ok': true};
     }
 
     if (segs.length == 3 && segs[0] == 'api' && segs[1] == 'sos-events') {
@@ -656,7 +1175,11 @@ class FakeBackendApiClient implements BackendApiClient {
         if (data['status'] == 'connected') {
           existing['connectedAt'] ??= nowIso;
         }
-        if (const <String>['ended', 'rejected', 'busy'].contains(data['status'])) {
+        if (const <String>[
+          'ended',
+          'rejected',
+          'busy',
+        ].contains(data['status'])) {
           existing['endedAt'] ??= nowIso;
         }
       }
@@ -665,11 +1188,14 @@ class FakeBackendApiClient implements BackendApiClient {
         existing['sdpAnswer'] = data['sdpAnswer'];
       }
       if (data['appendCallerCandidate'] != null) {
-        (existing['callerCandidates'] as List).add(data['appendCallerCandidate']);
+        (existing['callerCandidates'] as List).add(
+          data['appendCallerCandidate'],
+        );
       }
       if (data['appendReceiverCandidate'] != null) {
-        (existing['receiverCandidates'] as List)
-            .add(data['appendReceiverCandidate']);
+        (existing['receiverCandidates'] as List).add(
+          data['appendReceiverCandidate'],
+        );
       }
       store.realtime.emit('call:updated', existing);
       return <String, dynamic>{'call': Map<String, dynamic>.from(existing)};
@@ -683,14 +1209,51 @@ class FakeBackendApiClient implements BackendApiClient {
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
 
+    if (_isRemoved(segs)) _removed('DELETE', path);
     if (segs.length == 5 &&
-        segs[0] == 'api' &&
         segs[1] == 'users' &&
         segs[2] == 'me' &&
         segs[3] == 'members') {
-      final memberUid = segs[4];
-      store.circleMembers[actingUid]?.remove(memberUid);
-      store.circleMembers[memberUid]?.remove(actingUid);
+      _removed('DELETE', path);
+    }
+    if (segs.length == 5 && segs[1] == 'families' && segs[3] == 'members') {
+      final family = _requireFamily(segs[2]);
+      final members = family['members'] as List<Map<String, dynamic>>;
+      final targetUid = segs[4] == 'me' ? actingUid : segs[4];
+      final target = members.where((m) => m['uid'] == targetUid).firstOrNull;
+      if (target == null)
+        throw const NotFoundException(404, 'Member not found');
+      if (targetUid != actingUid) _requireParent(family);
+      if (target['guardianLocked'] == true && targetUid == actingUid) {
+        throw const BackendApiException(
+          403,
+          'Guardian locked',
+          code: 'GUARDIAN_LOCKED',
+        );
+      }
+      if (target['role'] == 'parent' &&
+          members.where((m) => m['role'] == 'parent').length <= 1 &&
+          members.length > 1) {
+        throw const ConflictException(409, 'Last parent', code: 'LAST_PARENT');
+      }
+      members.removeWhere((m) => m['uid'] == targetUid);
+      store.circleMembers.remove(targetUid);
+      store.syncCircleFromFamily(family);
+      store.realtime.emit('family:updated', {'familyId': segs[2]});
+      return;
+    }
+    if (segs.length == 5 && segs[1] == 'families' && segs[3] == 'tasks') {
+      final family = _requireFamily(segs[2]);
+      _requireParent(family);
+      store.familyTasks[segs[2]]?.removeWhere((t) => t['id'] == segs[4]);
+      return;
+    }
+    if (segs.length == 4 && segs[1] == 'geofences' && segs[2] == 'zones') {
+      store.safeZones.remove(segs[3]);
+      return;
+    }
+    if (path == '/api/users/me/avatar') {
+      store.avatarByUid.remove(actingUid);
       return;
     }
 
@@ -699,16 +1262,6 @@ class FakeBackendApiClient implements BackendApiClient {
         segs[1] == 'key-backups' &&
         segs[2] == 'me') {
       store.keyBackups.remove(actingUid);
-      return;
-    }
-
-    if (segs.length == 3 && segs[0] == 'api' && segs[1] == 'pairing-codes') {
-      store.pairingCodes.remove(segs[2]);
-      return;
-    }
-
-    if (segs.length == 3 && segs[0] == 'api' && segs[1] == 'invitations') {
-      store.invitations.remove(segs[2]);
       return;
     }
 

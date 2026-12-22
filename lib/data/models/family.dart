@@ -1,0 +1,469 @@
+/// Mô hình Gia đình (SOS quản lý gia đình): gia đình, thành viên theo vai
+/// trò Phụ huynh/Con, cảnh báo gửi phụ huynh/nhóm và việc nhà.
+///
+/// Khớp hợp đồng API backend `/api/families...` (tên trường giữ nguyên):
+/// family {id,name,myRole,members:[{uid,displayName,email,photoUrl,
+/// role:'parent'|'child',relation}]}, alert {id,familyId,childUid,type,
+/// title,body,metadata,createdAt,readBy}, task {id,familyId,createdBy,
+/// assigneeUid,title,description,remindAt,dueAt,repeat,status,doneAt,
+/// confirmedAt}.
+library;
+
+DateTime? _parseDate(dynamic raw) {
+  if (raw == null) return null;
+  if (raw is DateTime) return raw;
+  if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+  return DateTime.tryParse(raw.toString());
+}
+
+String _str(dynamic raw) => (raw ?? '').toString().trim();
+
+String? _strOrNull(dynamic raw) {
+  final v = _str(raw);
+  return v.isEmpty ? null : v;
+}
+
+/// Vai trò trong gia đình: 'parent' (Phụ huynh) hoặc 'child' (Con).
+abstract final class FamilyRole {
+  static const String parent = 'parent';
+  static const String child = 'child';
+
+  static String? normalize(dynamic raw) {
+    final v = _str(raw).toLowerCase();
+    // Backend V2: DB role head/parent/guardian đều là phụ huynh ở API.
+    if (v == parent ||
+        v == 'phụ huynh' ||
+        v == 'guardian' ||
+        v == 'head' ||
+        v == 'elder') {
+      return parent;
+    }
+    if (v == child || v == 'con') return child;
+    if (v == 'member') return child;
+    return null;
+  }
+
+  static String label(String? role) => switch (normalize(role)) {
+    parent => 'Phụ huynh',
+    child => 'Con',
+    _ => 'Thành viên',
+  };
+}
+
+class FamilyMember {
+  const FamilyMember({
+    required this.uid,
+    required this.displayName,
+    this.email,
+    this.photoUrl,
+    this.role,
+    this.relation,
+    this.signalThresholdMinutes,
+    this.dbRole,
+    this.guardianUid,
+    this.guardianLocked = false,
+    this.isGhost = false,
+    this.ghostUntil,
+    this.signalLostSince,
+  });
+
+  final String uid;
+  final String displayName;
+  final String? email;
+  final String? photoUrl;
+
+  /// 'parent' | 'child' (null nếu backend chưa trả).
+  final String? role;
+
+  /// Quan hệ hiển thị, vd Bố/Mẹ/Con trai (tùy chọn).
+  final String? relation;
+
+  /// Ngưỡng mất tín hiệu định vị (phút); 0 = tắt cảnh báo, mặc định 30.
+  final int? signalThresholdMinutes;
+
+  /// Vai trò chi tiết trong DB: head/parent/guardian/child/elder/member.
+  final String? dbRole;
+  final String? guardianUid;
+
+  /// Con bị khóa giám hộ: không tự tắt chia sẻ vị trí với phụ huynh.
+  final bool guardianLocked;
+  final bool isGhost;
+  final DateTime? ghostUntil;
+  final DateTime? signalLostSince;
+
+  bool get isHead => dbRole == 'head';
+
+  bool get isParent => FamilyRole.normalize(role) == FamilyRole.parent;
+  bool get isChild => FamilyRole.normalize(role) == FamilyRole.child;
+  String get roleLabel => FamilyRole.label(role);
+
+  /// Nhãn phụ: ưu tiên quan hệ cụ thể, kèm vai trò nếu khác nhau.
+  String get subtitle {
+    final rel = _strOrNull(relation);
+    if (rel == null) return roleLabel;
+    if (rel == roleLabel) return rel;
+    return '$rel · $roleLabel';
+  }
+
+  String get initial => displayName.trim().isNotEmpty
+      ? displayName.trim().substring(0, 1).toUpperCase()
+      : '?';
+
+  factory FamilyMember.fromJson(Map<String, dynamic> json) {
+    final threshold =
+        json['signalThresholdMinutes'] ?? json['thresholdMinutes'];
+    return FamilyMember(
+      uid: _str(json['uid'] ?? json['id']),
+      displayName:
+          _strOrNull(json['displayName'] ?? json['name']) ?? 'Người thân',
+      email: _strOrNull(json['email']),
+      photoUrl: _strOrNull(json['photoUrl']),
+      role: FamilyRole.normalize(json['role']),
+      relation: _strOrNull(json['relation']),
+      signalThresholdMinutes: threshold is num
+          ? threshold.toInt()
+          : int.tryParse('$threshold'),
+      dbRole: _strOrNull(json['dbRole']),
+      guardianUid: _strOrNull(json['guardianUid']),
+      guardianLocked: json['guardianLocked'] == true,
+      isGhost: json['isGhost'] == true,
+      ghostUntil: _parseDate(json['ghostUntil']),
+      signalLostSince: _parseDate(json['signalLostSince']),
+    );
+  }
+
+  FamilyMember copyWith({
+    String? displayName,
+    String? role,
+    String? relation,
+    int? signalThresholdMinutes,
+  }) => FamilyMember(
+    uid: uid,
+    displayName: displayName ?? this.displayName,
+    email: email,
+    photoUrl: photoUrl,
+    role: role ?? this.role,
+    relation: relation ?? this.relation,
+    signalThresholdMinutes:
+        signalThresholdMinutes ?? this.signalThresholdMinutes,
+    dbRole: dbRole,
+    guardianUid: guardianUid,
+    guardianLocked: guardianLocked,
+    isGhost: isGhost,
+    ghostUntil: ghostUntil,
+    signalLostSince: signalLostSince,
+  );
+}
+
+class Family {
+  const Family({
+    required this.id,
+    required this.name,
+    this.myRole,
+    this.members = const [],
+    this.chatId,
+    this.createdBy,
+    this.description,
+  });
+
+  final String id;
+  final String name;
+
+  /// Vai trò của chính người dùng trong gia đình này.
+  final String? myRole;
+  final List<FamilyMember> members;
+
+  /// Nhóm chat duy nhất của gia đình (`chat_<familyId>` ở backend V2).
+  final String? chatId;
+  final String? createdBy;
+  final String? description;
+
+  bool get iAmParent => FamilyRole.normalize(myRole) == FamilyRole.parent;
+  bool get iAmChild => FamilyRole.normalize(myRole) == FamilyRole.child;
+  String get myRoleLabel => FamilyRole.label(myRole);
+
+  List<FamilyMember> get parents =>
+      members.where((m) => m.isParent).toList(growable: false);
+  List<FamilyMember> get children =>
+      members.where((m) => m.isChild).toList(growable: false);
+
+  FamilyMember? memberByUid(String uid) {
+    for (final m in members) {
+      if (m.uid == uid) return m;
+    }
+    return null;
+  }
+
+  bool hasMember(String uid) => memberByUid(uid) != null;
+
+  factory Family.fromJson(Map<String, dynamic> json) {
+    final rawMembers = json['members'];
+    return Family(
+      id: _str(json['id'] ?? json['familyId']),
+      name: _strOrNull(json['name']) ?? 'Gia đình của bạn',
+      myRole: FamilyRole.normalize(json['myRole'] ?? json['role']),
+      members: rawMembers is List
+          ? rawMembers
+                .whereType<Map>()
+                .map((e) => FamilyMember.fromJson(Map<String, dynamic>.from(e)))
+                .where((m) => m.uid.isNotEmpty)
+                .toList(growable: false)
+          : const [],
+      chatId: _strOrNull(json['chatId']),
+      createdBy: _strOrNull(json['createdBy']),
+      description: _strOrNull(json['description']),
+    );
+  }
+
+  Family copyWith({
+    String? name,
+    String? myRole,
+    List<FamilyMember>? members,
+  }) => Family(
+    id: id,
+    name: name ?? this.name,
+    myRole: myRole ?? this.myRole,
+    members: members ?? this.members,
+    chatId: chatId,
+    createdBy: createdBy,
+    description: description,
+  );
+}
+
+/// Cảnh báo gia đình: con ra khỏi vùng an toàn, mất tín hiệu định vị...
+class FamilyAlert {
+  const FamilyAlert({
+    required this.id,
+    required this.familyId,
+    required this.childUid,
+    required this.type,
+    required this.title,
+    required this.body,
+    this.metadata = const {},
+    this.createdAt,
+    this.readBy = const [],
+  });
+
+  final String id;
+  final String familyId;
+  final String childUid;
+  final String type;
+  final String title;
+  final String body;
+  final Map<String, dynamic> metadata;
+  final DateTime? createdAt;
+  final List<String> readBy;
+
+  bool get isSafeZoneExit => type == 'safe_zone_exit';
+  bool get isSafeZoneEnter => type == 'safe_zone_enter';
+  bool get isSignalLost => type == 'signal_lost';
+  bool get isSignalRecovered => type == 'signal_recovered';
+  bool get isTaskReminder => type == 'task_reminder';
+  bool get isTaskOverdue => type == 'task_overdue';
+  bool get isTaskDone => type == 'task_done';
+  bool get isSos => type == 'sos_emergency' || type == 'dead_man_triggered';
+
+  /// Cảnh báo cần phụ huynh chú ý ngay (đỏ), còn lại là thông tin.
+  bool get isUrgent => isSafeZoneExit || isSignalLost || isTaskOverdue || isSos;
+
+  String get typeLabel => switch (type) {
+    'safe_zone_exit' => 'Ra khỏi vùng an toàn',
+    'safe_zone_enter' => 'Đã về vùng an toàn',
+    'signal_lost' => 'Mất tín hiệu định vị',
+    'signal_recovered' => 'Đã khôi phục tín hiệu',
+    'task_reminder' => 'Nhắc việc nhà',
+    'task_overdue' => 'Việc nhà quá hạn',
+    'task_done' => 'Con đã làm xong việc',
+    'sos_emergency' => 'SOS khẩn cấp',
+    'dead_man_triggered' => 'Cảnh báo không phản hồi',
+    _ => 'Cảnh báo gia đình',
+  };
+
+  bool isReadBy(String? uid) => uid != null && readBy.contains(uid);
+
+  factory FamilyAlert.fromJson(Map<String, dynamic> json) {
+    final rawMeta = json['metadata'];
+    final rawReadBy = json['readBy'];
+    return FamilyAlert(
+      id: _str(json['id'] ?? json['alertId']),
+      familyId: _str(json['familyId']),
+      childUid: _str(json['childUid'] ?? json['subjectUid'] ?? json['uid']),
+      type: _str(json['type']),
+      title: _strOrNull(json['title']) ?? 'Cảnh báo gia đình',
+      body: _str(json['body'] ?? json['message']),
+      metadata: rawMeta is Map ? Map<String, dynamic>.from(rawMeta) : const {},
+      createdAt: _parseDate(json['createdAt']),
+      readBy: rawReadBy is List
+          ? rawReadBy.map((e) => e.toString()).toList(growable: false)
+          : const [],
+    );
+  }
+
+  FamilyAlert copyWith({List<String>? readBy}) => FamilyAlert(
+    id: id,
+    familyId: familyId,
+    childUid: childUid,
+    type: type,
+    title: title,
+    body: body,
+    metadata: metadata,
+    createdAt: createdAt,
+    readBy: readBy ?? this.readBy,
+  );
+}
+
+/// Việc nhà phụ huynh giao cho con, kèm giờ nhắc (vd Ăn trưa 12:00).
+class FamilyTask {
+  const FamilyTask({
+    required this.id,
+    required this.familyId,
+    required this.createdBy,
+    required this.assigneeUid,
+    required this.title,
+    this.description,
+    this.remindAt,
+    this.dueAt,
+    this.repeat = 'none',
+    this.status = 'pending',
+    this.doneAt,
+    this.confirmedAt,
+    this.occurrenceId,
+    this.taskId,
+    this.category = 'chore',
+    this.confirmedBy,
+  });
+
+  final String id;
+  final String familyId;
+  final String createdBy;
+  final String assigneeUid;
+  final String title;
+  final String? description;
+  final DateTime? remindAt;
+  final DateTime? dueAt;
+
+  /// 'none' | 'daily' | 'weekly'
+  final String repeat;
+
+  /// 'pending' | 'done' | 'confirmed' | 'overdue'
+  final String status;
+  final DateTime? doneAt;
+  final DateTime? confirmedAt;
+
+  /// Backend V2: id là occurrence; taskId là việc gốc (lặp).
+  final String? occurrenceId;
+  final String? taskId;
+
+  /// meal|chore|study|medicine|sleep|errand|other
+  final String category;
+  final String? confirmedBy;
+
+  String get categoryLabel => switch (category) {
+    'meal' => 'Ăn uống',
+    'study' => 'Học bài',
+    'medicine' => 'Uống thuốc',
+    'sleep' => 'Đi ngủ',
+    'errand' => 'Việc vặt',
+    'other' => 'Khác',
+    _ => 'Việc nhà',
+  };
+
+  bool get isPending => status == 'pending';
+  bool get isDone => status == 'done';
+  bool get isConfirmed => status == 'confirmed';
+  bool get isOverdue =>
+      status == 'overdue' ||
+      (isPending && dueAt != null && dueAt!.isBefore(DateTime.now()));
+  bool get isOpen => isPending || status == 'overdue';
+
+  String get statusLabel => switch (status) {
+    'done' => 'Con đã làm xong',
+    'confirmed' => 'Đã xác nhận',
+    'overdue' => 'Quá hạn',
+    _ => isOverdue ? 'Quá hạn' : 'Chưa làm',
+  };
+
+  String get repeatLabel => switch (repeat) {
+    'daily' => 'Lặp hằng ngày',
+    'weekly' => 'Lặp hằng tuần',
+    _ => 'Một lần',
+  };
+
+  /// Giờ nhắc/hạn thuộc hôm nay (theo giờ máy) hoặc việc lặp hằng ngày.
+  bool get isForToday {
+    if (repeat == 'daily') return true;
+    final now = DateTime.now();
+    bool sameDay(DateTime? d) =>
+        d != null &&
+        d.year == now.year &&
+        d.month == now.month &&
+        d.day == now.day;
+    return sameDay(remindAt) || sameDay(dueAt);
+  }
+
+  DateTime? get sortTime => remindAt ?? dueAt;
+
+  factory FamilyTask.fromJson(Map<String, dynamic> json) => FamilyTask(
+    id: _str(json['id'] ?? json['taskId']),
+    familyId: _str(json['familyId']),
+    createdBy: _str(json['createdBy']),
+    assigneeUid: _str(json['assigneeUid'] ?? json['assignee']),
+    title: _strOrNull(json['title']) ?? 'Việc nhà',
+    description: _strOrNull(json['description']),
+    remindAt: _parseDate(json['remindAt']),
+    dueAt: _parseDate(json['dueAt']),
+    repeat: _strOrNull(json['repeat']) ?? 'none',
+    status: _strOrNull(json['status']) ?? 'pending',
+    doneAt: _parseDate(json['doneAt']),
+    confirmedAt: _parseDate(json['confirmedAt']),
+    occurrenceId: _strOrNull(json['occurrenceId']),
+    taskId: _strOrNull(json['taskId']),
+    category: _strOrNull(json['category']) ?? 'chore',
+    confirmedBy: _strOrNull(json['confirmedBy']),
+  );
+
+  FamilyTask copyWith({
+    String? title,
+    String? status,
+    DateTime? doneAt,
+    DateTime? confirmedAt,
+  }) => FamilyTask(
+    id: id,
+    familyId: familyId,
+    createdBy: createdBy,
+    assigneeUid: assigneeUid,
+    title: title ?? this.title,
+    description: description,
+    remindAt: remindAt,
+    dueAt: dueAt,
+    repeat: repeat,
+    status: status ?? this.status,
+    doneAt: doneAt ?? this.doneAt,
+    confirmedAt: confirmedAt ?? this.confirmedAt,
+    occurrenceId: occurrenceId,
+    taskId: taskId,
+    category: category,
+    confirmedBy: confirmedBy,
+  );
+}
+
+/// Định dạng giờ HH:mm cho nhắc việc/cảnh báo.
+String familyTimeLabel(DateTime? time) {
+  if (time == null) return '';
+  final local = time.toLocal();
+  final hh = local.hour.toString().padLeft(2, '0');
+  final mm = local.minute.toString().padLeft(2, '0');
+  return '$hh:$mm';
+}
+
+String familyDateTimeLabel(DateTime? time) {
+  if (time == null) return '';
+  final local = time.toLocal();
+  final now = DateTime.now();
+  final sameDay =
+      local.year == now.year &&
+      local.month == now.month &&
+      local.day == now.day;
+  if (sameDay) return 'Hôm nay ${familyTimeLabel(local)}';
+  return '${local.day.toString().padLeft(2, '0')}/${local.month.toString().padLeft(2, '0')} ${familyTimeLabel(local)}';
+}

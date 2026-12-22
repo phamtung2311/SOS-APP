@@ -151,7 +151,7 @@ void main() {
 
       final success = await service.openGoogleMaps(
         destination: destLoc,
-        label: 'Bạn thân',
+        label: 'Người thân',
       );
 
       expect(success, isTrue);

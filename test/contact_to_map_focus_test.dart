@@ -43,7 +43,7 @@ void main() {
       final liveMember = FamilyMemberItem(
         id: 'friend_zenly_1',
         name: 'Nguyễn Thu Trang',
-        relation: 'Bạn thân',
+        relation: 'Người thân',
         avatarColor: const Color(0xFF007AFF),
         isSharing: true,
         location: const LatLng(21.0285, 105.8542),
@@ -92,7 +92,7 @@ void main() {
       final pausedMember = FamilyMemberItem(
         id: 'friend_paused_1',
         name: 'Vũ Đức Tùng',
-        relation: 'Bạn bè',
+        relation: 'Người thân',
         avatarColor: const Color(0xFF34C759),
         isSharing: false,
         location: const LatLng(21.0285, 105.8542),
@@ -136,7 +136,7 @@ void main() {
       final liveMember = FamilyMemberItem(
         id: 'member_live_card',
         name: 'Trang',
-        relation: 'Bạn thân',
+        relation: 'Người thân',
         avatarColor: const Color(0xFF007AFF),
         isSharing: true,
         location: const LatLng(21.0285, 105.8542),

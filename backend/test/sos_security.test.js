@@ -7,6 +7,7 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { ensureFirebaseAdmin } from '../src/middleware/auth.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
 import { createFcmService } from '../src/services/fcmService.js';
 
@@ -45,10 +46,11 @@ function setupApp({ enableRateLimit = true, sosRateLimitOptions, fcmService, rep
 }
 
 test('SOS API enforces dedicated rate limit (429 SOS_RATE_LIMITED) per UID', async () => {
-  const { app } = setupApp({
+  const { app, repos } = setupApp({
     enableRateLimit: true,
     sosRateLimitOptions: { windowMs: 60 * 1000, max: 3 },
   });
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   for (let i = 1; i <= 3; i++) {
     const res = await request(app)
@@ -90,7 +92,8 @@ test('SOS API enforces dedicated rate limit (429 SOS_RATE_LIMITED) per UID', asy
 });
 
 test('SOS API blocks replayed nonce (409) and oversized payload (413)', async () => {
-  const { app } = setupApp({ enableRateLimit: false });
+  const { app, repos } = setupApp({ enableRateLimit: false });
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   const first = await request(app)
     .post('/api/sos-events')
@@ -128,7 +131,7 @@ test('SOS API blocks replayed nonce (409) and oversized payload (413)', async ()
   assert.equal(huge.body.error, 'PAYLOAD_TOO_LARGE');
 });
 
-test('SOS encrypted audio attachment enforces sender-only write and circle-only read', async () => {
+test('SOS encrypted audio attachment enforces sender-only write and family-only read', async () => {
   const { app, repos, emitted } = setupApp({ enableRateLimit: false });
   await repos.users.upsertProfile('AliceUid00000000000001', {
     email: 'alice@example.com',
@@ -138,11 +141,7 @@ test('SOS encrypted audio attachment enforces sender-only write and circle-only 
     email: 'bob@example.com',
     displayName: 'Bob',
   });
-  await repos.users.addCircleMember(
-    'AliceUid00000000000001',
-    'BobUid0000000000000002',
-    { bidirectional: true, relation: 'Người thân' },
-  );
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   const created = await request(app)
     .post('/api/sos-events')
@@ -204,7 +203,7 @@ test('SOS encrypted audio attachment enforces sender-only write and circle-only 
   );
 });
 
-test('POST /api/sos-events dispatches Zero-Knowledge FCM multicast excluding sender and non-circle tokens', async () => {
+test('POST /api/sos-events dispatches Zero-Knowledge FCM multicast excluding sender and non-family tokens', async () => {
   const multicastPayloads = [];
   const fcmService = createFcmService({
     messagingFactory: () => ({
@@ -237,16 +236,10 @@ test('POST /api/sos-events dispatches Zero-Knowledge FCM multicast excluding sen
     displayName: 'Eve',
   });
 
-  await repos.users.addCircleMember(
-    'AliceUid00000000000001',
+  await makeFamily(repos, 'AliceUid00000000000001', [
     'BobUid0000000000000002',
-    { bidirectional: true },
-  );
-  await repos.users.addCircleMember(
-    'AliceUid00000000000001',
     'CharlieUid000000000004',
-    { bidirectional: true },
-  );
+  ]);
 
   await repos.users.saveFcmToken('AliceUid00000000000001', 'fcm-token-alice');
   await repos.users.saveFcmToken('BobUid0000000000000002', 'fcm-token-bob');
@@ -309,6 +302,7 @@ test('FCM service deduplicates tokens and excludes sender rows defensively', asy
   });
 
   const baseRepos = createMemoryRepositories();
+  await makeFamily(baseRepos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
   // Simulate a repository returning sender row + duplicate tokens
   baseRepos.users.listCircleMemberUids = async () => [
     'AliceUid00000000000001',
@@ -361,11 +355,7 @@ test('POST /api/sos-events succeeds gracefully when Firebase Admin is not config
     enableRateLimit: false,
     fcmService: unconfiguredService,
   });
-  await reposUnconfigured.users.addCircleMember(
-    'AliceUid00000000000001',
-    'BobUid0000000000000002',
-    { bidirectional: true },
-  );
+  await makeFamily(reposUnconfigured, 'AliceUid00000000000001', ['BobUid0000000000000002']);
   await reposUnconfigured.users.saveFcmToken('BobUid0000000000000002', 'fcm-token-bob');
 
   const resUnconfigured = await request(appUnconfigured)
@@ -392,11 +382,7 @@ test('POST /api/sos-events succeeds gracefully when Firebase Admin is not config
     enableRateLimit: false,
     fcmService: failingService,
   });
-  await reposFailing.users.addCircleMember(
-    'AliceUid00000000000001',
-    'BobUid0000000000000002',
-    { bidirectional: true },
-  );
+  await makeFamily(reposFailing, 'AliceUid00000000000001', ['BobUid0000000000000002']);
   await reposFailing.users.saveFcmToken('BobUid0000000000000002', 'fcm-token-bob');
 
   const resFailing = await request(appFailing)
@@ -420,11 +406,7 @@ test('POST /api/sos-events succeeds gracefully when Firebase Admin is not config
 test('POST /api/sos-events remains compatible with minimal mock repo lacking getFcmTokensByUids', async () => {
   const repos = createMemoryRepositories();
   delete repos.users.getFcmTokensByUids;
-  await repos.users.addCircleMember(
-    'AliceUid00000000000001',
-    'BobUid0000000000000002',
-    { bidirectional: true },
-  );
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   const { app } = setupApp({
     enableRateLimit: false,

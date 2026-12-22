@@ -10,7 +10,7 @@ import {
 
 const VALID_RELATIONS = new Set([
   'Bố', 'Mẹ', 'Bố/Mẹ', 'Con', 'Con gái', 'Con trai', 'Ông', 'Bà', 'Ông/Bà', 'Cháu', 'Vợ', 'Chồng',
-  'Anh', 'Chị', 'Anh/Chị', 'Em', 'Bạn bè', 'Người thân', 'Khác',
+  'Anh', 'Chị', 'Anh/Chị', 'Em', 'Người thân', 'Khác',
 ]);
 
 export function createUsersRouter({
@@ -148,7 +148,20 @@ export function createUsersRouter({
         }
         if (minutes > 0) ghostUntil = new Date(Date.now() + minutes * 60 * 1000).toISOString();
       }
+      // Ghost chỉ dành cho phụ huynh trong gia đình (family_members.ghost_until,
+      // trigger CSDL chặn trẻ/guardian_locked). Tắt ghost luôn được phép.
+      if (ghostUntil && (await repos.families?.isChild?.(req.uid))
+        && !(await repos.families?.isParent?.(req.uid))) {
+        return next(
+          httpError(403, 'CHILD_GHOST_FORBIDDEN', 'A child cannot hide location from parents'),
+        );
+      }
       const status = await repos.users.setGhostMode(req.uid, ghostUntil);
+      if (ghostUntil && status?.forbidden) {
+        return next(
+          httpError(403, 'GHOST_PARENT_ONLY', 'Only a parent in a family can hide location temporarily'),
+        );
+      }
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'ghost:updated', {
         uid: req.uid,
@@ -181,31 +194,14 @@ export function createUsersRouter({
     }
   });
 
-  router.post('/me/members', async (req, res, next) => {
-    try {
-      const memberUid = String(req.body?.memberUid ?? '').trim();
-      if (!memberUid || memberUid === req.uid) {
-        return next(httpError(400, 'BAD_REQUEST', 'Valid memberUid is required'));
-      }
-      if (typeof repos.users?.hasCircleConsent === 'function') {
-        const consented = await repos.users.hasCircleConsent(req.uid, memberUid);
-        if (!consented) {
-          return next(
-            httpError(
-              403,
-              'CONSENT_REQUIRED',
-              'Circle membership requires an accepted invitation or redeemed pairing code',
-            ),
-          );
-        }
-      }
-      await repos.users.addCircleMember(req.uid, memberUid, { bidirectional: false });
-      const members = await repos.users.listCircleMemberUids(req.uid);
-      res.status(200).json({ ok: true, members });
-    } catch (err) {
-      next(err);
-    }
-  });
+  // Thêm thành viên kiểu bạn bè đã bỏ: dùng POST /api/families/:id/members
+  // hoặc mã mời gia đình. Endpoint cũ trả 410 rõ ràng.
+  router.post('/me/members', (req, res, next) =>
+    next(httpError(410, 'REMOVED_FAMILY_MODEL',
+      'Use POST /api/families/:familyId/members or a family invite code')));
+  router.delete('/me/members/:memberUid', (req, res, next) =>
+    next(httpError(410, 'REMOVED_FAMILY_MODEL',
+      'Use DELETE /api/families/:familyId/members/:uid')));
 
   router.patch('/circle/:memberUid/relation', async (req, res, next) => {
     try {
@@ -219,7 +215,7 @@ export function createUsersRouter({
         isGuardian: req.body?.isGuardian,
         alertEnabled: req.body?.alertEnabled,
       });
-      if (!settings) return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+      if (!settings) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
       realtime?.emitToUsers([req.uid, memberUid], 'circle:member_updated', settings);
       res.json({ settings });
     } catch (err) { next(err); }
@@ -235,7 +231,7 @@ export function createUsersRouter({
         canViewLocation: req.body.canViewLocation,
       });
       if (result.notFound) {
-        return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+        return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
       }
       if (result.forbidden) {
         return next(httpError(403, 'GUARDIAN_LOCKED', 'Không thể tắt chia sẻ vị trí với Phụ huynh đang giám hộ'));
@@ -252,7 +248,7 @@ export function createUsersRouter({
         return next(httpError(400, 'BAD_REQUEST', 'Valid memberUid is required'));
       }
       const result = await repos.users.requestGuardian(req.uid, targetUid);
-      if (!result) return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+      if (!result) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
       if (result.forbidden && result.reason === 'GUARDIAN_CONFLICT') {
         return next(
           httpError(
@@ -274,7 +270,7 @@ export function createUsersRouter({
         return next(httpError(400, 'BAD_REQUEST', 'Valid memberUid and boolean accept are required'));
       }
       const result = await repos.users.respondGuardian(req.uid, guardianUid, req.body.accept);
-      if (!result) return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+      if (!result) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
       if (result.forbidden) {
         return next(
           httpError(403, 'GUARDIAN_LOCKED', 'Không thể tự gỡ quyền giám hộ đang được khóa bởi Phụ huynh'),
@@ -292,7 +288,7 @@ export function createUsersRouter({
         return next(httpError(400, 'BAD_REQUEST', 'Valid memberUid is required'));
       }
       const result = await repos.users.revokeGuardian(req.uid, targetUid);
-      if (!result) return next(httpError(404, 'NOT_FOUND', 'Circle member not found'));
+      if (!result) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
       if (result.forbidden) {
         if (result.reason === 'GUARDIAN_LOCKED') {
           return next(
@@ -321,26 +317,6 @@ export function createUsersRouter({
       }
       res.json({ guardian: result });
     } catch (err) { next(err); }
-  });
-
-  router.delete('/me/members/:memberUid', async (req, res, next) => {
-    try {
-      const memberUid = String(req.params.memberUid ?? '').trim();
-      if (!memberUid) {
-        return next(httpError(400, 'BAD_REQUEST', 'memberUid is required'));
-      }
-      const result = await repos.users.removeCircleMember(req.uid, memberUid);
-      if (result?.forbidden) {
-        return next(httpError(403, 'GUARDIAN_LOCKED', 'Không thể ngắt kết nối với Phụ huynh đang giám hộ'));
-      }
-      realtime?.emitToUsers([req.uid, memberUid], 'circle:member_removed', {
-        byUid: req.uid,
-        memberUid,
-      });
-      res.json({ ok: true });
-    } catch (err) {
-      next(err);
-    }
   });
 
   router.get('/me/fcm-token', async (req, res, next) => {

@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
 import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
 import { createRealtimeHub } from '../src/realtime/socket.js';
+import { makeFamily } from './helpers/family.js';
 
 const TOKENS = {
   'token-alice': { uid: 'AliceUid00000000000001', email: 'alice@example.com' },
@@ -148,58 +149,54 @@ test('Key backup enforces owner-only, strict schema, and 409 overwrite conflict'
   assert.equal(eveRead.status, 403);
 });
 
-test('Pairing codes enforce TTL, no self-pair, immutability, and bidirectional circle link', async () => {
-  const { app, repos, emitted } = setupTestApp();
-  const future = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+test('Pairing bạn bè đã bỏ (410); mã mời gia đình thay thế và gắn vai trò', async () => {
+  const { app, repos } = setupTestApp();
 
-  const createRes = await request(app)
-    .post('/api/pairing-codes')
-    .set('Authorization', 'Bearer token-alice')
-    .send({ code: '123456', name: 'Alice', email: 'alice@example.com', expiresAt: future });
-  assert.equal(createRes.status, 201);
+  for (const [method, url] of [
+    ['post', '/api/pairing-codes'],
+    ['post', '/api/invitations'],
+    ['post', '/api/buzzes'],
+    ['get', '/api/community-risks'],
+  ]) {
+    const res = await request(app)[method](url)
+      .set('Authorization', 'Bearer ' + 'token-' + 'alice')
+      .send({});
+    assert.equal(res.status, 410, `${method} ${url}`);
+    assert.equal(res.body.error, 'REMOVED_FAMILY_MODEL');
+  }
 
-  // Cannot mutate uid/code/expiresAt
-  const mutateRes = await request(app)
-    .patch('/api/pairing-codes/123456')
-    .set('Authorization', 'Bearer token-eve')
-    .send({ uid: 'EveUid0000000000000003' });
-  assert.equal(mutateRes.status, 403);
+  const fam = await request(app)
+    .post('/api/families')
+    .set('Authorization', 'Bearer ' + 'token-' + 'alice')
+    .send({ name: 'Nhà Alice' });
+  assert.equal(fam.status, 201);
+  const invite = await request(app)
+    .post(`/api/families/${fam.body.family.id}/invite-codes`)
+    .set('Authorization', 'Bearer ' + 'token-' + 'alice')
+    .send({ role: 'child', relation: 'Con' });
+  assert.equal(invite.status, 201);
+  assert.match(invite.body.code, /^\d{6}$/);
 
-  // Owner cannot redeem own code
-  const selfRes = await request(app)
-    .post('/api/pairing-codes/123456/redeem')
-    .set('Authorization', 'Bearer token-alice');
-  assert.equal(selfRes.status, 403);
-
-  // Bob redeems successfully -> bidirectional circle_members
-  const redeemRes = await request(app)
-    .post('/api/pairing-codes/123456/redeem')
-    .set('Authorization', 'Bearer token-bob');
-  assert.equal(redeemRes.status, 200);
-  assert.equal(redeemRes.body.pairing.status, 'used');
-
+  const joined = await request(app)
+    .post('/api/families/join')
+    .set('Authorization', 'Bearer ' + 'token-' + 'bob')
+    .send({ code: invite.body.code });
+  assert.equal(joined.status, 200);
+  assert.equal(joined.body.family.myRole, 'child');
   assert.equal(
     await repos.users.isCircleMember('AliceUid00000000000001', 'BobUid0000000000000002'),
     true,
   );
-  assert.equal(
-    await repos.users.isCircleMember('BobUid0000000000000002', 'AliceUid00000000000001'),
-    true,
-  );
-  assert.ok(emitted.some((e) => e.event === 'pairing:used'));
-
-  // Re-redeem fails with 409
-  const secondRedeem = await request(app)
-    .post('/api/pairing-codes/123456/redeem')
-    .set('Authorization', 'Bearer token-eve');
-  assert.equal(secondRedeem.status, 409);
+  const reuse = await request(app)
+    .post('/api/families/join')
+    .set('Authorization', 'Bearer ' + 'token-' + 'bob')
+    .send({ code: invite.body.code });
+  assert.equal(reuse.status, 409);
 });
 
 test('Locations, SOS, Geofence, and Journeys enforce strict circle RBAC (Eve gets 403 / empty)', async () => {
   const { app, repos, emitted } = setupTestApp();
-  await repos.users.addCircleMember('AliceUid00000000000001', 'BobUid0000000000000002', {
-    bidirectional: true,
-  });
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   // Alice publishes encrypted location
   const locRes = await request(app)
@@ -275,9 +272,22 @@ test('Locations, SOS, Geofence, and Journeys enforce strict circle RBAC (Eve get
   assert.equal(eveJourney.status, 403);
 });
 
-test('Chats enforce member immutability, Zero-Knowledge (no plaintext), and Eve gets 403', async () => {
+test('Family group chat enforces member immutability, Zero-Knowledge (no plaintext), and Eve gets 403', async () => {
   const { app } = setupTestApp();
-  const chatId = 'chat_AliceUid00000000000001_BobUid0000000000000002';
+
+  // Quy tắc mới (gia đình): chỉ chat khi cùng một gia đình.
+  const fam = await request(app)
+    .post('/api/families')
+    .set('Authorization', 'Bearer token-alice')
+    .send({ name: 'Nhà Alice' });
+  assert.equal(fam.status, 201);
+  const addBob = await request(app)
+    .post(`/api/families/${fam.body.family.id}/members`)
+    .set('Authorization', 'Bearer token-alice')
+    .send({ uid: 'BobUid0000000000000002', role: 'child' });
+  assert.equal(addBob.status, 201);
+  const chatId = fam.body.family.chatId;
+  assert.ok(chatId.startsWith('chat_'));
 
   const createChat = await request(app)
     .put(`/api/chats/${chatId}`)
@@ -335,7 +345,8 @@ test('Chats enforce member immutability, Zero-Knowledge (no plaintext), and Eve 
 });
 
 test('Calls enforce participant-only signaling, immutable endpoints, and WebRTC SDP/ICE', async () => {
-  const { app } = setupTestApp();
+  const { app, repos } = setupTestApp();
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   const startRes = await request(app)
     .post('/api/calls')
@@ -395,9 +406,7 @@ test('Realtime Socket.IO hub initializes cleanly on HTTP server', async () => {
 
 test('Journeys enforce Zero-Knowledge destination stripping, shareCodeHash validation, and GET /by-code/:codeHash RBAC + expiry', async () => {
   const { app, repos } = setupTestApp();
-  await repos.users.addCircleMember('AliceUid00000000000001', 'BobUid0000000000000002', {
-    bidirectional: true,
-  });
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   const validHash = 'a'.repeat(64);
   const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
@@ -479,10 +488,11 @@ test('Journeys enforce Zero-Knowledge destination stripping, shareCodeHash valid
   assert.equal(eveExpired.status, 403);
 });
 
-test('postgresRepositories.journeys runs idempotent schema migration, strips destination_name, and queries by share_code_hash', async () => {
+test('postgresRepositories.journeys (V2) strips destination_name and queries by share_code_hash', async () => {
   const queries = [];
   const mockRow = {
     journey_id: 'pg-j-1',
+    family_id: 'fam-pg-1',
     user_id: 'AliceUid00000000000001',
     destination_name: null,
     encrypted_destination: 'ENC_DEST',
@@ -498,7 +508,7 @@ test('postgresRepositories.journeys runs idempotent schema migration, strips des
     encrypted_latest_location: 'ENC_LOC',
     recipient_keys_json: { BobUid0000000000000002: { wrappedKey: 'k' } },
     share_code_hash: 'd'.repeat(64),
-    expires_at: '2026-12-15T14:00:00.000Z',
+    expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     cancel_reason: null,
     created_at: '2026-12-15T13:00:00.000Z',
     updated_at: '2026-12-15T13:00:00.000Z',
@@ -513,6 +523,12 @@ test('postgresRepositories.journeys runs idempotent schema migration, strips des
     },
     async query(sql, params = []) {
       queries.push({ sql, params });
+      if (/INSERT INTO journeys/i.test(sql)) {
+        return [mockRow];
+      }
+      if (/FROM family_members/i.test(sql)) {
+        return [{ family_id: 'fam-pg-1', a_role: 'head', b_role: 'child' }];
+      }
       if (/SELECT/i.test(sql) && /FROM journeys/i.test(sql)) {
         return [mockRow];
       }
@@ -526,6 +542,7 @@ test('postgresRepositories.journeys runs idempotent schema migration, strips des
   const pgRepos = createPostgresRepositories(mockDb);
   const created = await pgRepos.journeys.create({
     journeyId: 'pg-j-1',
+    familyId: 'fam-pg-1',
     userId: 'AliceUid00000000000001',
     destinationName: 'Plaintext Should Not Persist',
     encryptedDestination: 'ENC_DEST',
@@ -537,13 +554,13 @@ test('postgresRepositories.journeys runs idempotent schema migration, strips des
   assert.equal(created.destinationName, null);
   assert.equal(created.shareCodeHash, 'd'.repeat(64));
   assert.deepEqual(created.recipientKeys, { BobUid0000000000000002: { wrappedKey: 'k' } });
-  assert.ok(queries.some((q) => /ALTER TABLE journeys[\s\S]*ADD COLUMN IF NOT EXISTS share_code_hash/i.test(q.sql)));
-  assert.ok(queries.some((q) => /ADD COLUMN IF NOT EXISTS recipient_keys_json JSONB/i.test(q.sql)));
+  assert.ok(!queries.some((q) => /ALTER TABLE/i.test(q.sql)), 'không tự migrate nữa');
   const insertQ = queries.find((q) => /INSERT INTO journeys/i.test(q.sql));
   assert.ok(insertQ);
-  assert.equal(insertQ.params[2], null);
-  assert.equal(insertQ.params[13], JSON.stringify({ BobUid0000000000000002: { wrappedKey: 'k' } }));
-  assert.equal(insertQ.params[14], 'd'.repeat(64));
+  assert.equal(insertQ.params[1], 'fam-pg-1');
+  assert.equal(insertQ.params[3], null);
+  assert.equal(insertQ.params[14], JSON.stringify({ BobUid0000000000000002: { wrappedKey: 'k' } }));
+  assert.equal(insertQ.params[15], 'd'.repeat(64));
 
   const found = await pgRepos.journeys.getByShareCodeHash('d'.repeat(64));
   assert.equal(found.journey.journeyId, 'pg-j-1');
@@ -556,9 +573,7 @@ test('postgresRepositories.journeys runs idempotent schema migration, strips des
 
 test('Journeys persist, return, and emit recipientKeys, and resist cross-user shareCodeHash shadowing', async () => {
   const { app, repos, emitted } = setupTestApp();
-  await repos.users.addCircleMember('AliceUid00000000000001', 'BobUid0000000000000002', {
-    bidirectional: true,
-  });
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   const sharedHash = 'e'.repeat(64);
   const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
@@ -601,7 +616,9 @@ test('Journeys persist, return, and emit recipientKeys, and resist cross-user sh
     ),
   );
 
-  // Eve (attacker outside circle) creates a newer journey with the SAME shareCodeHash
+  // Eve (ngoài gia đình Alice) tạo hành trình mới hơn với CÙNG shareCodeHash
+  // trong gia đình riêng của Eve.
+  await makeFamily(repos, 'EveUid0000000000000003', []);
   await new Promise((r) => setTimeout(r, 5));
   const eveShadow = await request(app)
     .post('/api/journeys')

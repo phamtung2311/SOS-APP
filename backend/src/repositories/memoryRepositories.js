@@ -1,80 +1,30 @@
+import { createMemoryFamiliesRepo } from './familyMemory.js';
+import { isGhostUntilActive } from './familyShared.js';
+
 /**
- * In-memory implementation of the repository interface used strictly for
- * automated unit/integration tests (`node --test`) when MySQL is not running.
+ * Repository in-memory cho test — cùng interface/ngữ nghĩa Schema Gia đình V2
+ * với bản PostgreSQL: không circle/pairing/invitation/buzz/community,
+ * quan hệ = cùng gia đình, chat = nhóm gia đình, ghost chỉ phụ huynh.
  */
-function getReciprocalRelation(relation) {
-  switch ((relation ?? '').trim()) {
-    case 'Mẹ':
-    case 'Bố':
-    case 'Bố/Mẹ':
-      return 'Con';
-    case 'Con':
-    case 'Con trai':
-    case 'Con gái':
-      return 'Bố/Mẹ';
-    case 'Ông':
-    case 'Bà':
-    case 'Ông/Bà':
-      return 'Cháu';
-    case 'Cháu':
-      return 'Ông/Bà';
-    case 'Vợ':
-      return 'Chồng';
-    case 'Chồng':
-      return 'Vợ';
-    case 'Anh':
-    case 'Chị':
-    case 'Anh/Chị':
-      return 'Em';
-    case 'Em':
-      return 'Anh/Chị';
-    case 'Bạn bè':
-      return 'Bạn bè';
-    case 'Khác':
-      return 'Khác';
-    default:
-      return 'Người thân';
-  }
-}
-
-function isSameReciprocalGroup(existingRel, targetReciprocal) {
-  const cur = (existingRel ?? '').trim();
-  const target = (targetReciprocal ?? '').trim();
-  if (!cur || !target) return false;
-  if (cur === target) return true;
-  if (target === 'Bố/Mẹ' && (cur === 'Bố' || cur === 'Mẹ')) return true;
-  if (target === 'Con' && (cur === 'Con trai' || cur === 'Con gái')) return true;
-  if (target === 'Ông/Bà' && (cur === 'Ông' || cur === 'Bà')) return true;
-  if (target === 'Anh/Chị' && (cur === 'Anh' || cur === 'Chị')) return true;
-  return false;
-}
-
 export function createMemoryRepositories() {
   const usersMap = new Map();
-  const circleMembers = new Map(); // userUid -> Set<memberUid>
   const keyBackupsMap = new Map();
   const fcmTokensMap = new Map();
-  const pairingCodesMap = new Map();
-  const invitationsMap = new Map();
   const locationsMap = new Map();
   const geofenceEventsList = [];
   const safeZonesMap = new Map();
-  const circleMemberSettings = new Map();
   const sosEventsMap = new Map();
   const journeysMap = new Map();
-  const chatsMap = new Map();
   const messagesMap = new Map(); // chatId -> Map<msgId, msg>
+  const chatTypingMap = new Map(); // chatId -> typing payload
   const callsMap = new Map();
   const devicesMap = new Map();
   const securityEventsList = [];
   const remoteCommandsMap = new Map();
   const deadManSwitchesMap = new Map();
-  const evidenceLedgerMap = new Map(); // sosId -> Array<entry> (Append-Only)
-  const communityRisksMap = new Map(); // id -> CommunityRiskReport
-  const sosRespondersMap = new Map(); // sosId -> Map<uid, responder>
-  const buzzesList = [];
-  const avatarsMap = new Map(); // uid -> { contentType, data, sha256, updatedAt }
-  const isGhostActive = (u) => Boolean(u?.ghostUntil && new Date(u.ghostUntil).getTime() > Date.now());
+  const evidenceLedgerMap = new Map();
+  const sosRespondersMap = new Map();
+  const avatarsMap = new Map();
 
   const ensureUser = (uid, email = null, displayName = null) => {
     if (!usersMap.has(uid)) {
@@ -90,34 +40,32 @@ export function createMemoryRepositories() {
         keystoreProtected: true,
         role: 'user',
         accountStatus: 'active',
-        ghostUntil: null,
         createdAt: now,
         updatedAt: now,
       });
+    } else if (displayName && usersMap.get(uid).displayName === 'Người dùng') {
+      usersMap.get(uid).displayName = displayName;
     }
   };
 
-  const linkCircle = (a, b) => {
-    if (!a || !b || a === b) return;
-    ensureUser(a);
-    ensureUser(b);
-    if (!circleMembers.has(a)) circleMembers.set(a, new Set());
-    circleMembers.get(a).add(b);
-  };
+  const families = createMemoryFamiliesRepo({
+    usersMap, locationsMap, safeZonesMap, ensureUser,
+  });
 
-  const isCircleMember = (ownerUid, candidateUid) => {
-    if (ownerUid === candidateUid) return true;
-    return circleMembers.get(ownerUid)?.has(candidateUid) ?? false;
+  const familyRequiredError = () => {
+    const err = new Error('User must belong to a family first');
+    err.code = 'FAMILY_REQUIRED';
+    err.status = 409;
+    return err;
   };
 
   const users = {
-    async ping() {
-      return true;
-    },
+    async ping() { return true; },
     async getByUid(uid) {
       const u = usersMap.get(uid);
       if (!u) return null;
-      return { ...u, members: Array.from(circleMembers.get(uid) ?? []) };
+      const ghost = await families.getGhost(uid);
+      return { ...u, ...ghost, members: await families.listCoMemberUids(uid) };
     },
     async getByEmail(email) {
       const norm = email.trim().toLowerCase();
@@ -129,7 +77,7 @@ export function createMemoryRepositories() {
     async upsertProfile(uid, payload) {
       const now = new Date().toISOString();
       const prev = usersMap.get(uid);
-      const next = {
+      usersMap.set(uid, {
         uid,
         email: payload.email ? payload.email.trim().toLowerCase() : (prev?.email ?? ''),
         displayName: payload.displayName ?? prev?.displayName ?? 'Người dùng',
@@ -138,431 +86,106 @@ export function createMemoryRepositories() {
             ? prev.photoUrl
             : (payload.photoUrl ?? prev?.photoUrl ?? null),
         publicKey: payload.publicKey ?? prev?.publicKey ?? null,
-        fingerprint:
-          payload.fingerprint ?? payload.publicKeyFingerprint ?? prev?.fingerprint ?? null,
+        fingerprint: payload.fingerprint ?? payload.publicKeyFingerprint ?? prev?.fingerprint ?? null,
         publicKeyFingerprint:
           payload.publicKeyFingerprint ?? payload.fingerprint ?? prev?.publicKeyFingerprint ?? null,
-        keystoreProtected:
-          payload.keystoreProtected !== undefined
-            ? Boolean(payload.keystoreProtected)
-            : (prev?.keystoreProtected ?? true),
+        keystoreProtected: payload.keystoreProtected !== undefined
+          ? Boolean(payload.keystoreProtected) : (prev?.keystoreProtected ?? true),
         role: prev?.role ?? 'user',
         accountStatus: prev?.accountStatus ?? 'active',
         createdAt: prev?.createdAt ?? now,
         updatedAt: now,
-      };
-      usersMap.set(uid, next);
+      });
       return users.getByUid(uid);
     },
-    async countAll() {
-      return usersMap.size;
-    },
+    async countAll() { return usersMap.size; },
     async listAll({ limit = 200 } = {}) {
       const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-      return Array.from(usersMap.values())
+      return [...usersMap.values()]
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, safeLimit)
         .map((u) => ({
-          uid: u.uid,
-          email: u.email ?? '',
-          displayName: u.displayName ?? 'Người dùng',
-          role: u.role ?? 'user',
-          accountStatus: u.accountStatus ?? 'active',
+          uid: u.uid, email: u.email ?? '', displayName: u.displayName ?? 'Người dùng',
+          role: u.role ?? 'user', accountStatus: u.accountStatus ?? 'active',
           publicKeyFingerprint: u.publicKeyFingerprint ?? null,
-          createdAt: u.createdAt,
-          updatedAt: u.updatedAt,
+          createdAt: u.createdAt, updatedAt: u.updatedAt,
         }));
     },
     async setAccountStatus(uid, accountStatus) {
       ensureUser(uid);
-      const prev = usersMap.get(uid);
-      const next = {
-        ...prev,
-        accountStatus,
-        updatedAt: new Date().toISOString(),
-      };
-      usersMap.set(uid, next);
+      usersMap.set(uid, { ...usersMap.get(uid), accountStatus, updatedAt: new Date().toISOString() });
       return users.getByUid(uid);
     },
     async setRole(uid, role) {
       ensureUser(uid);
-      const prev = usersMap.get(uid);
-      const next = {
-        ...prev,
-        role,
-        updatedAt: new Date().toISOString(),
-      };
-      usersMap.set(uid, next);
+      usersMap.set(uid, { ...usersMap.get(uid), role, updatedAt: new Date().toISOString() });
       return users.getByUid(uid);
     },
     async setGhostMode(uid, ghostUntil) {
-      ensureUser(uid);
-      const prev = usersMap.get(uid);
-      usersMap.set(uid, { ...prev, ghostUntil: ghostUntil ?? null, updatedAt: new Date().toISOString() });
-      const u = usersMap.get(uid);
-      return { uid, isGhost: isGhostActive(u), ghostUntil: isGhostActive(u) ? u.ghostUntil : null };
+      const status = await families.setGhost(uid, ghostUntil);
+      return status ?? { uid, isGhost: false, ghostUntil: null, forbidden: true };
     },
-    async getGhostStatus(uid) {
-      const u = usersMap.get(uid);
-      return { uid, isGhost: isGhostActive(u), ghostUntil: isGhostActive(u) ? u.ghostUntil : null };
-    },
+    async getGhostStatus(uid) { return families.getGhost(uid); },
     async saveAvatar(uid, { contentType, data, sha256 }) {
       ensureUser(uid);
       const now = new Date().toISOString();
       avatarsMap.set(uid, { contentType, data: Buffer.from(data), sha256, updatedAt: now });
       const photoUrl = `/api/avatars/${encodeURIComponent(uid)}?v=${String(sha256).slice(0, 12)}`;
-      const prev = usersMap.get(uid);
-      usersMap.set(uid, { ...prev, photoUrl, updatedAt: now });
+      usersMap.set(uid, { ...usersMap.get(uid), photoUrl, updatedAt: now });
       return { uid, photoUrl, contentType, byteSize: data.length, sha256, updatedAt: now };
     },
     async getAvatar(uid) {
       const a = avatarsMap.get(uid);
       if (!a) return null;
-      return { uid, contentType: a.contentType, data: Buffer.from(a.data), sha256: a.sha256, byteSize: a.data.length, updatedAt: a.updatedAt };
+      return {
+        uid, contentType: a.contentType, data: Buffer.from(a.data), sha256: a.sha256,
+        byteSize: a.data.length, updatedAt: a.updatedAt,
+      };
     },
     async deleteAvatar(uid) {
       const existed = avatarsMap.delete(uid);
       const prev = usersMap.get(uid);
-      if (prev && typeof prev.photoUrl === 'string' && prev.photoUrl.startsWith(`/api/avatars/${encodeURIComponent(uid)}`)) {
+      if (prev && typeof prev.photoUrl === 'string'
+        && prev.photoUrl.startsWith(`/api/avatars/${encodeURIComponent(uid)}`)) {
         usersMap.set(uid, { ...prev, photoUrl: null, updatedAt: new Date().toISOString() });
       }
       return { uid, deleted: existed, photoUrl: usersMap.get(uid)?.photoUrl ?? null };
     },
-    async listCircleMemberUids(uid) {
-      return Array.from(circleMembers.get(uid) ?? []);
-    },
-    async listCircleMembers(uid) {
-      const ids = Array.from(circleMembers.get(uid) ?? []);
-      return ids
-        .map((id) => usersMap.get(id))
-        .filter(Boolean)
-        .map((u) => {
-          const mine = circleMemberSettings.get(`${uid}:${u.uid}`) ?? {};
-          const peer = circleMemberSettings.get(`${u.uid}:${uid}`) ?? {};
-          return {
-            ...u,
-            relation: mine.relation ?? 'Người thân',
-            isGuardian: Boolean(mine.isGuardian),
-            alertEnabled: mine.alertEnabled !== false,
-            canViewLocation: mine.canViewLocation !== false,
-            isGuardedByMember: Boolean(mine.guardianLocked),
-            guardianStatus: mine.guardianStatus ?? 'none',
-            guardianRequestedBy: mine.guardianRequestedBy ?? null,
-            peerCanShareWithMe:
-              peer.canViewLocation !== false || Boolean(peer.guardianLocked),
-            isGhost: isGhostActive(u),
-            ghostUntil: isGhostActive(u) ? u.ghostUntil : null,
-            outgoingGuardianStatus: peer.guardianStatus ?? 'none',
-            outgoingGuardianLocked: Boolean(peer.guardianLocked),
-          };
-        });
-    },
+    async listCircleMemberUids(uid) { return families.listCoMemberUids(uid); },
+    async listCircleMembers(uid) { return families.listCoMembers(uid); },
     async isCircleMember(ownerUid, candidateUid) {
-      return isCircleMember(ownerUid, candidateUid);
-    },
-    async hasCircleConsent(uidA, uidB) {
-      if (!uidA || !uidB || uidA === uidB) return false;
-      if (isCircleMember(uidA, uidB) || isCircleMember(uidB, uidA)) return true;
-      for (const inv of invitationsMap.values()) {
-        if (
-          inv.status === 'accepted' &&
-          ((inv.senderUid === uidA && inv.recipientUid === uidB) ||
-            (inv.senderUid === uidB && inv.recipientUid === uidA))
-        ) {
-          return true;
-        }
-      }
-      for (const p of pairingCodesMap.values()) {
-        if (
-          p.status === 'used' &&
-          ((p.uid === uidA && p.usedByUid === uidB) ||
-            (p.uid === uidB && p.usedByUid === uidA))
-        ) {
-          return true;
-        }
-      }
-      return false;
-    },
-    async addCircleMember(userUid, memberUid, { bidirectional = false, relation = null } = {}) {
-      linkCircle(userUid, memberUid);
-      const cur = circleMemberSettings.get(`${userUid}:${memberUid}`) ?? {};
-      const effRel = relation && String(relation).trim() ? String(relation).trim() : null;
-      circleMemberSettings.set(`${userUid}:${memberUid}`, {
-        relation: effRel && (!cur.relation || cur.relation === 'Người thân')
-          ? effRel
-          : (cur.relation ?? effRel ?? 'Người thân'),
-        isGuardian: cur.isGuardian ?? false,
-        alertEnabled: cur.alertEnabled ?? true,
-        canViewLocation: cur.canViewLocation ?? true,
-        guardianLocked: cur.guardianLocked ?? false,
-        guardianStatus: cur.guardianStatus ?? 'none',
-        guardianRequestedBy: cur.guardianRequestedBy ?? null,
-      });
-      if (bidirectional) {
-        linkCircle(memberUid, userUid);
-        const peerCur = circleMemberSettings.get(`${memberUid}:${userUid}`) ?? {};
-        const peerRel = effRel ? getReciprocalRelation(effRel) : 'Người thân';
-        circleMemberSettings.set(`${memberUid}:${userUid}`, {
-          relation: (!peerCur.relation || peerCur.relation === 'Người thân')
-            ? peerRel
-            : peerCur.relation,
-          isGuardian: peerCur.isGuardian ?? false,
-          alertEnabled: peerCur.alertEnabled ?? true,
-          canViewLocation: peerCur.canViewLocation ?? true,
-          guardianLocked: peerCur.guardianLocked ?? false,
-          guardianStatus: peerCur.guardianStatus ?? 'none',
-          guardianRequestedBy: peerCur.guardianRequestedBy ?? null,
-        });
-      }
-    },
-    async updateCircleMemberSettings(userUid, memberUid, settings = {}) {
-      if (!isCircleMember(userUid, memberUid)) return null;
-      const key = `${userUid}:${memberUid}`;
-      const cur = circleMemberSettings.get(key) ?? {};
-      const next = {
-        ...cur,
-        relation: settings.relation ?? cur.relation ?? 'Người thân',
-        isGuardian: settings.isGuardian ?? cur.isGuardian ?? false,
-        alertEnabled: settings.alertEnabled ?? cur.alertEnabled ?? true,
-        canViewLocation: cur.canViewLocation ?? true,
-        guardianLocked: cur.guardianLocked ?? false,
-        guardianStatus: cur.guardianStatus ?? 'none',
-      };
-      circleMemberSettings.set(key, next);
-      if (settings.relation) {
-        const peerKey = `${memberUid}:${userUid}`;
-        const peerCur = circleMemberSettings.get(peerKey) ?? {};
-        const reciprocal = getReciprocalRelation(settings.relation);
-        if (!isSameReciprocalGroup(peerCur.relation, reciprocal)) {
-          circleMemberSettings.set(peerKey, {
-            ...peerCur,
-            relation: reciprocal,
-          });
-        }
-      }
-      if (settings.isGuardian === false) {
-        const peerKey = `${memberUid}:${userUid}`;
-        const peerCur = circleMemberSettings.get(peerKey) ?? {};
-        circleMemberSettings.set(peerKey, {
-          ...peerCur,
-          guardianLocked: false,
-          guardianStatus: 'none',
-          guardianRequestedBy: null,
-        });
-        for (const [zoneId, zone] of safeZonesMap.entries()) {
-          if (zone.guardianUid === userUid && zone.targetUid === memberUid) {
-            safeZonesMap.delete(zoneId);
-          }
-        }
-      }
-      return { userUid, memberUid, ...next };
+      return families.isCoMember(ownerUid, candidateUid);
     },
     async getCircleMemberSettings(userUid, memberUid) {
-      if (!isCircleMember(userUid, memberUid)) return null;
-      const cur = circleMemberSettings.get(`${userUid}:${memberUid}`) ?? {};
-      const peer = circleMemberSettings.get(`${memberUid}:${userUid}`) ?? {};
-      return {
-        userUid,
-        memberUid,
-        relation: cur.relation ?? 'Người thân',
-        isGuardian: Boolean(cur.isGuardian),
-        alertEnabled: cur.alertEnabled !== false,
-        canViewLocation: cur.canViewLocation !== false,
-        guardianLocked: Boolean(cur.guardianLocked),
-        guardianStatus: cur.guardianStatus ?? 'none',
-        guardianRequestedBy: cur.guardianRequestedBy ?? null,
-        outgoingGuardianStatus: peer.guardianStatus ?? 'none',
-        outgoingGuardianLocked: Boolean(peer.guardianLocked),
-      };
+      return families.getCoMemberSettings(userUid, memberUid);
     },
-    async updateMemberPrivacy(ownerUid, viewerUid, { canViewLocation }) {
-      const existing = await users.getCircleMemberSettings(ownerUid, viewerUid);
-      if (!existing) return { notFound: true };
-      if (existing.guardianLocked && !canViewLocation) {
-        return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
-      }
-      const key = `${ownerUid}:${viewerUid}`;
-      const cur = circleMemberSettings.get(key) ?? {};
-      const next = { ...cur, canViewLocation: Boolean(canViewLocation) };
-      circleMemberSettings.set(key, next);
-      return {
-        settings: {
-          userUid: ownerUid,
-          memberUid: viewerUid,
-          canViewLocation: Boolean(canViewLocation),
-          guardianLocked: Boolean(next.guardianLocked),
-          guardianStatus: next.guardianStatus ?? 'none',
-        },
-      };
+    async updateCircleMemberSettings(userUid, memberUid, settings = {}) {
+      return families.updateCoMemberSettings(userUid, memberUid, settings);
+    },
+    async updateMemberPrivacy(ownerUid, viewerUid, opts) {
+      return families.updateMemberPrivacy(ownerUid, viewerUid, opts);
     },
     async requestGuardian(guardianUid, targetUid) {
-      if (!isCircleMember(targetUid, guardianUid)) return null;
-      const gKey = `${guardianUid}:${targetUid}`;
-      const gCur = circleMemberSettings.get(gKey) ?? {};
-      if (gCur.guardianLocked) {
-        return { forbidden: true, reason: 'GUARDIAN_CONFLICT' };
-      }
-      circleMemberSettings.set(gKey, { ...gCur, isGuardian: true });
-      const tKey = `${targetUid}:${guardianUid}`;
-      const tCur = circleMemberSettings.get(tKey) ?? {};
-      const nextStatus = tCur.guardianLocked ? 'active' : 'pending';
-      circleMemberSettings.set(tKey, {
-        ...tCur,
-        guardianStatus: nextStatus,
-        guardianRequestedBy: guardianUid,
-      });
-      return {
-        guardianUid,
-        targetUid,
-        guardianStatus: nextStatus,
-        guardianLocked: Boolean(tCur.guardianLocked),
-      };
+      return families.requestGuardian(guardianUid, targetUid);
     },
     async respondGuardian(targetUid, guardianUid, accept) {
-      if (!isCircleMember(targetUid, guardianUid)) return null;
-      const tKey = `${targetUid}:${guardianUid}`;
-      const tCur = circleMemberSettings.get(tKey) ?? {};
-      const gKey = `${guardianUid}:${targetUid}`;
-      const gCur = circleMemberSettings.get(gKey) ?? {};
-      if (accept) {
-        circleMemberSettings.set(tKey, {
-          ...tCur,
-          guardianStatus: 'active',
-          guardianLocked: true,
-          canViewLocation: true,
-          guardianRequestedBy: guardianUid,
-        });
-        circleMemberSettings.set(gKey, { ...gCur, isGuardian: true });
-        return {
-          guardianUid,
-          targetUid,
-          guardianStatus: 'active',
-          guardianLocked: true,
-          canViewLocation: true,
-        };
-      }
-      if (!accept && tCur.guardianLocked) {
-        return { forbidden: true };
-      }
-      circleMemberSettings.set(tKey, {
-        ...tCur,
-        guardianStatus: 'none',
-        guardianLocked: false,
-        guardianRequestedBy: null,
-      });
-      circleMemberSettings.set(gKey, { ...gCur, isGuardian: false });
-      return { guardianUid, targetUid, guardianStatus: 'none', guardianLocked: false };
+      return families.respondGuardian(targetUid, guardianUid, accept);
     },
     async revokeGuardian(guardianUid, targetUid) {
-      if (!isCircleMember(guardianUid, targetUid) || !isCircleMember(targetUid, guardianUid)) {
-        return null;
-      }
-      const gKey = `${guardianUid}:${targetUid}`;
-      const gCur = circleMemberSettings.get(gKey) ?? {};
-      const tKey = `${targetUid}:${guardianUid}`;
-      const tCur = circleMemberSettings.get(tKey) ?? {};
-
-      const callerIsGuardian =
-        Boolean(gCur.isGuardian) ||
-        Boolean(tCur.guardianLocked) ||
-        tCur.guardianStatus === 'active' ||
-        tCur.guardianStatus === 'pending';
-
-      if (!callerIsGuardian) {
-        if (Boolean(gCur.guardianLocked)) {
-          return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
-        }
-        return { forbidden: true, reason: 'NOT_GUARDIAN' };
-      }
-
-      circleMemberSettings.set(gKey, {
-        ...gCur,
-        isGuardian: false,
-        alertEnabled: false,
-      });
-      circleMemberSettings.set(tKey, {
-        ...tCur,
-        guardianLocked: false,
-        guardianStatus: 'none',
-        guardianRequestedBy: null,
-      });
-
-      const deletedZoneIds = [];
-      for (const [zoneId, zone] of safeZonesMap.entries()) {
-        if (zone.guardianUid === guardianUid && zone.targetUid === targetUid) {
-          safeZonesMap.delete(zoneId);
-          deletedZoneIds.push(zoneId);
-        }
-      }
-
-      return {
-        guardianUid,
-        targetUid,
-        guardianStatus: 'none',
-        guardianLocked: false,
-        isGuardian: false,
-        revokedByGuardian: true,
-        deletedZoneIds,
-      };
-    },
-    async removeCircleMember(userUid, memberUid) {
-      const existing = await users.getCircleMemberSettings(userUid, memberUid);
-      if (existing?.guardianLocked) {
-        return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
-      }
-      circleMembers.get(userUid)?.delete(memberUid);
-      circleMembers.get(memberUid)?.delete(userUid);
-      circleMemberSettings.delete(`${userUid}:${memberUid}`);
-      circleMemberSettings.delete(`${memberUid}:${userUid}`);
-      for (const [zoneId, zone] of safeZonesMap.entries()) {
-        if (
-          (zone.guardianUid === userUid && zone.targetUid === memberUid) ||
-          (zone.guardianUid === memberUid && zone.targetUid === userUid)
-        ) {
-          safeZonesMap.delete(zoneId);
-        }
-      }
-      const now = new Date().toISOString();
-      for (const inv of invitationsMap.values()) {
-        if (
-          inv.status === 'accepted' &&
-          ((inv.senderUid === userUid && inv.recipientUid === memberUid) ||
-            (inv.senderUid === memberUid && inv.recipientUid === userUid))
-        ) {
-          inv.status = 'revoked';
-          inv.updatedAt = now;
-        }
-      }
-      for (const p of pairingCodesMap.values()) {
-        if (
-          p.status === 'used' &&
-          ((p.uid === userUid && p.usedByUid === memberUid) ||
-            (p.uid === memberUid && p.usedByUid === userUid))
-        ) {
-          p.status = 'revoked';
-        }
-      }
-      return { ok: true };
+      return families.revokeGuardian(guardianUid, targetUid);
     },
     async saveFcmToken(uid, fcmToken) {
       ensureUser(uid);
       fcmTokensMap.set(uid, { fcmToken, updatedAt: new Date().toISOString() });
     },
-    async getFcmToken(uid) {
-      return fcmTokensMap.get(uid) ?? null;
-    },
+    async getFcmToken(uid) { return fcmTokensMap.get(uid) ?? null; },
     async getFcmTokensByUids(uids) {
       const uniqueUids = Array.isArray(uids)
         ? [...new Set(uids.map((u) => String(u ?? '').trim()).filter(Boolean))]
         : [];
-      const results = [];
-      for (const uid of uniqueUids) {
-        const rec = fcmTokensMap.get(uid);
-        if (rec?.fcmToken) {
-          results.push({ uid, fcmToken: rec.fcmToken });
-        }
-      }
-      return results;
+      return uniqueUids
+        .filter((uid) => fcmTokensMap.get(uid)?.fcmToken)
+        .map((uid) => ({ uid, fcmToken: fcmTokensMap.get(uid).fcmToken }));
     },
   };
 
@@ -571,215 +194,124 @@ export function createMemoryRepositories() {
       return keyBackupsMap.get(uid) ? { ...keyBackupsMap.get(uid) } : null;
     },
     async upsert(uid, data, { overwriteExisting = false } = {}) {
-      if (keyBackupsMap.has(uid) && !overwriteExisting) {
-        return { conflict: true };
-      }
+      ensureUser(uid);
+      if (keyBackupsMap.has(uid) && !overwriteExisting) return { conflict: true };
       const now = new Date().toISOString();
       const prev = keyBackupsMap.get(uid);
       const record = {
-        version: data.version,
-        alg: data.alg,
-        iterations: Number(data.iterations),
-        salt: data.salt,
-        nonce: data.nonce,
-        ciphertext: data.ciphertext,
-        mac: data.mac,
-        publicKey: data.publicKey ?? '',
-        publicKeyFingerprint: data.publicKeyFingerprint ?? '',
-        createdAt: prev?.createdAt ?? now,
-        updatedAt: now,
+        version: data.version, alg: data.alg, iterations: Number(data.iterations),
+        salt: data.salt, nonce: data.nonce, ciphertext: data.ciphertext, mac: data.mac,
+        publicKey: data.publicKey ?? '', publicKeyFingerprint: data.publicKeyFingerprint ?? '',
+        createdAt: prev?.createdAt ?? now, updatedAt: now,
       };
       keyBackupsMap.set(uid, record);
       return { conflict: false, backup: { ...record } };
     },
-    async delete(uid) {
-      keyBackupsMap.delete(uid);
-    },
+    async delete(uid) { keyBackupsMap.delete(uid); },
   };
 
-  const pairingCodes = {
-    async create({ code, uid, name, email, expiresAt }) {
-      ensureUser(uid, email, name);
-      const record = {
-        code,
-        uid,
-        name: name ?? 'Thành viên',
-        email: email ?? null,
-        status: 'active',
-        usedByUid: null,
-        usedAt: null,
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(expiresAt).toISOString(),
+  async function locationView(rec, viewerUid) {
+    const ghost = await families.getGhost(rec.uid);
+    if (!viewerUid || viewerUid === rec.uid) return { ...rec, ...ghost };
+    if (ghost.isGhost) {
+      return { ...rec, isSharing: false, ...ghost, encryptedPos: null, recipientKeys: null };
+    }
+    const settings = await families.getCoMemberSettings(viewerUid, rec.uid);
+    const isGuardian = Boolean(settings?.outgoingGuardianLocked);
+    const canView = settings?.canViewLocation !== false || isGuardian;
+    if (!canView || (!rec.isSharing && !isGuardian)) {
+      return {
+        ...rec, isSharing: false, isGhost: false, ghostUntil: null,
+        encryptedPos: null, recipientKeys: null,
       };
-      pairingCodesMap.set(code, record);
-      return { ...record };
-    },
-    async getByCode(code) {
-      return pairingCodesMap.get(code) ? { ...pairingCodesMap.get(code) } : null;
-    },
-    async redeem(code, redeemerUid, redeemerEmail = null) {
-      const record = pairingCodesMap.get(code);
-      if (!record) return { status: 'NOT_FOUND' };
-      if (record.status !== 'active') return { status: 'NOT_ACTIVE' };
-      if (Date.now() >= new Date(record.expiresAt).getTime()) return { status: 'EXPIRED' };
-      if (record.uid === redeemerUid) return { status: 'SELF_PAIR' };
-      ensureUser(redeemerUid, redeemerEmail);
-      record.status = 'used';
-      record.usedByUid = redeemerUid;
-      record.usedAt = new Date().toISOString();
-      linkCircle(record.uid, redeemerUid);
-      linkCircle(redeemerUid, record.uid);
-      return { status: 'OK', pairing: { ...record } };
-    },
-    async delete(code) {
-      pairingCodesMap.delete(code);
-    },
-  };
-
-  const invitations = {
-    async listForUser(uid, email) {
-      const norm = email ? email.trim().toLowerCase() : null;
-      return Array.from(invitationsMap.values())
-        .filter(
-          (i) =>
-            i.senderUid === uid ||
-            i.recipientUid === uid ||
-            (norm && (i.toEmail ?? '').toLowerCase() === norm),
-        )
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .map((i) => ({ ...i }));
-    },
-    async getById(id) {
-      return invitationsMap.get(id) ? { ...invitationsMap.get(id) } : null;
-    },
-    async create(inv) {
-      const now = new Date().toISOString();
-      const record = {
-        id: inv.id,
-        fromUid: inv.senderUid,
-        senderUid: inv.senderUid,
-        fromEmail: inv.fromEmail ?? null,
-        fromName: inv.fromName ?? null,
-        fromPhotoUrl: inv.fromPhotoUrl ?? null,
-        toUid: inv.recipientUid ?? null,
-        recipientUid: inv.recipientUid ?? null,
-        toEmail: inv.toEmail ? inv.toEmail.trim().toLowerCase() : null,
-        toPhotoUrl: inv.toPhotoUrl ?? null,
-        relation: inv.relation ?? 'Người thân',
-        avatarColor: inv.avatarColor ?? null,
-        status: inv.status ?? 'pending',
-        createdAt: now,
-        updatedAt: now,
-      };
-      invitationsMap.set(record.id, record);
-      return { ...record };
-    },
-    async updateStatus(id, status, actorUid) {
-      const record = invitationsMap.get(id);
-      if (!record) return null;
-      record.status = status;
-      if (!record.recipientUid && actorUid !== record.senderUid) {
-        record.recipientUid = actorUid;
-        record.toUid = actorUid;
-      }
-      record.updatedAt = new Date().toISOString();
-      if (status === 'accepted' && record.senderUid && record.recipientUid) {
-        const senderRel = record.relation ?? 'Người thân';
-        const recipientRel = getReciprocalRelation(senderRel);
-        await users.addCircleMember(record.senderUid, record.recipientUid, {
-          bidirectional: false,
-          relation: senderRel,
-        });
-        await users.addCircleMember(record.recipientUid, record.senderUid, {
-          bidirectional: false,
-          relation: recipientRel,
-        });
-      }
-      return { ...record };
-    },
-    async delete(id) {
-      invitationsMap.delete(id);
-    },
-  };
+    }
+    return { ...rec, isSharing: true, isGhost: false, ghostUntil: null };
+  }
 
   const locations = {
     async upsert(uid, data) {
       ensureUser(uid, data.senderEmail ?? data.email ?? null);
-      const keepPosForGuardian = Boolean(data.keepPosForGuardian && data.encryptedPos);
+      const prev = locationsMap.get(uid) ?? {};
+      const keepPos = Boolean(data.keepPosForGuardian && data.encryptedPos);
+      const heartbeat = data.updatedAt
+        ? new Date(data.updatedAt).toISOString() : new Date().toISOString();
+      const gpsEnabled = data.gpsEnabled !== undefined ? Boolean(data.gpsEnabled) : true;
       const record = {
+        ...prev,
         uid,
+        familyId: data.familyId ?? prev.familyId
+          ?? await families.resolveFamilyId(uid, null),
         isSharing: Boolean(data.isSharing),
-        encryptedPos: (data.isSharing || keepPosForGuardian) ? (data.encryptedPos ?? null) : null,
+        encryptedPos: (data.isSharing || keepPos) ? (data.encryptedPos ?? null) : null,
         isMocked: Boolean(data.isMocked),
         battery: data.battery ?? null,
-        senderEmail: data.senderEmail ?? data.email ?? null,
-        email: data.senderEmail ?? data.email ?? null,
+        senderEmail: data.senderEmail ?? data.email ?? usersMap.get(uid)?.email ?? null,
+        email: data.senderEmail ?? data.email ?? usersMap.get(uid)?.email ?? null,
         sessionKeyId: data.sessionKeyId ?? null,
-        recipientKeys: (data.isSharing || keepPosForGuardian) ? (data.recipientKeys ?? null) : null,
-        updatedAt: new Date().toISOString(),
+        recipientKeys: (data.isSharing || keepPos) ? (data.recipientKeys ?? null) : null,
+        gpsEnabled,
+        networkStatus: data.networkStatus ?? 'online',
+        signalStatus: prev.signalLostSince ? 'lost' : (data.signalStatus ?? (gpsEnabled ? 'ok' : 'gps_off')),
+        signalTimeoutMinutes: prev.signalTimeoutMinutes ?? 30,
+        signalLostSince: prev.signalLostSince ?? null,
+        lastHeartbeatAt: heartbeat,
+        updatedAt: heartbeat,
       };
       locationsMap.set(uid, record);
-      return { ...record };
+      return locationView(record, uid);
     },
     async getByUid(uid, viewerUid = null) {
       const rec = locationsMap.get(uid);
       if (!rec) return null;
-      const owner = usersMap.get(uid);
-      const ghost = isGhostActive(owner);
-      if (!viewerUid || viewerUid === uid) return { ...rec, isGhost: ghost, ghostUntil: ghost ? owner.ghostUntil : null };
-      if (!isCircleMember(uid, viewerUid)) return null;
-      if (ghost) return { ...rec, isSharing: false, isGhost: true, ghostUntil: owner.ghostUntil, encryptedPos: null, recipientKeys: null };
-      const s = circleMemberSettings.get(`${uid}:${viewerUid}`) ?? {};
-      const isGuardian = Boolean(s.guardianLocked);
-      const canView = s.canViewLocation !== false || isGuardian;
-      if (!canView || (!rec.isSharing && !isGuardian)) {
-        return { ...rec, isSharing: false, isGhost: false, ghostUntil: null, encryptedPos: null, recipientKeys: null };
-      }
-      return { ...rec, isSharing: true, isGhost: false, ghostUntil: null };
+      if (viewerUid && viewerUid !== uid
+        && !(await families.isCoMember(uid, viewerUid))) return null;
+      return locationView(rec, viewerUid);
     },
     async listAccessible(requesterUid) {
-      return Array.from(locationsMap.values())
-        .filter((l) => isCircleMember(l.uid, requesterUid))
-        .map((l) => {
-          const owner = usersMap.get(l.uid);
-          const ghost = isGhostActive(owner);
-          if (l.uid === requesterUid) return { ...l, isGhost: ghost, ghostUntil: ghost ? owner.ghostUntil : null };
-          if (ghost) return { ...l, isSharing: false, isGhost: true, ghostUntil: owner.ghostUntil, encryptedPos: null, recipientKeys: null };
-          const s = circleMemberSettings.get(`${l.uid}:${requesterUid}`) ?? {};
-          const isGuardian = Boolean(s.guardianLocked);
-          const canView = s.canViewLocation !== false || isGuardian;
-          if (!canView || (!l.isSharing && !isGuardian)) {
-            return { ...l, isSharing: false, isGhost: false, ghostUntil: null, encryptedPos: null, recipientKeys: null };
-          }
-          return { ...l, isSharing: true, isGhost: false, ghostUntil: null };
-        });
+      const uids = new Set([requesterUid, ...(await families.listCoMemberUids(requesterUid))]);
+      const out = [];
+      for (const rec of locationsMap.values()) {
+        if (uids.has(rec.uid)) out.push(await locationView(rec, requesterUid));
+      }
+      return out;
     },
     async listAuthorizedViewerUids(ownerUid, { isSharing = true } = {}) {
-      const ids = Array.from(circleMembers.get(ownerUid) ?? []);
-      if (isGhostActive(usersMap.get(ownerUid))) {
-        return { allowed: [], blocked: ids.filter((id) => id !== ownerUid) };
-      }
+      const ids = await families.listCoMemberUids(ownerUid);
+      const ghost = await families.getGhost(ownerUid);
+      if (ghost.isGhost) return { allowed: [], blocked: ids };
       const allowed = [];
       const blocked = [];
       for (const memberUid of ids) {
-        if (memberUid === ownerUid) continue;
-        const s = circleMemberSettings.get(`${ownerUid}:${memberUid}`) ?? {};
-        const isGuardian = Boolean(s.guardianLocked);
-        const canView = s.canViewLocation !== false || isGuardian;
-        if (canView && (isSharing || isGuardian)) {
-          allowed.push(memberUid);
-        } else {
-          blocked.push(memberUid);
-        }
+        const settings = await families.getCoMemberSettings(memberUid, ownerUid);
+        const isGuardian = Boolean(settings?.outgoingGuardianLocked);
+        const canView = settings?.canViewLocation !== false || isGuardian;
+        if (canView && (isSharing || isGuardian)) allowed.push(memberUid);
+        else blocked.push(memberUid);
       }
       return { allowed, blocked };
     },
   };
 
+  const ACTION_NORMALIZE = new Map([
+    ['left', 'exit'], ['exit_zone', 'exit'], ['entered', 'enter'], ['enter_zone', 'enter'],
+  ]);
   const geofenceEvents = {
     async create(evt) {
+      ensureUser(evt.senderUid, evt.senderEmail ?? null, evt.senderName ?? null);
+      const familyId = evt.familyId ?? await families.resolveFamilyId(evt.senderUid, null);
+      if (!familyId) throw familyRequiredError();
       const record = {
-        ...evt,
+        eventId: evt.eventId,
+        familyId,
+        uid: evt.senderUid,
+        senderUid: evt.senderUid,
+        subjectUid: evt.senderUid,
+        senderName: usersMap.get(evt.senderUid)?.displayName ?? evt.senderName ?? 'Người thân',
+        senderEmail: evt.senderEmail ?? usersMap.get(evt.senderUid)?.email ?? null,
+        fenceName: evt.fenceName,
+        action: ACTION_NORMALIZE.get(String(evt.action)) ?? String(evt.action),
+        encryptedEvent: evt.encryptedEvent,
+        sessionKeyId: evt.sessionKeyId ?? null,
         recipientKeys: evt.recipientKeys ?? null,
         guardianUid: evt.guardianUid ?? null,
         zoneId: evt.zoneId ?? null,
@@ -789,41 +321,55 @@ export function createMemoryRepositories() {
       return { ...record };
     },
     async listAccessible(requesterUid, limit = 20) {
-      return geofenceEventsList
-        .filter((g) => {
-          if (g.senderUid === requesterUid) return true;
-          if (!isCircleMember(g.senderUid, requesterUid)) return false;
-          if (g.guardianUid && g.guardianUid !== requesterUid) return false;
-          return true;
-        })
-        .slice(0, limit)
-        .map((g) => ({ ...g }));
+      const out = [];
+      for (const g of geofenceEventsList) {
+        if (g.senderUid === requesterUid) { out.push({ ...g }); continue; }
+        if (!(await families.isCoMember(g.senderUid, requesterUid))) continue;
+        if (g.guardianUid && g.guardianUid !== requesterUid) continue;
+        out.push({ ...g });
+      }
+      return out.slice(0, limit);
     },
   };
 
   const safeZones = {
     async listForGuardian(uid) {
-      return Array.from(safeZonesMap.values())
-        .filter((z) => z.guardianUid === uid && isCircleMember(uid, z.targetUid))
-        .map((z) => ({ ...z }));
+      const out = [];
+      for (const z of safeZonesMap.values()) {
+        if (z.guardianUid === uid && await families.isCoMember(uid, z.targetUid)) {
+          out.push({ ...z });
+        }
+      }
+      return out;
     },
     async listForTarget(uid) {
-      return Array.from(safeZonesMap.values())
-        .filter((z) => z.targetUid === uid && z.isActive && isCircleMember(uid, z.guardianUid))
-        .map((z) => ({ ...z }));
+      const out = [];
+      for (const z of safeZonesMap.values()) {
+        if (z.targetUid === uid && z.isActive && await families.isCoMember(uid, z.guardianUid)) {
+          out.push({ ...z });
+        }
+      }
+      return out;
     },
     async getById(zoneId) {
       return safeZonesMap.get(zoneId) ? { ...safeZonesMap.get(zoneId) } : null;
     },
     async upsert(zone) {
+      const familyId = zone.familyId
+        ?? await families.resolveSharedFamilyId(zone.guardianUid, zone.targetUid);
+      if (!familyId) throw familyRequiredError();
       const now = new Date().toISOString();
+      const prev = safeZonesMap.get(zone.zoneId);
       const record = {
         ...zone,
+        familyId,
         zoneType: zone.zoneType ?? 'custom',
+        recipientKeys: zone.recipientKeys ?? {},
         cooldownMinutes: Number(zone.cooldownMinutes ?? 5),
         maxOutsideMinutes: Math.max(0, Number(zone.maxOutsideMinutes ?? 0)),
+        notifyScope: zone.notifyScope ?? 'both',
         isActive: zone.isActive ?? true,
-        createdAt: zone.createdAt ?? now,
+        createdAt: prev?.createdAt ?? zone.createdAt ?? now,
         updatedAt: now,
       };
       safeZonesMap.set(record.zoneId, record);
@@ -839,10 +385,8 @@ export function createMemoryRepositories() {
         encryptedZone: patch.encryptedZone ?? zone.encryptedZone,
         radiusKm: patch.radiusKm ?? zone.radiusKm,
         cooldownMinutes: patch.cooldownMinutes ?? zone.cooldownMinutes ?? 5,
-        maxOutsideMinutes:
-          patch.maxOutsideMinutes !== undefined
-            ? Math.max(0, Number(patch.maxOutsideMinutes))
-            : (zone.maxOutsideMinutes ?? 0),
+        maxOutsideMinutes: patch.maxOutsideMinutes !== undefined
+          ? Math.max(0, Number(patch.maxOutsideMinutes)) : (zone.maxOutsideMinutes ?? 0),
         isActive: patch.isActive ?? zone.isActive,
         updatedAt: new Date().toISOString(),
       };
@@ -859,12 +403,23 @@ export function createMemoryRepositories() {
 
   const sosEvents = {
     async create(evt) {
+      ensureUser(evt.senderUid, evt.senderEmail ?? null, evt.senderName ?? null);
+      const familyId = evt.familyId ?? await families.resolveFamilyId(evt.senderUid, null);
+      if (!familyId) throw familyRequiredError();
+      if ([...sosEventsMap.values()].some(
+        (s) => s.senderUid === evt.senderUid && evt.nonce && s.nonce === evt.nonce,
+      )) {
+        const err = new Error('Duplicate SOS nonce');
+        err.code = '23505';
+        throw err;
+      }
       const now = new Date().toISOString();
       const record = {
         sosId: evt.sosId,
+        familyId,
         senderUid: evt.senderUid,
-        senderName: evt.senderName,
-        senderEmail: evt.senderEmail ?? null,
+        senderName: usersMap.get(evt.senderUid)?.displayName ?? evt.senderName ?? 'Thành viên',
+        senderEmail: evt.senderEmail ?? usersMap.get(evt.senderUid)?.email ?? null,
         status: evt.status ?? 'active',
         triggerSource: evt.triggerSource ?? 'manual',
         encryptedEvent: evt.encryptedEvent,
@@ -905,43 +460,42 @@ export function createMemoryRepositories() {
       return { ...record };
     },
     async listAccessible(requesterUid) {
-      return Array.from(sosEventsMap.values())
-        .filter((s) => isCircleMember(s.senderUid, requesterUid))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .map((s) => ({ ...s }));
+      const out = [];
+      for (const s of sosEventsMap.values()) {
+        const member = await families.getMember(s.familyId, requesterUid);
+        if (member) out.push({ ...s });
+      }
+      return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     },
     async listAllMetadata({ status = null, limit = 50 } = {}) {
       const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
-      return Array.from(sosEventsMap.values())
+      return [...sosEventsMap.values()]
         .filter((s) => (!status ? true : s.status === status))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, safeLimit)
         .map((s) => {
-          const chain = evidenceLedgerMap.get(s.sosId) ?? [];
-          const evidenceCount = chain.length;
+          const evidenceCount = (evidenceLedgerMap.get(s.sosId) ?? []).length;
           return {
-            sosId: s.sosId,
-            senderUid: s.senderUid,
-            senderName: s.senderName,
-            status: s.status,
+            sosId: s.sosId, familyId: s.familyId, senderUid: s.senderUid,
+            senderName: s.senderName, status: s.status,
             triggerSource: s.triggerSource ?? 'manual',
             hasAudio: Boolean(s.encryptedAudio),
             audioDurationSec: s.audioDurationSec ?? null,
             evidenceCount,
             evidenceChainStatus: evidenceCount > 0 ? 'signed' : 'unsigned',
-            createdAt: s.createdAt,
-            updatedAt: s.updatedAt,
+            createdAt: s.createdAt, updatedAt: s.updatedAt,
             resolvedAt: s.resolvedAt ?? null,
           };
         });
     },
-    async ackResponder(sosId, { responderUid, responderName = null }) {
+    async ackResponder(sosId, { responderUid, responderName = null, familyId = null }) {
       if (!sosRespondersMap.has(sosId)) sosRespondersMap.set(sosId, new Map());
       const byUid = sosRespondersMap.get(sosId);
       const now = new Date().toISOString();
       const prev = byUid.get(responderUid);
       const record = {
         sosId,
+        familyId: familyId ?? sosEventsMap.get(sosId)?.familyId ?? null,
         responderUid,
         responderName: responderName ?? prev?.responderName ?? null,
         status: 'on_my_way',
@@ -952,28 +506,28 @@ export function createMemoryRepositories() {
       return { ...record };
     },
     async listResponders(sosId) {
-      return Array.from(sosRespondersMap.get(sosId)?.values() ?? [])
+      return [...(sosRespondersMap.get(sosId)?.values() ?? [])]
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         .map((r) => ({ ...r }));
     },
     async countActive() {
-      let count = 0;
-      for (const s of sosEventsMap.values()) {
-        if (s.status === 'active') count += 1;
-      }
-      return count;
+      return [...sosEventsMap.values()].filter((s) => s.status === 'active').length;
     },
   };
 
   const journeys = {
+    async ensureSchema() { return true; },
     async create(j) {
+      ensureUser(j.userId);
+      const familyId = j.familyId ?? await families.resolveFamilyId(j.userId, null);
+      if (!familyId) throw familyRequiredError();
       const now = new Date().toISOString();
-      const storedDestinationName = j.encryptedDestination ? null : (j.destinationName ?? null);
       const record = {
         id: j.journeyId,
         journeyId: j.journeyId,
+        familyId,
         userId: j.userId,
-        destinationName: storedDestinationName,
+        destinationName: j.encryptedDestination ? null : (j.destinationName ?? null),
         encryptedDestination: j.encryptedDestination ?? null,
         startTime: j.startTime ?? now,
         status: j.status ?? 'active',
@@ -1001,65 +555,46 @@ export function createMemoryRepositories() {
       return journeysMap.get(journeyId) ? structuredClone(journeysMap.get(journeyId)) : null;
     },
     async getByShareCodeHash(codeHash, callerUid = null) {
-      const matches = Array.from(journeysMap.values())
+      const matches = [...journeysMap.values()]
         .filter((j) => j.shareCodeHash === codeHash)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       if (!matches.length) return null;
-      if (callerUid) {
-        const authorizedMatches = matches.filter((j) => isCircleMember(j.userId, callerUid));
-        if (authorizedMatches.length > 0) {
-          const activeAuthorized = authorizedMatches.find(
-            (j) => !j.expiresAt || Date.now() < new Date(j.expiresAt).getTime(),
-          );
-          const chosen = activeAuthorized ?? authorizedMatches[0];
-          const isExpired = Boolean(
-            chosen.expiresAt && Date.now() >= new Date(chosen.expiresAt).getTime(),
-          );
-          return { journey: structuredClone(chosen), isExpired, authorized: true };
-        }
-        const first = matches[0];
-        const isExpired = Boolean(
-          first.expiresAt && Date.now() >= new Date(first.expiresAt).getTime(),
-        );
-        return { journey: structuredClone(first), isExpired, authorized: false };
-      }
-      const latest = matches[0];
-      const isExpired = Boolean(
-        latest.expiresAt && Date.now() >= new Date(latest.expiresAt).getTime(),
+      const isExpiredOf = (j) => Boolean(
+        j.expiresAt && Date.now() >= new Date(j.expiresAt).getTime(),
       );
-      return { journey: structuredClone(latest), isExpired };
+      if (callerUid) {
+        const authorized = [];
+        for (const j of matches) {
+          if (await families.isCoMember(j.userId, callerUid)) authorized.push(j);
+        }
+        if (authorized.length) {
+          const chosen = authorized.find((j) => !isExpiredOf(j)) ?? authorized[0];
+          return { journey: structuredClone(chosen), isExpired: isExpiredOf(chosen), authorized: true };
+        }
+        return { journey: structuredClone(matches[0]), isExpired: isExpiredOf(matches[0]), authorized: false };
+      }
+      return { journey: structuredClone(matches[0]), isExpired: isExpiredOf(matches[0]) };
     },
     async getPublicGuestViewByCodeHash(codeHash) {
-      const matches = Array.from(journeysMap.values())
+      const matches = [...journeysMap.values()]
         .filter((j) => j.shareCodeHash === codeHash)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       if (!matches.length) return null;
       const latest = matches[0];
-      const isExpired = Boolean(
-        latest.expiresAt && Date.now() >= new Date(latest.expiresAt).getTime(),
-      );
-      const owner = usersMap.get(latest.userId) ?? null;
-      const ownerLoc = locationsMap.get(latest.userId) ?? null;
-      const hasActiveSos = Array.from(sosEventsMap.values()).some(
-        (s) => s.senderUid === latest.userId && s.status === 'active',
-      );
       return {
         journey: structuredClone(latest),
-        ownerDisplayName: owner?.displayName ?? null,
-        batteryLevel: ownerLoc?.battery ?? ownerLoc?.batteryLevel ?? null,
-        hasActiveSos,
-        isExpired,
+        ownerDisplayName: usersMap.get(latest.userId)?.displayName ?? null,
+        batteryLevel: locationsMap.get(latest.userId)?.battery ?? null,
+        hasActiveSos: [...sosEventsMap.values()].some(
+          (s) => s.senderUid === latest.userId && s.status === 'active',
+        ),
+        isExpired: Boolean(latest.expiresAt && Date.now() >= new Date(latest.expiresAt).getTime()),
       };
     },
     async listActiveSharedByUserId(userId) {
-      return Array.from(journeysMap.values())
-        .filter(
-          (j) =>
-            j.userId === userId &&
-            j.status === 'active' &&
-            Boolean(j.shareCodeHash) &&
-            (!j.expiresAt || Date.now() < new Date(j.expiresAt).getTime()),
-        )
+      return [...journeysMap.values()]
+        .filter((j) => j.userId === userId && j.status === 'active' && j.shareCodeHash
+          && (!j.expiresAt || Date.now() < new Date(j.expiresAt).getTime()))
         .map((j) => structuredClone(j));
     },
     async update(journeyId, patch) {
@@ -1067,13 +602,9 @@ export function createMemoryRepositories() {
       if (!record) return null;
       for (const [k, v] of Object.entries(patch ?? {})) {
         if (v !== undefined) {
-          if (k === 'expiresAt') {
-            record.expiresAt = v ? new Date(v).toISOString() : null;
-          } else if (k === 'recipientKeys') {
-            record.recipientKeys = v ? structuredClone(v) : null;
-          } else {
-            record[k] = v;
-          }
+          if (k === 'expiresAt') record.expiresAt = v ? new Date(v).toISOString() : null;
+          else if (k === 'recipientKeys') record.recipientKeys = v ? structuredClone(v) : null;
+          else record[k] = v;
         }
       }
       record.updatedAt = new Date().toISOString();
@@ -1082,41 +613,63 @@ export function createMemoryRepositories() {
       return structuredClone(record);
     },
     async listAccessible(requesterUid) {
-      return Array.from(journeysMap.values())
-        .filter((j) => isCircleMember(j.userId, requesterUid))
-        .map((j) => ({ ...j }));
+      const out = [];
+      for (const j of journeysMap.values()) {
+        if (await families.getMember(j.familyId, requesterUid)) out.push({ ...j });
+      }
+      return out;
     },
   };
 
+  async function familyChatApi(familyId) {
+    const family = await families.getFamily(familyId);
+    if (!family) return null;
+    const chatId = family.chatId;
+    return {
+      chatId,
+      familyId,
+      chatName: family.name,
+      members: family.members.map((m) => m.uid),
+      typing: chatTypingMap.get(chatId) ?? null,
+      lastRead: null,
+      updatedAt: family.updatedAt,
+    };
+  }
+
   const chats = {
     async getById(chatId) {
-      return chatsMap.get(chatId) ? structuredClone(chatsMap.get(chatId)) : null;
+      if (!chatId || !String(chatId).startsWith('chat_')) return null;
+      return familyChatApi(String(chatId).slice(5));
     },
+    async getByFamilyId(familyId) { return familyChatApi(familyId); },
     async isMember(chatId, uid) {
-      const c = chatsMap.get(chatId);
-      return Boolean(c && c.members.includes(uid));
+      const chat = await chats.getById(chatId);
+      return Boolean(chat && chat.members.includes(uid));
     },
-    async upsertChat(chatId, members, { typing, hasTyping = false } = {}) {
-      let c = chatsMap.get(chatId);
-      if (!c) {
-        c = {
-          chatId,
-          members: [...members].sort(),
-          typing: hasTyping ? (typing ?? null) : null,
-          lastRead: null,
-          updatedAt: new Date().toISOString(),
-        };
-        chatsMap.set(chatId, c);
-      } else {
-        if (hasTyping) c.typing = typing ?? null;
-        c.updatedAt = new Date().toISOString();
+    async upsertChat(chatId, members, { typing, hasTyping = false, familyId = null } = {}) {
+      let chat = chatId ? await chats.getById(chatId) : null;
+      if (!chat) {
+        let famId = familyId;
+        if (!famId && Array.isArray(members) && members.length >= 2) {
+          famId = await families.resolveSharedFamilyId(members[0], members[1]);
+        }
+        if (!famId && Array.isArray(members) && members.length === 1) {
+          famId = await families.resolveFamilyId(members[0], null);
+        }
+        if (!famId) return null;
+        chat = await familyChatApi(famId);
+        if (!chat) return null;
       }
-      return structuredClone(c);
+      if (hasTyping) {
+        chatTypingMap.set(chat.chatId, typing ?? null);
+        chat = await chats.getById(chat.chatId);
+      }
+      return chat;
     },
     async listMessages(chatId) {
       const map = messagesMap.get(chatId);
       if (!map) return [];
-      return Array.from(map.values())
+      return [...map.values()]
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         .map((m) => structuredClone(m));
     },
@@ -1125,19 +678,24 @@ export function createMemoryRepositories() {
       return m ? structuredClone(m) : null;
     },
     async createMessage(chatId, msg) {
+      const chat = await chats.getById(chatId);
+      if (!chat) return null;
       if (!messagesMap.has(chatId)) messagesMap.set(chatId, new Map());
+      const sender = usersMap.get(msg.senderUid) ?? {};
       const record = {
         id: msg.id,
         chatId,
+        familyId: chat.familyId,
         senderUid: msg.senderUid,
-        senderId: msg.senderId ?? msg.senderUid,
-        senderName: msg.senderName ?? 'Thành viên',
-        senderEmail: msg.senderEmail ?? null,
-        senderPhotoUrl: msg.senderPhotoUrl ?? null,
+        senderId: msg.senderUid,
+        senderName: sender.displayName ?? msg.senderName ?? 'Thành viên',
+        senderEmail: sender.email ?? msg.senderEmail ?? null,
+        senderPhotoUrl: sender.photoUrl ?? msg.senderPhotoUrl ?? null,
         type: msg.type ?? 'text',
         ciphertextBase64: msg.ciphertextBase64,
         nonceBase64: msg.nonceBase64,
         macBase64: msg.macBase64,
+        recipientKeys: msg.recipientKeys ?? {},
         ephemeral: Boolean(msg.ephemeral),
         ephemeralDuration: msg.ephemeralDuration ?? null,
         ephemeralUntil: msg.ephemeralUntil ?? null,
@@ -1153,16 +711,8 @@ export function createMemoryRepositories() {
     async updateMessageStatus(chatId, msgId, { status, readByUid }) {
       const record = messagesMap.get(chatId)?.get(msgId);
       if (!record) return null;
-      if (readByUid && !record.readBy.includes(readByUid)) {
-        record.readBy.push(readByUid);
-      }
+      if (readByUid && !record.readBy.includes(readByUid)) record.readBy.push(readByUid);
       if (status) record.status = status;
-      if (status === 'delivered' && !record.deliveredAt) {
-        record.deliveredAt = new Date().toISOString();
-      }
-      if (status === 'read') {
-        record.readAt = new Date().toISOString();
-      }
       return structuredClone(record);
     },
     async deleteMessage(chatId, msgId) {
@@ -1179,6 +729,11 @@ export function createMemoryRepositories() {
       return Boolean(c && (c.callerUid === uid || c.receiverUid === uid));
     },
     async create(call) {
+      ensureUser(call.callerUid, null, call.callerName ?? null);
+      ensureUser(call.receiverUid, null, call.receiverName ?? null);
+      const familyId = call.familyId
+        ?? await families.resolveSharedFamilyId(call.callerUid, call.receiverUid);
+      if (!familyId) throw familyRequiredError();
       const now = new Date().toISOString();
       for (const existing of callsMap.values()) {
         if (existing.callerUid === call.callerUid && existing.status === 'ringing') {
@@ -1188,12 +743,13 @@ export function createMemoryRepositories() {
       }
       const record = {
         callId: call.callId,
+        familyId,
         callerUid: call.callerUid,
-        callerName: call.callerName,
-        callerPhotoUrl: call.callerPhotoUrl ?? null,
+        callerName: usersMap.get(call.callerUid)?.displayName ?? call.callerName,
+        callerPhotoUrl: usersMap.get(call.callerUid)?.photoUrl ?? call.callerPhotoUrl ?? null,
         receiverUid: call.receiverUid,
-        receiverName: call.receiverName,
-        receiverPhotoUrl: call.receiverPhotoUrl ?? null,
+        receiverName: usersMap.get(call.receiverUid)?.displayName ?? call.receiverName,
+        receiverPhotoUrl: usersMap.get(call.receiverUid)?.photoUrl ?? call.receiverPhotoUrl ?? null,
         status: call.status ?? 'ringing',
         type: call.type ?? 'voice',
         isEncrypted: call.isEncrypted !== false,
@@ -1215,35 +771,30 @@ export function createMemoryRepositories() {
       if (patch.status !== undefined) {
         record.status = patch.status;
         if (patch.status === 'connected' && !record.connectedAt) record.connectedAt = now;
-        if (['ended', 'rejected', 'busy'].includes(patch.status) && !record.endedAt) {
+        if (['ended', 'rejected', 'busy', 'missed'].includes(patch.status) && !record.endedAt) {
           record.endedAt = now;
         }
       }
       if (patch.sdpOffer !== undefined) record.sdpOffer = patch.sdpOffer;
       if (patch.sdpAnswer !== undefined) record.sdpAnswer = patch.sdpAnswer;
       if (patch.appendCallerCandidate) record.callerCandidates.push(patch.appendCallerCandidate);
-      if (patch.appendReceiverCandidate) {
-        record.receiverCandidates.push(patch.appendReceiverCandidate);
-      }
+      if (patch.appendReceiverCandidate) record.receiverCandidates.push(patch.appendReceiverCandidate);
       return structuredClone(record);
     },
     async listIncoming(receiverUid) {
-      return Array.from(callsMap.values())
+      return [...callsMap.values()]
         .filter((c) => c.receiverUid === receiverUid && c.status === 'ringing')
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .map((c) => structuredClone(c));
     },
     async listOutgoing(callerUid) {
-      return Array.from(callsMap.values())
-        .filter(
-          (c) => c.callerUid === callerUid && !['ended', 'rejected', 'busy'].includes(c.status),
-        )
+      return [...callsMap.values()]
+        .filter((c) => c.callerUid === callerUid
+          && !['ended', 'rejected', 'busy', 'missed'].includes(c.status))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .map((c) => structuredClone(c));
     },
-    async delete(callId) {
-      callsMap.delete(callId);
-    },
+    async delete(callId) { callsMap.delete(callId); },
   };
 
   const hasRaspAlert = (device) => {
@@ -1251,35 +802,26 @@ export function createMemoryRepositories() {
     const f = device.raspFlags ?? {};
     return Boolean(f.rooted || f.frida || f.debugger || f.tampered || f.emulator);
   };
-
   const devices = {
     async upsertDevice(data) {
       ensureUser(data.uid);
       const now = new Date().toISOString();
       const prev = devicesMap.get(data.deviceId);
-      const preservedStatus =
-        prev && (prev.status === 'wipe_pending' || prev.status === 'revoked')
-          ? prev.status
-          : (data.status ?? prev?.status ?? 'active');
-      const raspFlags =
-        data.raspFlags && typeof data.raspFlags === 'object'
-          ? structuredClone(data.raspFlags)
-          : (prev?.raspFlags ?? {});
+      const raspFlags = data.raspFlags && typeof data.raspFlags === 'object'
+        ? structuredClone(data.raspFlags) : (prev?.raspFlags ?? {});
       const record = {
         deviceId: data.deviceId,
         uid: data.uid,
         deviceName: data.deviceName ?? prev?.deviceName ?? null,
         platform: data.platform ?? prev?.platform ?? 'android',
         appVersion: data.appVersion ?? prev?.appVersion ?? null,
-        publicKeyFingerprint:
-          data.publicKeyFingerprint ?? prev?.publicKeyFingerprint ?? null,
-        signingPublicKeySpki:
-          data.signingPublicKeySpki ?? prev?.signingPublicKeySpki ?? null,
-        signingKeyFingerprint:
-          data.signingKeyFingerprint ?? prev?.signingKeyFingerprint ?? null,
+        publicKeyFingerprint: data.publicKeyFingerprint ?? prev?.publicKeyFingerprint ?? null,
+        signingPublicKeySpki: data.signingPublicKeySpki ?? prev?.signingPublicKeySpki ?? null,
+        signingKeyFingerprint: data.signingKeyFingerprint ?? prev?.signingKeyFingerprint ?? null,
         isRooted: Boolean(data.isRooted || raspFlags.rooted),
         raspFlags,
-        status: preservedStatus,
+        status: prev && ['wipe_pending', 'revoked'].includes(prev.status)
+          ? prev.status : (data.status ?? prev?.status ?? 'active'),
         lastIp: data.lastIp ?? prev?.lastIp ?? null,
         lastSeenAt: now,
         createdAt: prev?.createdAt ?? now,
@@ -1292,27 +834,24 @@ export function createMemoryRepositories() {
       return d ? structuredClone(d) : null;
     },
     async listByUid(uid) {
-      return Array.from(devicesMap.values())
+      return [...devicesMap.values()]
         .filter((d) => d.uid === uid)
         .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
         .map((d) => structuredClone(d));
     },
     async listAll({ limit = 200 } = {}) {
       const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-      const allCommands = Array.from(remoteCommandsMap.values()).sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt),
-      );
-      return Array.from(devicesMap.values())
+      const allCommands = [...remoteCommandsMap.values()]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return [...devicesMap.values()]
         .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
         .slice(0, safeLimit)
         .map((d) => {
           const owner = usersMap.get(d.uid);
-          const lastCmd =
-            allCommands.find(
-              (c) =>
-                c.targetUid === d.uid &&
-                (!c.targetDeviceId || c.targetDeviceId === d.deviceId),
-            ) ?? null;
+          const lastCmd = allCommands.find(
+            (c) => c.targetUid === d.uid
+              && (!c.targetDeviceId || c.targetDeviceId === d.deviceId),
+          ) ?? null;
           return {
             ...structuredClone(d),
             ownerEmail: owner?.email ?? null,
@@ -1331,40 +870,38 @@ export function createMemoryRepositories() {
     },
     async markUserDevicesStatus(uid, status, targetDeviceId = null) {
       const updated = [];
-      const now = new Date().toISOString();
       for (const rec of devicesMap.values()) {
         if (rec.uid !== uid) continue;
         if (targetDeviceId && rec.deviceId !== targetDeviceId) continue;
         rec.status = status;
-        rec.lastSeenAt = now;
+        rec.lastSeenAt = new Date().toISOString();
         updated.push(structuredClone(rec));
       }
       return updated;
     },
     async getStats() {
-      let totalDevices = 0;
-      let rootedOrFlaggedDevices = 0;
-      for (const d of devicesMap.values()) {
-        totalDevices += 1;
-        if (hasRaspAlert(d)) rootedOrFlaggedDevices += 1;
-      }
-      return { totalDevices, rootedOrFlaggedDevices };
+      const all = [...devicesMap.values()];
+      return {
+        totalDevices: all.length,
+        rootedOrFlaggedDevices: all.filter(hasRaspAlert).length,
+      };
     },
   };
 
   const securityEvents = {
     async create(evt) {
+      if (evt.uid) ensureUser(evt.uid);
       const record = {
         eventId: evt.eventId,
+        familyId: evt.familyId
+          ?? (evt.uid ? await families.resolveFamilyId(evt.uid, null) : null),
         uid: evt.uid ?? null,
         deviceId: evt.deviceId ?? null,
         eventType: evt.eventType,
         severity: evt.severity,
         ipAddress: evt.ipAddress ?? null,
-        metadata:
-          evt.metadata && typeof evt.metadata === 'object'
-            ? structuredClone(evt.metadata)
-            : {},
+        metadata: evt.metadata && typeof evt.metadata === 'object'
+          ? structuredClone(evt.metadata) : {},
         createdAt: evt.createdAt ? new Date(evt.createdAt).toISOString() : new Date().toISOString(),
       };
       securityEventsList.unshift(record);
@@ -1386,11 +923,7 @@ export function createMemoryRepositories() {
       for (const e of securityEventsList) {
         if (new Date(e.createdAt).getTime() < cutoff) continue;
         total += 1;
-        if (e.severity in bySeverity) {
-          bySeverity[e.severity] += 1;
-        } else {
-          bySeverity[e.severity] = (bySeverity[e.severity] ?? 0) + 1;
-        }
+        bySeverity[e.severity] = (bySeverity[e.severity] ?? 0) + 1;
         byType[e.eventType] = (byType[e.eventType] ?? 0) + 1;
       }
       return { total, bySeverity, byType };
@@ -1400,10 +933,12 @@ export function createMemoryRepositories() {
   const remoteCommands = {
     async create(cmd) {
       ensureUser(cmd.targetUid);
+      ensureUser(cmd.issuedByUid);
       const record = {
         commandId: cmd.commandId,
         targetUid: cmd.targetUid,
-        targetDeviceId: cmd.targetDeviceId ?? null,
+        targetDeviceId: cmd.targetDeviceId && devicesMap.has(cmd.targetDeviceId)
+          ? cmd.targetDeviceId : null,
         issuedByUid: cmd.issuedByUid,
         commandType: cmd.commandType,
         status: cmd.status ?? 'pending',
@@ -1419,13 +954,10 @@ export function createMemoryRepositories() {
       return c ? structuredClone(c) : null;
     },
     async listPendingForUser(targetUid, { deviceId = null } = {}) {
-      return Array.from(remoteCommandsMap.values())
-        .filter((c) => {
-          if (c.targetUid !== targetUid) return false;
-          if (c.status !== 'pending' && c.status !== 'delivered') return false;
-          if (deviceId && c.targetDeviceId && c.targetDeviceId !== deviceId) return false;
-          return true;
-        })
+      return [...remoteCommandsMap.values()]
+        .filter((c) => c.targetUid === targetUid
+          && ['pending', 'delivered'].includes(c.status)
+          && (!deviceId || !c.targetDeviceId || c.targetDeviceId === deviceId))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         .map((c) => structuredClone(c));
     },
@@ -1440,9 +972,12 @@ export function createMemoryRepositories() {
   };
 
   const deadManSwitches = {
+    async ensureSchema() { return true; },
     async create(input) {
+      ensureUser(input.userId);
+      const familyId = input.familyId ?? await families.resolveFamilyId(input.userId, null);
+      if (!familyId) throw familyRequiredError();
       const now = new Date().toISOString();
-      // Cancel any existing armed timer for this user (at most 1 armed timer per user)
       for (const existing of deadManSwitchesMap.values()) {
         if (existing.userId === input.userId && existing.status === 'armed') {
           existing.status = 'cancelled';
@@ -1452,6 +987,7 @@ export function createMemoryRepositories() {
       }
       const record = {
         id: input.id,
+        familyId,
         userId: input.userId,
         status: 'armed',
         durationSec: Number(input.durationSec),
@@ -1473,7 +1009,7 @@ export function createMemoryRepositories() {
       return rec ? structuredClone(rec) : null;
     },
     async getActiveByUserId(userId) {
-      const matches = Array.from(deadManSwitchesMap.values())
+      const matches = [...deadManSwitchesMap.values()]
         .filter((r) => r.userId === userId && r.status === 'armed')
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return matches.length ? structuredClone(matches[0]) : null;
@@ -1502,41 +1038,38 @@ export function createMemoryRepositories() {
       rec.updatedAt = new Date().toISOString();
       return structuredClone(rec);
     },
-    async markCheckedIn(id, userId) {
+    async transition(id, userId, status) {
       const rec = deadManSwitchesMap.get(id);
       if (!rec) return null;
       if (rec.userId !== userId) return { forbidden: true };
       if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
       const now = new Date().toISOString();
-      rec.status = 'checked_in';
+      rec.status = status;
       rec.updatedAt = now;
       rec.resolvedAt = now;
       return structuredClone(rec);
     },
-    async markCancelled(id, userId) {
-      const rec = deadManSwitchesMap.get(id);
-      if (!rec) return null;
-      if (rec.userId !== userId) return { forbidden: true };
-      if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
-      const now = new Date().toISOString();
-      rec.status = 'cancelled';
-      rec.updatedAt = now;
-      rec.resolvedAt = now;
-      return structuredClone(rec);
-    },
-    async claimAndTrigger(id, sosId) {
+    async markCheckedIn(id, userId) { return deadManSwitches.transition(id, userId, 'checked_in'); },
+    async markCancelled(id, userId) { return deadManSwitches.transition(id, userId, 'cancelled'); },
+    async claimAndTrigger(id, _sosId = null) {
       const rec = deadManSwitchesMap.get(id);
       if (!rec || rec.status !== 'armed') return null;
       const now = new Date().toISOString();
       rec.status = 'triggered';
-      rec.triggeredSosId = sosId;
       rec.updatedAt = now;
       rec.resolvedAt = now;
       return structuredClone(rec);
     },
+    async linkTriggeredSos(id, sosId) {
+      const rec = deadManSwitchesMap.get(id);
+      if (!rec) return null;
+      rec.triggeredSosId = sosId;
+      rec.updatedAt = new Date().toISOString();
+      return structuredClone(rec);
+    },
     async listExpiredArmed({ now = new Date(), limit = 100 } = {}) {
       const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-      return Array.from(deadManSwitchesMap.values())
+      return [...deadManSwitchesMap.values()]
         .filter((r) => r.status === 'armed' && new Date(r.expiresAt).getTime() <= nowMs)
         .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
         .slice(0, limit)
@@ -1544,9 +1077,10 @@ export function createMemoryRepositories() {
     },
   };
 
-  // Append-Only SOS Evidence Ledger (KHÔNG cung cấp update hay delete)
   const evidenceLedger = {
+    async ensureSchema() { return true; },
     async append(entry) {
+      ensureUser(entry.senderUid);
       const list = evidenceLedgerMap.get(entry.sosId) ?? [];
       if (list.some((item) => item.seq === Number(entry.seq))) {
         const err = new Error('Duplicate (sos_id, seq) in sos_evidence_ledger');
@@ -1569,8 +1103,7 @@ export function createMemoryRepositories() {
         signingPublicKeySpki: entry.signingPublicKeySpki ?? null,
         signingKeyFingerprint: entry.signingKeyFingerprint ?? null,
         createdAt: entry.createdAt
-          ? new Date(entry.createdAt).toISOString()
-          : new Date().toISOString(),
+          ? new Date(entry.createdAt).toISOString() : new Date().toISOString(),
       };
       list.push(record);
       list.sort((a, b) => a.seq - b.seq);
@@ -1578,143 +1111,33 @@ export function createMemoryRepositories() {
       return structuredClone(record);
     },
     async listBySosId(sosId) {
-      const list = evidenceLedgerMap.get(sosId) ?? [];
-      return list
+      return (evidenceLedgerMap.get(sosId) ?? [])
         .slice()
         .sort((a, b) => a.seq - b.seq)
         .map((item) => structuredClone(item));
     },
     async getLatestBySosId(sosId) {
       const list = evidenceLedgerMap.get(sosId) ?? [];
-      if (list.length === 0) return null;
-      const sorted = list.slice().sort((a, b) => b.seq - a.seq);
-      return structuredClone(sorted[0]);
+      if (!list.length) return null;
+      return structuredClone([...list].sort((a, b) => b.seq - a.seq)[0]);
     },
     async getSummaryBySosIds(sosIds = []) {
       const out = {};
       for (const sosId of sosIds) {
-        const list = evidenceLedgerMap.get(sosId) ?? [];
+        const count = (evidenceLedgerMap.get(sosId) ?? []).length;
         out[sosId] = {
-          evidenceCount: list.length,
-          evidenceChainStatus: list.length > 0 ? 'signed' : 'unsigned',
+          evidenceCount: count,
+          evidenceChainStatus: count > 0 ? 'signed' : 'unsigned',
         };
       }
       return out;
     },
   };
 
-  const toPublicRiskView = (r) => ({
-    id: r.id,
-    category: r.category,
-    severity: r.severity,
-    title: r.title,
-    description: r.description,
-    lat: r.lat,
-    lng: r.lng,
-    radiusMeters: r.radiusMeters,
-    expiresAt: r.expiresAt,
-    createdAt: r.createdAt,
-  });
-
-  const communityRisks = {
-    async create(input) {
-      ensureUser(input.reporterUid);
-      const now = new Date().toISOString();
-      const record = {
-        id: input.id,
-        reporterUid: input.reporterUid,
-        category: input.category,
-        severity: input.severity ?? 'MEDIUM',
-        title: input.title,
-        description: input.description ?? '',
-        lat: Number(input.lat),
-        lng: Number(input.lng),
-        radiusMeters: Number(input.radiusMeters ?? 250),
-        status: 'pending',
-        reviewedBy: null,
-        reviewNote: null,
-        reviewedAt: null,
-        expiresAt: new Date(input.expiresAt).toISOString(),
-        createdAt: now,
-        updatedAt: now,
-      };
-      communityRisksMap.set(record.id, record);
-      return structuredClone(record);
-    },
-    async getById(id) {
-      const rec = communityRisksMap.get(id);
-      return rec ? structuredClone(rec) : null;
-    },
-    async listApprovedActive({
-      minLat = null,
-      maxLat = null,
-      minLng = null,
-      maxLng = null,
-      limit = 200,
-    } = {}) {
-      const nowMs = Date.now();
-      const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-      return Array.from(communityRisksMap.values())
-        .filter((r) => r.status === 'approved' && new Date(r.expiresAt).getTime() > nowMs)
-        .filter((r) => (minLat === null ? true : r.lat >= Number(minLat)))
-        .filter((r) => (maxLat === null ? true : r.lat <= Number(maxLat)))
-        .filter((r) => (minLng === null ? true : r.lng >= Number(minLng)))
-        .filter((r) => (maxLng === null ? true : r.lng <= Number(maxLng)))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, safeLimit)
-        .map(toPublicRiskView);
-    },
-    async listByReporter(uid, { limit = 100 } = {}) {
-      const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
-      return Array.from(communityRisksMap.values())
-        .filter((r) => r.reporterUid === uid)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, safeLimit)
-        .map((r) => structuredClone(r));
-    },
-    async listForAdmin({ status = null, category = null, limit = 200 } = {}) {
-      const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-      return Array.from(communityRisksMap.values())
-        .filter((r) => (!status || status === 'all' ? true : r.status === status))
-        .filter((r) => (!category || category === 'all' ? true : r.category === category))
-        .sort((a, b) => {
-          if (a.status === 'pending' && b.status !== 'pending') return -1;
-          if (a.status !== 'pending' && b.status === 'pending') return 1;
-          return b.createdAt.localeCompare(a.createdAt);
-        })
-        .slice(0, safeLimit)
-        .map((r) => structuredClone(r));
-    },
-    async reviewReport({ id, status, reviewedBy, reviewNote = null }) {
-      const rec = communityRisksMap.get(id);
-      if (!rec) return null;
-      const now = new Date().toISOString();
-      rec.status = status;
-      rec.reviewedBy = reviewedBy;
-      rec.reviewNote = reviewNote ?? null;
-      rec.reviewedAt = now;
-      rec.updatedAt = now;
-      return structuredClone(rec);
-    },
-  };
-
-  const buzzes = {
-    async create(buzz) {
-      const record = { ...buzz, createdAt: new Date().toISOString() };
-      buzzesList.unshift(record);
-      return { ...record };
-    },
-    async listForRecipient(recipientUid, limit = 20) {
-      return buzzesList.filter((b) => b.recipientUid === recipientUid).slice(0, limit).map((b) => ({ ...b }));
-    },
-  };
-
   return {
     users,
-    buzzes,
+    families,
     keyBackups,
-    pairingCodes,
-    invitations,
     locations,
     geofenceEvents,
     safeZones,
@@ -1727,6 +1150,5 @@ export function createMemoryRepositories() {
     remoteCommands,
     deadManSwitches,
     evidenceLedger,
-    communityRisks,
   };
 }

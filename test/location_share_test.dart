@@ -112,7 +112,7 @@ void main() {
       final memberNormal = FamilyMemberItem(
         id: 'mem_1',
         name: 'Trang',
-        relation: 'Bạn thân',
+        relation: 'Người thân',
         avatarColor: const Color(0xFF1E88E5),
         isSharing: true,
         location: const LatLng(21.0285, 105.8542),

@@ -129,42 +129,6 @@ export function createGuestLookupRateLimit({
 }
 
 /**
- * Giới hạn tần suất gửi báo cáo điểm rủi ro cộng đồng (`POST /api/community-risks`)
- * nhằm chống spam / Map Poisoning. Mặc định: tối đa 5 báo cáo / 15 phút / UID hoặc IP.
- */
-export function createCommunityRiskRateLimit({
-  windowMs = 15 * 60 * 1000,
-  max = 5,
-  telemetry = null,
-} = {}) {
-  return rateLimit({
-    windowMs,
-    max,
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req) => req.uid || req.ip || 'anonymous',
-    validate: false,
-    handler: async (req, res) => {
-      await telemetry?.recordEvent?.({
-        uid: req.uid ?? null,
-        eventType: 'RATE_LIMIT_HIT',
-        severity: 'MEDIUM',
-        ipAddress: req.ip ?? null,
-        metadata: {
-          limiter: 'community_risk_submit',
-          method: req.method,
-          path: req.originalUrl,
-        },
-      });
-      res.status(429).json({
-        error: 'COMMUNITY_RISK_RATE_LIMITED',
-        message: 'Bạn đã gửi quá nhiều báo cáo rủi ro. Vui lòng thử lại sau 15 phút.',
-      });
-    },
-  });
-}
-
-/**
  * Middleware chống lạm dụng API SOS:
  * 1. Giới hạn kích thước payload mã hóa (tránh memory exhaustion / payload bomb).
  * 2. Chống phát lại (replay) theo `nonce` trong cửa sổ TTL ở tầng server.
@@ -275,39 +239,6 @@ export function createSosAbuseGuard({
 
     return next();
   };
-}
-
-/**
- * Giới hạn buzz (gọi chú ý thành viên cùng vòng): tối đa 5 buzz/phút/UID.
- * Chỉ tính buzz gửi thành công, tương tự SOS.
- */
-export function createBuzzRateLimit({
-  windowMs = 60 * 1000,
-  max = 5,
-  telemetry = null,
-} = {}) {
-  return rateLimit({
-    windowMs,
-    max,
-    skipFailedRequests: true,
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req) => req.uid || req.ip || 'anonymous',
-    validate: false,
-    handler: async (req, res) => {
-      await telemetry?.recordEvent?.({
-        uid: req.uid ?? null,
-        eventType: 'RATE_LIMIT_HIT',
-        severity: 'LOW',
-        ipAddress: req.ip ?? null,
-        metadata: { limiter: 'buzz', method: req.method, path: req.originalUrl },
-      });
-      res.status(429).json({
-        error: 'BUZZ_RATE_LIMITED',
-        message: 'Bạn buzz hơi nhiều rồi, chờ một phút nhé.',
-      });
-    },
-  });
 }
 
 /**

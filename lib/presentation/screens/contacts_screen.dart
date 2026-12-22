@@ -28,7 +28,9 @@ class _CircleScreenState extends State<CircleScreen> {
   ) async {
     if (!AppState.isUidLike(member.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Chưa có UID bảo mật để thực hiện cuộc gọi')),
+        const SnackBar(
+          content: Text('Chưa có UID bảo mật để thực hiện cuộc gọi'),
+        ),
       );
       return;
     }
@@ -59,7 +61,7 @@ class _CircleScreenState extends State<CircleScreen> {
     final formKey = GlobalKey<FormState>();
     final nameController = TextEditingController();
     final emailController = TextEditingController();
-    String selectedRelation = 'Bạn bè';
+    String selectedRelation = 'Người thân';
     Color selectedColor = AppState.memberPalette[0];
 
     showModalBottomSheet(
@@ -100,7 +102,7 @@ class _CircleScreenState extends State<CircleScreen> {
                   ),
                   const SizedBox(height: 18),
                   const Text(
-                    'Gửi lời mời kết nối gia đình',
+                    'Thêm người thân vào gia đình',
                     style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
@@ -114,17 +116,27 @@ class _CircleScreenState extends State<CircleScreen> {
                     decoration: BoxDecoration(
                       color: const Color(0xFFFFF9E6),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFFD60A).withValues(alpha: 0.5)),
+                      border: Border.all(
+                        color: const Color(0xFFFFD60A).withValues(alpha: 0.5),
+                      ),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: const [
-                        Icon(CupertinoIcons.shield_lefthalf_fill, size: 18, color: Color(0xFFFF9500)),
+                        Icon(
+                          CupertinoIcons.shield_lefthalf_fill,
+                          size: 18,
+                          color: Color(0xFFFF9500),
+                        ),
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Bảo mật vị trí: Vị trí của người này sẽ chỉ được hiển thị sau khi họ mở app và xác nhận chấp thuận chia sẻ vị trí.',
-                            style: TextStyle(fontSize: 12.5, color: Color(0xFF8A6D00), height: 1.35),
+                            'Phụ huynh thêm người thân bằng email đã đăng ký app, hoặc tạo mã mời 6 số ở tab Gia đình để con/phụ huynh tự tham gia.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFF8A6D00),
+                              height: 1.35,
+                            ),
                           ),
                         ),
                       ],
@@ -134,7 +146,7 @@ class _CircleScreenState extends State<CircleScreen> {
                   TextFormField(
                     controller: nameController,
                     decoration: InputDecoration(
-                      labelText: 'Tên người nhận lời mời *',
+                      labelText: 'Tên người thân *',
                       hintText: 'Ví dụ: Nguyên Vũ, Văn Tuấn, Vợ...',
                       prefixIcon: const Icon(CupertinoIcons.person),
                       border: OutlineInputBorder(
@@ -147,7 +159,10 @@ class _CircleScreenState extends State<CircleScreen> {
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF007AFF),
+                          width: 1.5,
+                        ),
                       ),
                       filled: true,
                       fillColor: const Color(0xFFF2F2F7),
@@ -175,7 +190,10 @@ class _CircleScreenState extends State<CircleScreen> {
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF007AFF),
+                          width: 1.5,
+                        ),
                       ),
                       filled: true,
                       fillColor: const Color(0xFFF2F2F7),
@@ -184,17 +202,28 @@ class _CircleScreenState extends State<CircleScreen> {
                       DropdownMenuItem(value: 'Bố', child: Text('Bố / Cha')),
                       DropdownMenuItem(value: 'Mẹ', child: Text('Mẹ')),
                       DropdownMenuItem(value: 'Con', child: Text('Con')),
-                      DropdownMenuItem(value: 'Con trai', child: Text('Con trai')),
-                      DropdownMenuItem(value: 'Con gái', child: Text('Con gái')),
+                      DropdownMenuItem(
+                        value: 'Con trai',
+                        child: Text('Con trai'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Con gái',
+                        child: Text('Con gái'),
+                      ),
                       DropdownMenuItem(value: 'Ông', child: Text('Ông')),
                       DropdownMenuItem(value: 'Bà', child: Text('Bà')),
                       DropdownMenuItem(value: 'Cháu', child: Text('Cháu')),
                       DropdownMenuItem(value: 'Vợ', child: Text('Vợ')),
                       DropdownMenuItem(value: 'Chồng', child: Text('Chồng')),
-                      DropdownMenuItem(value: 'Anh/Chị', child: Text('Anh / Chị')),
+                      DropdownMenuItem(
+                        value: 'Anh/Chị',
+                        child: Text('Anh / Chị'),
+                      ),
                       DropdownMenuItem(value: 'Em', child: Text('Em ruột')),
-                      DropdownMenuItem(value: 'Bạn bè', child: Text('Bạn bè')),
-                      DropdownMenuItem(value: 'Người thân', child: Text('Người thân')),
+                      DropdownMenuItem(
+                        value: 'Người thân',
+                        child: Text('Người thân'),
+                      ),
                       DropdownMenuItem(value: 'Khác', child: Text('Khác')),
                     ],
                     onChanged: (val) {
@@ -221,7 +250,10 @@ class _CircleScreenState extends State<CircleScreen> {
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF007AFF),
+                          width: 1.5,
+                        ),
                       ),
                       filled: true,
                       fillColor: const Color(0xFFF2F2F7),
@@ -230,7 +262,11 @@ class _CircleScreenState extends State<CircleScreen> {
                   const SizedBox(height: 18),
                   const Text(
                     'Chọn màu đại diện avatar:',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF3C3C43)),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF3C3C43),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Wrap(
@@ -248,7 +284,9 @@ class _CircleScreenState extends State<CircleScreen> {
                             color: color,
                             shape: BoxShape.circle,
                             border: Border.all(
-                              color: isSelected ? const Color(0xFF007AFF) : Colors.white,
+                              color: isSelected
+                                  ? const Color(0xFF007AFF)
+                                  : Colors.white,
                               width: isSelected ? 3 : 2,
                             ),
                             boxShadow: [
@@ -261,7 +299,11 @@ class _CircleScreenState extends State<CircleScreen> {
                             ],
                           ),
                           child: isSelected
-                              ? const Icon(Icons.check, size: 20, color: Colors.white)
+                              ? const Icon(
+                                  Icons.check,
+                                  size: 20,
+                                  color: Colors.white,
+                                )
                               : null,
                         ),
                       );
@@ -316,7 +358,7 @@ class _CircleScreenState extends State<CircleScreen> {
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
-                                          'Đã gửi lời mời tới "${nameController.text.trim()}". Đang chờ đối phương chấp thuận ủy quyền vị trí!',
+                                          'Đã thêm "${nameController.text.trim()}" vào gia đình (hoặc đang chờ họ tham gia bằng mã mời).',
                                         ),
                                       ),
                                     ],
@@ -329,10 +371,16 @@ class _CircleScreenState extends State<CircleScreen> {
                           }
                         }
                       },
-                      icon: const Icon(CupertinoIcons.paperplane_fill, size: 18),
+                      icon: const Icon(
+                        CupertinoIcons.paperplane_fill,
+                        size: 18,
+                      ),
                       label: const Text(
-                        'Gửi lời mời kết nối & chia sẻ',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        'Thêm vào gia đình',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF007AFF),
@@ -363,12 +411,17 @@ class _CircleScreenState extends State<CircleScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: Row(
             children: const [
               Icon(CupertinoIcons.qrcode, color: Color(0xFF007AFF)),
               SizedBox(width: 10),
-              Text('Mã mời & Kết nối', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              Text(
+                'Mã mời gia đình',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
             ],
           ),
           content: SingleChildScrollView(
@@ -411,8 +464,11 @@ class _CircleScreenState extends State<CircleScreen> {
                         const SizedBox(height: 4),
                         const Center(
                           child: Text(
-                            'Gửi mã 6 số này cho người thân để kết nối',
-                            style: TextStyle(fontSize: 11, color: Color(0xFF636366)),
+                            'Gửi mã 6 số này cho người thân để vào gia đình (dùng một lần, hết hạn sau 10 phút)',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF636366),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -422,13 +478,33 @@ class _CircleScreenState extends State<CircleScreen> {
                                 ? null
                                 : () async {
                                     setDialogState(() => isGenerating = true);
-                                    await appState.generatePairingCode();
+                                    try {
+                                      await appState.generatePairingCode();
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(content: Text('$e')),
+                                            );
+                                      }
+                                    }
                                     if (ctx.mounted) {
-                                      setDialogState(() => isGenerating = false);
+                                      setDialogState(
+                                        () => isGenerating = false,
+                                      );
                                     }
                                   },
-                            icon: const Icon(CupertinoIcons.arrow_clockwise, size: 14),
-                            label: const Text('Tạo mã khác', style: TextStyle(fontSize: 12, color: Color(0xFF007AFF))),
+                            icon: const Icon(
+                              CupertinoIcons.arrow_clockwise,
+                              size: 14,
+                            ),
+                            label: const Text(
+                              'Tạo mã khác',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF007AFF),
+                              ),
+                            ),
                           ),
                         ),
                       ] else ...[
@@ -439,26 +515,49 @@ class _CircleScreenState extends State<CircleScreen> {
                                 ? null
                                 : () async {
                                     setDialogState(() => isGenerating = true);
-                                    await appState.generatePairingCode();
+                                    try {
+                                      await appState.generatePairingCode();
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              SnackBar(content: Text('$e')),
+                                            );
+                                      }
+                                    }
                                     if (ctx.mounted) {
-                                      setDialogState(() => isGenerating = false);
+                                      setDialogState(
+                                        () => isGenerating = false,
+                                      );
                                     }
                                   },
                             icon: isGenerating
-                                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
                                 : const Icon(CupertinoIcons.add, size: 16),
-                            label: const Text('Tạo mã mời của bạn'),
+                            label: const Text('Tạo mã mời vào gia đình'),
                             style: FilledButton.styleFrom(
                               backgroundColor: const Color(0xFF007AFF),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
                           ),
                         ),
                         const SizedBox(height: 4),
                         const Center(
                           child: Text(
-                            'Bấm nút để sinh mã mời ngẫu nhiên và lưu lên hệ thống',
-                            style: TextStyle(fontSize: 11, color: Color(0xFF8E8E93)),
+                            'Phụ huynh tạo mã để con hoặc phụ huynh khác tham gia gia đình',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF8E8E93),
+                            ),
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -470,7 +569,7 @@ class _CircleScreenState extends State<CircleScreen> {
                 const Divider(height: 1, color: Color(0xFFE5E5EA)),
                 const SizedBox(height: 12),
                 const Text(
-                  'HOẶC NHẬP MÃ CỦA NGƯỜI KHÁC (1 CHIỀU):',
+                  'HOẶC NHẬP MÃ MỜI ĐỂ VÀO GIA ĐÌNH:',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
@@ -480,8 +579,12 @@ class _CircleScreenState extends State<CircleScreen> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Kết nối ngay, không cần chấp thuận của đối phương.',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF8E8E93), height: 1.3),
+                  'Nhập mã phụ huynh gửi cho bạn để tham gia gia đình.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF8E8E93),
+                    height: 1.3,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -492,7 +595,9 @@ class _CircleScreenState extends State<CircleScreen> {
                     labelText: 'Mã mời 6 số',
                     hintText: 'Ví dụ: 789123',
                     prefixIcon: const Icon(CupertinoIcons.number),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                     counterText: '',
                     filled: true,
                     fillColor: const Color(0xFFF2F2F7),
@@ -505,7 +610,9 @@ class _CircleScreenState extends State<CircleScreen> {
                     labelText: 'Tên người mời / người thân',
                     hintText: 'Ví dụ: Phạm Nguyên Vũ',
                     prefixIcon: const Icon(CupertinoIcons.person),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                     filled: true,
                     fillColor: const Color(0xFFF2F2F7),
                   ),
@@ -516,7 +623,10 @@ class _CircleScreenState extends State<CircleScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Đóng', style: TextStyle(color: Color(0xFF8E8E93))),
+              child: const Text(
+                'Đóng',
+                style: TextStyle(color: Color(0xFF8E8E93)),
+              ),
             ),
             ElevatedButton(
               onPressed: isConnecting
@@ -526,7 +636,9 @@ class _CircleScreenState extends State<CircleScreen> {
                       final name = inviteeNameController.text.trim();
                       if (code.length != 6) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Vui lòng nhập đúng 6 chữ số mã mời')),
+                          const SnackBar(
+                            content: Text('Vui lòng nhập đúng 6 chữ số mã mời'),
+                          ),
                         );
                         return;
                       }
@@ -581,7 +693,7 @@ class _CircleScreenState extends State<CircleScreen> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Đã kết nối thành công với "${name.isNotEmpty ? name : 'Mã $code'}"!',
+                                    'Đã tham gia gia đình thành công!',
                                   ),
                                 ),
                               ],
@@ -595,11 +707,20 @@ class _CircleScreenState extends State<CircleScreen> {
                 backgroundColor: AppColors.accentBlue,
                 foregroundColor: Colors.white,
                 elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
               child: isConnecting
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Kết nối ngay'),
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Tham gia gia đình'),
             ),
           ],
         ),
@@ -619,266 +740,352 @@ class _CircleScreenState extends State<CircleScreen> {
         final outgoing = members.where((m) => m.isPendingOutgoing).toList();
         final accepted = members.where((m) => m.isAccepted).toList();
 
-        final myEmail = appState.userProfile?.email ?? appState.currentUserEmail ?? '';
+        final myEmail =
+            appState.userProfile?.email ?? appState.currentUserEmail ?? '';
 
         return SensitiveAccessGate(
-          title: 'Danh bạ gia đình',
+          title: 'Gia đình của bạn',
           child: Scaffold(
-          backgroundColor: AppColors.backgroundLight,
-          body: Column(
-            children: [
-              // ---------- CLEAN FLAT HEADER ----------
-              _AppleContactsHeader(
-                myEmail: myEmail,
-                onAddMember: () => _showAddMemberDialog(context, appState),
-                onPairingCode: () => _showInviteAndJoinDialog(context, appState),
-              ),
+            backgroundColor: AppColors.backgroundLight,
+            body: Column(
+              children: [
+                // ---------- CLEAN FLAT HEADER ----------
+                _AppleContactsHeader(
+                  myEmail: myEmail,
+                  onAddMember: () => _showAddMemberDialog(context, appState),
+                  onPairingCode: () =>
+                      _showInviteAndJoinDialog(context, appState),
+                ),
 
-              // ---------- CONTENT BODY ----------
-              Expanded(
-                child: RefreshIndicator(
-                  onRefresh: () => appState.refreshSocialAndCircle(),
-                  child: members.isEmpty
-                      ? _buildEmptyState(context, appState)
-                      : ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
-                        children: [
-                          // 0. Location Status Guard (Slim 36dp)
-                          SlimLocationStatusBar(
-                            enabled: appState.isMyLocationSharingEnabled,
-                            onChanged: (val) => appState.setMyLocationSharing(val),
-                          ),
-                          if (!appState.isMyLocationSharingEnabled && appState.hasGuardianLock) ...[
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFBFDBFE)),
+                // ---------- CONTENT BODY ----------
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: () => appState.refreshSocialAndCircle(),
+                    child: members.isEmpty
+                        ? _buildEmptyState(context, appState)
+                        : ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
+                            children: [
+                              // 0. Location Status Guard (Slim 36dp)
+                              SlimLocationStatusBar(
+                                enabled: appState.isMyLocationSharingEnabled,
+                                onChanged: (val) =>
+                                    appState.setMyLocationSharing(val),
                               ),
-                              child: const Row(
-                                children: [
-                                  Icon(Icons.lock_rounded, size: 16, color: Color(0xFF2563EB)),
-                                  SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'Bạn đang ẩn vị trí với Bạn bè, nhưng Phụ huynh giám hộ vẫn xem được vị trí của bạn.',
-                                      style: TextStyle(fontSize: 12, color: Color(0xFF1E40AF)),
+                              if (!appState.isMyLocationSharingEnabled &&
+                                  appState.hasGuardianLock) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF6FF),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: const Color(0xFFBFDBFE),
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 14),
-
-                          // 0.5. Pending Guardian Requests (Phụ huynh gửi yêu cầu khóa giám hộ)
-                          if (appState.pendingGuardianRequests.isNotEmpty) ...[
-                            _buildSectionHeader(
-                              icon: CupertinoIcons.lock_shield_fill,
-                              iconColor: const Color(0xFF007AFF),
-                              title: 'YÊU CẦU GIÁM HỘ PHỤ HUYNH (${appState.pendingGuardianRequests.length})',
-                            ),
-                            const SizedBox(height: 6),
-                            ...appState.pendingGuardianRequests.map(
-                              (parent) => Container(
-                                margin: const EdgeInsets.symmetric(vertical: 4),
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(color: const Color(0xFF93C5FD)),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${parent.displayName} muốn bật quyền Phụ huynh giám hộ',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14.5,
-                                        color: Color(0xFF1C1C1E),
+                                  child: const Row(
+                                    children: [
+                                      Icon(
+                                        Icons.lock_rounded,
+                                        size: 16,
+                                        color: Color(0xFF2563EB),
                                       ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    const Text(
-                                      'Khi đồng ý, Phụ huynh sẽ luôn xem được vị trí và thiết lập vùng an toàn (Nhà, Trường học) cho bạn; bạn sẽ không thể tự tắt chia sẻ vị trí với Phụ huynh.',
-                                      style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: OutlinedButton(
-                                            onPressed: () async {
-                                              try {
-                                                await appState.respondGuardianRequest(parent.id, false);
-                                                if (!context.mounted) return;
-                                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                                  SnackBar(
-                                                    content: Text('Đã từ chối yêu cầu giám hộ từ ${parent.displayName}'),
-                                                  ),
-                                                );
-                                              } catch (e) {
-                                                if (!context.mounted) return;
-                                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                                  SnackBar(
-                                                    content: Text('Không thể từ chối: $e'),
-                                                    backgroundColor: const Color(0xFFD32F2F),
-                                                  ),
-                                                );
-                                              }
-                                            },
-                                            child: const Text('Từ chối'),
+                                      SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Bạn đang ẩn vị trí với người thân, nhưng Phụ huynh giám hộ vẫn xem được vị trí của bạn.',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF1E40AF),
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: FilledButton.icon(
-                                            icon: const Icon(Icons.verified_user_rounded, size: 16),
-                                            label: const Text('Chấp nhận giám hộ'),
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: const Color(0xFF007AFF),
-                                            ),
-                                            onPressed: () async {
-                                              try {
-                                                await appState.respondGuardianRequest(parent.id, true);
-                                                if (!context.mounted) return;
-                                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                                  SnackBar(
-                                                    content: Row(
-                                                      children: [
-                                                        const Icon(
-                                                          Icons.lock_rounded,
-                                                          color: Colors.white,
-                                                          size: 18,
-                                                        ),
-                                                        const SizedBox(width: 8),
-                                                        Expanded(
-                                                          child: Text(
-                                                            'Đã chấp nhận ${parent.displayName} làm Người giám hộ',
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    backgroundColor: AppColors.safeGreen,
-                                                  ),
-                                                );
-                                              } catch (e) {
-                                                if (!context.mounted) return;
-                                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                                  SnackBar(
-                                                    content: Text('Không thể chấp nhận giám hộ: $e'),
-                                                    backgroundColor: AppColors.danger,
-                                                  ),
-                                                );
-                                              }
-                                            },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 14),
+
+                              // 0.5. Pending Guardian Requests (Phụ huynh gửi yêu cầu khóa giám hộ)
+                              if (appState
+                                  .pendingGuardianRequests
+                                  .isNotEmpty) ...[
+                                _buildSectionHeader(
+                                  icon: CupertinoIcons.lock_shield_fill,
+                                  iconColor: const Color(0xFF007AFF),
+                                  title:
+                                      'YÊU CẦU GIÁM HỘ PHỤ HUYNH (${appState.pendingGuardianRequests.length})',
+                                ),
+                                const SizedBox(height: 6),
+                                ...appState.pendingGuardianRequests.map(
+                                  (parent) => Container(
+                                    margin: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: const Color(0xFF93C5FD),
+                                      ),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${parent.displayName} muốn bật quyền Phụ huynh giám hộ',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 14.5,
+                                            color: Color(0xFF1C1C1E),
                                           ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        const Text(
+                                          'Khi đồng ý, Phụ huynh sẽ luôn xem được vị trí và thiết lập vùng an toàn (Nhà, Trường học) cho bạn; bạn sẽ không thể tự tắt chia sẻ vị trí với Phụ huynh.',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF475569),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: OutlinedButton(
+                                                onPressed: () async {
+                                                  try {
+                                                    await appState
+                                                        .respondGuardianRequest(
+                                                          parent.id,
+                                                          false,
+                                                        );
+                                                    if (!context.mounted)
+                                                      return;
+                                                    ScaffoldMessenger.maybeOf(
+                                                      context,
+                                                    )?.showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'Đã từ chối yêu cầu giám hộ từ ${parent.displayName}',
+                                                        ),
+                                                      ),
+                                                    );
+                                                  } catch (e) {
+                                                    if (!context.mounted)
+                                                      return;
+                                                    ScaffoldMessenger.maybeOf(
+                                                      context,
+                                                    )?.showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'Không thể từ chối: $e',
+                                                        ),
+                                                        backgroundColor:
+                                                            const Color(
+                                                              0xFFD32F2F,
+                                                            ),
+                                                      ),
+                                                    );
+                                                  }
+                                                },
+                                                child: const Text('Từ chối'),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: FilledButton.icon(
+                                                icon: const Icon(
+                                                  Icons.verified_user_rounded,
+                                                  size: 16,
+                                                ),
+                                                label: const Text(
+                                                  'Chấp nhận giám hộ',
+                                                ),
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor: const Color(
+                                                    0xFF007AFF,
+                                                  ),
+                                                ),
+                                                onPressed: () async {
+                                                  try {
+                                                    await appState
+                                                        .respondGuardianRequest(
+                                                          parent.id,
+                                                          true,
+                                                        );
+                                                    if (!context.mounted)
+                                                      return;
+                                                    ScaffoldMessenger.maybeOf(
+                                                      context,
+                                                    )?.showSnackBar(
+                                                      SnackBar(
+                                                        content: Row(
+                                                          children: [
+                                                            const Icon(
+                                                              Icons
+                                                                  .lock_rounded,
+                                                              color:
+                                                                  Colors.white,
+                                                              size: 18,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 8,
+                                                            ),
+                                                            Expanded(
+                                                              child: Text(
+                                                                'Đã chấp nhận ${parent.displayName} làm Người giám hộ',
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        backgroundColor:
+                                                            AppColors.safeGreen,
+                                                      ),
+                                                    );
+                                                  } catch (e) {
+                                                    if (!context.mounted)
+                                                      return;
+                                                    ScaffoldMessenger.maybeOf(
+                                                      context,
+                                                    )?.showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'Không thể chấp nhận giám hộ: $e',
+                                                        ),
+                                                        backgroundColor:
+                                                            AppColors.danger,
+                                                      ),
+                                                    );
+                                                  }
+                                                },
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                          ],
+                                const SizedBox(height: 16),
+                              ],
 
-                          // 1. Incoming Invitations
-                          if (incoming.isNotEmpty) ...[
-                            _buildSectionHeader(
-                              icon: Icons.mark_email_unread_rounded,
-                              iconColor: const Color(0xFFD97706),
-                              title: 'LỜI MỜI CHỜ BẠN ĐỒNG Ý (${incoming.length})',
-                            ),
-                            const SizedBox(height: 6),
-                            ...incoming.map((req) => _buildIncomingCard(req, appState)),
-                            const SizedBox(height: 16),
-                          ],
+                              // 1. Incoming Invitations
+                              if (incoming.isNotEmpty) ...[
+                                _buildSectionHeader(
+                                  icon: Icons.mark_email_unread_rounded,
+                                  iconColor: const Color(0xFFD97706),
+                                  title:
+                                      'LỜI MỜI CHỜ BẠN ĐỒNG Ý (${incoming.length})',
+                                ),
+                                const SizedBox(height: 6),
+                                ...incoming.map(
+                                  (req) => _buildIncomingCard(req, appState),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
 
-                          // 2. Outgoing Invitations
-                          if (outgoing.isNotEmpty) ...[
-                            _buildSectionHeader(
-                              icon: Icons.hourglass_top_rounded,
-                              iconColor: const Color(0xFFD97706),
-                              title: 'LỜI MỜI ĐÃ GỬI (${outgoing.length})',
-                            ),
-                            const SizedBox(height: 6),
-                            ...outgoing.map((out) => _buildOutgoingCard(out, appState)),
-                            const SizedBox(height: 16),
-                          ],
+                              // 2. Outgoing Invitations
+                              if (outgoing.isNotEmpty) ...[
+                                _buildSectionHeader(
+                                  icon: Icons.hourglass_top_rounded,
+                                  iconColor: const Color(0xFFD97706),
+                                  title: 'LỜI MỜI ĐÃ GỬI (${outgoing.length})',
+                                ),
+                                const SizedBox(height: 6),
+                                ...outgoing.map(
+                                  (out) => _buildOutgoingCard(out, appState),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
 
-                          // 3. Connected Members (MemberZenlyCard)
-                          if (accepted.isNotEmpty) ...[
-                            _buildSectionHeader(
-                              icon: Icons.verified_user_rounded,
-                              iconColor: AppColors.safeGreen,
-                              title: 'ĐÃ KẾT NỐI (${accepted.length})',
-                            ),
-                            const SizedBox(height: 6),
-                            GroupedSurfaceCard(
-                              dividerIndent: 56,
-                              children: accepted
-                                  .map(
-                                    (member) => MemberZenlyCard(
-                                      member: member,
-                                      geofences: appState.geofences,
-                                      onCall: () => _startQuickCall(context, appState, member),
-                                      onChat: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) => FamilyChatScreen(
-                                              memberName: member.displayName,
-                                              peerEmail: member.email,
-                                              memberId: member.id,
-                                              peerPhotoUrl: member.photoUrl,
-                                            ),
+                              // 3. Connected Members (MemberZenlyCard)
+                              if (accepted.isNotEmpty) ...[
+                                _buildSectionHeader(
+                                  icon: Icons.verified_user_rounded,
+                                  iconColor: AppColors.safeGreen,
+                                  title: 'ĐÃ KẾT NỐI (${accepted.length})',
+                                ),
+                                const SizedBox(height: 6),
+                                GroupedSurfaceCard(
+                                  dividerIndent: 56,
+                                  children: accepted
+                                      .map(
+                                        (member) => MemberZenlyCard(
+                                          member: member,
+                                          geofences: appState.geofences,
+                                          onCall: () => _startQuickCall(
+                                            context,
+                                            appState,
+                                            member,
                                           ),
-                                        );
-                                      },
-                                      onLocate: () {
-                                        if (member.location != null && member.isSharing) {
-                                          appState.focusLocation(
-                                            member.location!,
-                                            memberId: member.id,
-                                            isolateMember: true,
-                                          );
-                                        } else {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                !member.isSharing
-                                                    ? '${member.displayName} đang tạm dừng chia sẻ vị trí'
-                                                    : '${member.displayName} chưa có dữ liệu vị trí',
+                                          onChat: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (_) =>
+                                                    FamilyChatScreen.familyGroup(
+                                                      familyId:
+                                                          appState.myFamily?.id,
+                                                      familyName: appState
+                                                          .myFamily
+                                                          ?.name,
+                                                    ),
                                               ),
-                                            ),
-                                          );
-                                        }
-                                      },
-                                      onMenu: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) => MemberDetailScreen(member: member),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                  )
-                                  .toList(),
-                            ),
-                          ],
-                        ],
-                      ),
+                                            );
+                                          },
+                                          onLocate: () {
+                                            if (member.location != null &&
+                                                member.isSharing) {
+                                              appState.focusLocation(
+                                                member.location!,
+                                                memberId: member.id,
+                                                isolateMember: true,
+                                              );
+                                            } else {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    !member.isSharing
+                                                        ? '${member.displayName} đang tạm dừng chia sẻ vị trí'
+                                                        : '${member.displayName} chưa có dữ liệu vị trí',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                          onMenu: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (_) =>
+                                                    MemberDetailScreen(
+                                                      member: member,
+                                                    ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ],
+                            ],
+                          ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         );
       },
     );
@@ -932,12 +1139,16 @@ class _CircleScreenState extends State<CircleScreen> {
                 radius: 22,
                 backgroundColor: req.avatarColor,
                 foregroundColor: Colors.white,
-                backgroundImage: (req.photoUrl != null && req.photoUrl!.isNotEmpty)
+                backgroundImage:
+                    (req.photoUrl != null && req.photoUrl!.isNotEmpty)
                     ? NetworkImage(BackendConfig.resolvePhotoUrl(req.photoUrl!))
                     : null,
                 child: (req.photoUrl != null && req.photoUrl!.isNotEmpty)
                     ? null
-                    : Text(req.initial, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    : Text(
+                        req.initial,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -954,7 +1165,7 @@ class _CircleScreenState extends State<CircleScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${req.relation} • Yêu cầu chia sẻ vị trí 2 chiều',
+                      '${req.relation} • Yêu cầu vào gia đình',
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12.5,
@@ -1041,12 +1252,16 @@ class _CircleScreenState extends State<CircleScreen> {
                 radius: 22,
                 backgroundColor: out.avatarColor.withValues(alpha: 0.6),
                 foregroundColor: Colors.white,
-                backgroundImage: (out.photoUrl != null && out.photoUrl!.isNotEmpty)
+                backgroundImage:
+                    (out.photoUrl != null && out.photoUrl!.isNotEmpty)
                     ? NetworkImage(BackendConfig.resolvePhotoUrl(out.photoUrl!))
                     : null,
                 child: (out.photoUrl != null && out.photoUrl!.isNotEmpty)
                     ? null
-                    : Text(out.initial, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    : Text(
+                        out.initial,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1072,7 +1287,7 @@ class _CircleScreenState extends State<CircleScreen> {
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            '${out.relation} • Vị trí đang bị ẩn (chờ chấp nhận)',
+                            '${out.relation} • Đang chờ tham gia gia đình',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1093,7 +1308,7 @@ class _CircleScreenState extends State<CircleScreen> {
                   color: AppColors.iconInactive,
                   size: 22,
                 ),
-                tooltip: 'Thu hồi lời mời',
+                tooltip: 'Hủy chờ tham gia',
                 onPressed: () => appState.removeFamilyMember(out.id),
               ),
             ],
@@ -1116,8 +1331,11 @@ class _CircleScreenState extends State<CircleScreen> {
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    'Vị trí sẽ hiển thị sau khi đối phương bấm đồng ý • bảo vệ quyền riêng tư 2 chiều.',
-                    style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+                    'Người thân sẽ hiện trong gia đình sau khi họ tham gia bằng mã mời.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                 ),
                 if (kDebugMode)
@@ -1156,7 +1374,10 @@ class _CircleScreenState extends State<CircleScreen> {
         padding: const EdgeInsets.fromLTRB(24, 24, 24, 112),
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            minHeight: (constraints.maxHeight - 136).clamp(0.0, double.infinity),
+            minHeight: (constraints.maxHeight - 136).clamp(
+              0.0,
+              double.infinity,
+            ),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -1195,7 +1416,7 @@ class _CircleScreenState extends State<CircleScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Gửi lời mời kết nối tới người thân. Vị trí của hai bên chỉ được hiển thị sau khi đối phương bấm Chấp nhận trên điện thoại của họ (bảo vệ quyền riêng tư PII).',
+                'Tạo gia đình rồi thêm con/phụ huynh bằng mã mời 6 số, hoặc nhập mã mời người thân gửi cho bạn.',
                 style: TextStyle(
                   fontSize: 13.5,
                   color: AppColors.textSecondary,
@@ -1211,7 +1432,7 @@ class _CircleScreenState extends State<CircleScreen> {
                   onPressed: () => _showAddMemberDialog(context, appState),
                   icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
                   label: const Text(
-                    'Gửi lời mời kết nối',
+                    'Thêm người thân',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                   style: FilledButton.styleFrom(
@@ -1231,7 +1452,7 @@ class _CircleScreenState extends State<CircleScreen> {
                   onPressed: () => _showInviteAndJoinDialog(context, appState),
                   icon: const Icon(Icons.qr_code_rounded, size: 18),
                   label: const Text(
-                    'Nhập mã mời kết nối',
+                    'Nhập mã mời vào gia đình',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -1304,7 +1525,7 @@ class _AppleContactsHeader extends StatelessWidget {
           const SizedBox(width: 8),
           AppUiKit.floatingCircleButton(
             icon: Icons.person_add_alt_1_rounded,
-            tooltip: 'Gửi lời mời kết nối',
+            tooltip: 'Thêm người thân',
             size: 40,
             iconColor: AppColors.accentBlue,
             onTap: onAddMember,
@@ -1312,7 +1533,7 @@ class _AppleContactsHeader extends StatelessWidget {
           const SizedBox(width: 8),
           AppUiKit.floatingCircleButton(
             icon: Icons.qr_code_rounded,
-            tooltip: 'Mã mời kết nối',
+            tooltip: 'Mã mời gia đình',
             size: 40,
             onTap: onPairingCode,
           ),
@@ -1322,9 +1543,9 @@ class _AppleContactsHeader extends StatelessWidget {
             tooltip: 'Thông báo & Nhật ký',
             size: 40,
             showDot: appState.auditLogs.isNotEmpty,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AuditLogScreen()),
-            ),
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const AuditLogScreen())),
           ),
         ],
       ),

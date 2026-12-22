@@ -1,80 +1,26 @@
-function toPgTimestamp(value) {
-  if (!value) return null;
-  const d = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
+import { createPostgresFamiliesRepo } from './familyPostgres.js';
+import { isGhostUntilActive, toIsoOrNull } from './familyShared.js';
 
+/**
+ * Repository PostgreSQL theo Schema Gia đình V2 (backend/sql/schema.sql).
+ * Không còn circle_members/pairing/invitations/buzz/community_risks:
+ * quan hệ "cùng vòng" = cùng một gia đình (family_members active),
+ * chat = nhóm gia đình (family_chats/family_messages), gọi = family_calls.
+ * Schema nạp từ file SQL chính thức, code không tự migrate nữa.
+ */
 function toIso(value) {
-  if (!value) return null;
-  if (value instanceof Date) return value.toISOString();
-  const str = String(value);
-  const d = new Date(str);
-  return Number.isNaN(d.getTime()) ? str : d.toISOString();
+  return toIsoOrNull(value);
 }
-
 function parseJson(value, fallback = null) {
   if (value === null || value === undefined) return fallback;
   if (typeof value === 'object') return value;
-  try {
-    return JSON.parse(String(value));
-  } catch {
-    return fallback;
-  }
+  try { return JSON.parse(String(value)); } catch { return fallback; }
 }
-
-function getReciprocalRelation(relation) {
-  switch ((relation ?? '').trim()) {
-    case 'Mẹ':
-    case 'Bố':
-    case 'Bố/Mẹ':
-      return 'Con';
-    case 'Con':
-    case 'Con trai':
-    case 'Con gái':
-      return 'Bố/Mẹ';
-    case 'Ông':
-    case 'Bà':
-    case 'Ông/Bà':
-      return 'Cháu';
-    case 'Cháu':
-      return 'Ông/Bà';
-    case 'Vợ':
-      return 'Chồng';
-    case 'Chồng':
-      return 'Vợ';
-    case 'Anh':
-    case 'Chị':
-    case 'Anh/Chị':
-      return 'Em';
-    case 'Em':
-      return 'Anh/Chị';
-    case 'Bạn bè':
-      return 'Bạn bè';
-    case 'Khác':
-      return 'Khác';
-    default:
-      return 'Người thân';
-  }
-}
-
-function isSameReciprocalGroup(existingRel, targetReciprocal) {
-  const cur = (existingRel ?? '').trim();
-  const target = (targetReciprocal ?? '').trim();
-  if (!cur || !target) return false;
-  if (cur === target) return true;
-  if (target === 'Bố/Mẹ' && (cur === 'Bố' || cur === 'Mẹ')) return true;
-  if (target === 'Con' && (cur === 'Con trai' || cur === 'Con gái')) return true;
-  if (target === 'Ông/Bà' && (cur === 'Ông' || cur === 'Bà')) return true;
-  if (target === 'Anh/Chị' && (cur === 'Anh' || cur === 'Chị')) return true;
-  return false;
-}
-
 function ghostState(row) {
-  const until = row?.ghost_until ? new Date(row.ghost_until) : null;
-  const active = Boolean(until && until.getTime() > Date.now());
-  return { isGhost: active, ghostUntil: active ? until.toISOString() : null };
+  const until = row?.ghost_until ?? null;
+  const active = isGhostUntilActive(until);
+  return { isGhost: active, ghostUntil: active ? toIso(until) : null };
 }
-
 function mapUserRow(row, members = undefined) {
   if (!row) return null;
   return {
@@ -94,64 +40,16 @@ function mapUserRow(row, members = undefined) {
     updatedAt: toIso(row.updated_at),
   };
 }
-
-function mapBackupRow(row) {
-  if (!row) return null;
-  return {
-    version: row.version,
-    alg: row.alg,
-    iterations: Number(row.iterations),
-    salt: row.salt,
-    nonce: row.nonce,
-    ciphertext: row.ciphertext,
-    mac: row.mac,
-    publicKey: row.public_key ?? '',
-    publicKeyFingerprint: row.public_key_fingerprint ?? '',
-    createdAt: toIso(row.created_at),
-    updatedAt: toIso(row.updated_at),
-  };
-}
-
-function mapPairingRow(row) {
-  if (!row) return null;
-  return {
-    code: row.code,
-    uid: row.uid,
-    name: row.owner_name ?? 'Thành viên',
-    email: row.owner_email ?? null,
-    status: row.status,
-    usedByUid: row.used_by_uid ?? null,
-    usedAt: toIso(row.used_at),
-    createdAt: toIso(row.created_at),
-    expiresAt: toIso(row.expires_at),
-  };
-}
-
-function mapInvitationRow(row) {
-  if (!row) return null;
-  return {
-    id: row.id,
-    fromUid: row.sender_uid,
-    senderUid: row.sender_uid,
-    fromEmail: row.sender_email ?? null,
-    fromName: row.sender_name ?? null,
-    fromPhotoUrl: row.sender_photo_url ?? null,
-    toUid: row.recipient_uid ?? null,
-    recipientUid: row.recipient_uid ?? null,
-    toEmail: row.recipient_email ?? null,
-    toPhotoUrl: row.recipient_photo_url ?? null,
-    relation: row.relation ?? 'Người thân',
-    avatarColor: row.avatar_color != null ? Number(row.avatar_color) : null,
-    status: row.status,
-    createdAt: toIso(row.created_at),
-    updatedAt: toIso(row.updated_at),
-  };
-}
+const USER_SELECT = `SELECT u.*,
+  (SELECT MAX(fm.ghost_until) FROM family_members fm
+    WHERE fm.user_uid = u.uid AND fm.status = 'active') AS ghost_until
+  FROM users u`;
 
 function mapLocationRow(row) {
   if (!row) return null;
   return {
     uid: row.uid,
+    familyId: row.family_id ?? null,
     isSharing: Boolean(row.is_sharing),
     encryptedPos: row.encrypted_pos ?? null,
     isMocked: Boolean(row.is_mocked),
@@ -160,21 +58,32 @@ function mapLocationRow(row) {
     email: row.sender_email ?? null,
     sessionKeyId: row.session_key_id ?? null,
     recipientKeys: parseJson(row.recipient_keys_json, null),
+    gpsEnabled: row.gps_enabled !== false,
+    networkStatus: row.network_status ?? 'online',
+    signalStatus: row.signal_status ?? 'ok',
+    lastHeartbeatAt: toIso(row.last_heartbeat_at),
+    signalLostSince: toIso(row.signal_lost_since),
+    signalTimeoutMinutes: Number(row.signal_timeout_minutes ?? 30),
     updatedAt: toIso(row.updated_at),
   };
 }
+const LOCATION_SELECT = `SELECT l.*, u.email AS sender_email
+  FROM locations l INNER JOIN users u ON u.uid = l.uid`;
 
 function mapSafeZoneRow(row) {
   return {
     zoneId: row.zone_id,
+    familyId: row.family_id,
     guardianUid: row.guardian_uid,
     targetUid: row.target_uid,
     zoneName: row.zone_name,
     zoneType: row.zone_type ?? 'custom',
     encryptedZone: row.encrypted_zone,
+    recipientKeys: parseJson(row.recipient_keys_json, {}),
     radiusKm: Number(row.radius_km),
     cooldownMinutes: Number(row.cooldown_minutes ?? 5),
     maxOutsideMinutes: Number(row.max_outside_minutes ?? 0),
+    notifyScope: row.notify_scope ?? 'both',
     isActive: Boolean(row.is_active),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
@@ -185,9 +94,11 @@ function mapGeofenceRow(row) {
   if (!row) return null;
   return {
     eventId: row.event_id,
-    uid: row.uid,
-    senderUid: row.sender_uid,
-    senderName: row.sender_name,
+    familyId: row.family_id,
+    uid: row.subject_uid,
+    senderUid: row.subject_uid,
+    subjectUid: row.subject_uid,
+    senderName: row.sender_name ?? 'Người thân',
     senderEmail: row.sender_email ?? null,
     fenceName: row.fence_name,
     action: row.action,
@@ -199,13 +110,16 @@ function mapGeofenceRow(row) {
     createdAt: toIso(row.created_at),
   };
 }
+const GEOFENCE_SELECT = `SELECT g.*, u.display_name AS sender_name, u.email AS sender_email
+  FROM geofence_events g INNER JOIN users u ON u.uid = g.subject_uid`;
 
 function mapSosRow(row) {
   if (!row) return null;
   return {
     sosId: row.sos_id,
+    familyId: row.family_id,
     senderUid: row.sender_uid,
-    senderName: row.sender_name,
+    senderName: row.sender_name ?? 'Thành viên',
     senderEmail: row.sender_email ?? null,
     status: row.status,
     triggerSource: row.trigger_source ?? 'manual',
@@ -222,12 +136,15 @@ function mapSosRow(row) {
     resolvedAt: toIso(row.resolved_at),
   };
 }
+const SOS_SELECT = `SELECT s.*, u.display_name AS sender_name, u.email AS sender_email
+  FROM sos_events s INNER JOIN users u ON u.uid = s.sender_uid`;
 
 function mapJourneyRow(row) {
   if (!row) return null;
   return {
     id: row.journey_id,
     journeyId: row.journey_id,
+    familyId: row.family_id ?? null,
     userId: row.user_id,
     destinationName: row.destination_name ?? null,
     encryptedDestination: row.encrypted_destination ?? null,
@@ -253,24 +170,15 @@ function mapJourneyRow(row) {
   };
 }
 
-function mapChatRow(row) {
-  if (!row) return null;
-  return {
-    chatId: row.chat_id,
-    members: [row.member_a_uid, row.member_b_uid],
-    typing: parseJson(row.typing_json, null),
-    lastRead: parseJson(row.last_read_json, null),
-    updatedAt: toIso(row.updated_at),
-  };
-}
-
 function mapMessageRow(row) {
   if (!row) return null;
+  const readBy = parseJson(row.read_by_json, []);
   return {
     id: row.msg_id,
     chatId: row.chat_id,
+    familyId: row.family_id,
     senderUid: row.sender_uid,
-    senderId: row.sender_id ?? row.sender_uid,
+    senderId: row.sender_uid,
     senderName: row.sender_name ?? 'Thành viên',
     senderEmail: row.sender_email ?? null,
     senderPhotoUrl: row.sender_photo_url ?? null,
@@ -278,26 +186,31 @@ function mapMessageRow(row) {
     ciphertextBase64: row.ciphertext,
     nonceBase64: row.nonce,
     macBase64: row.mac,
+    recipientKeys: parseJson(row.recipient_keys_json, {}),
     ephemeral: Boolean(row.is_ephemeral),
     ephemeralDuration: row.ephemeral_duration != null ? Number(row.ephemeral_duration) : null,
     ephemeralUntil: toIso(row.ephemeral_until),
     status: row.status ?? 'sent',
-    deliveredAt: toIso(row.delivered_at),
-    readAt: toIso(row.read_at),
-    readBy: parseJson(row.read_by_json, []),
+    deliveredAt: null,
+    readAt: null,
+    readBy: Array.isArray(readBy) ? readBy : Object.keys(readBy ?? {}),
     createdAt: toIso(row.created_at),
   };
 }
+const MESSAGE_SELECT = `SELECT m.*, u.display_name AS sender_name,
+    u.email AS sender_email, u.photo_url AS sender_photo_url
+  FROM family_messages m LEFT JOIN users u ON u.uid = m.sender_uid`;
 
 function mapCallRow(row) {
   if (!row) return null;
   return {
     callId: row.call_id,
+    familyId: row.family_id,
     callerUid: row.caller_uid,
-    callerName: row.caller_name,
+    callerName: row.caller_name ?? 'Người gọi',
     callerPhotoUrl: row.caller_photo_url ?? null,
     receiverUid: row.receiver_uid,
-    receiverName: row.receiver_name,
+    receiverName: row.receiver_name ?? 'Người nhận',
     receiverPhotoUrl: row.receiver_photo_url ?? null,
     status: row.status,
     type: row.call_type ?? 'voice',
@@ -311,6 +224,11 @@ function mapCallRow(row) {
     endedAt: toIso(row.ended_at),
   };
 }
+const CALL_SELECT = `SELECT c.*, cu.display_name AS caller_name, cu.photo_url AS caller_photo_url,
+    ru.display_name AS receiver_name, ru.photo_url AS receiver_photo_url
+  FROM family_calls c
+  INNER JOIN users cu ON cu.uid = c.caller_uid
+  INNER JOIN users ru ON ru.uid = c.receiver_uid`;
 
 function mapDeviceRow(row) {
   if (!row) return null;
@@ -332,92 +250,23 @@ function mapDeviceRow(row) {
   };
 }
 
-function mapEvidenceLedgerRow(row) {
+function mapDmsRow(row) {
   if (!row) return null;
   return {
     id: row.id,
-    sosId: row.sos_id,
-    seq: Number(row.seq),
-    eventType: row.event_type,
-    senderUid: row.sender_uid,
-    deviceId: row.device_id,
-    capturedAt: toIso(row.captured_at),
-    payloadHash: row.payload_hash,
-    prevHash: row.prev_hash,
-    entryHash: row.entry_hash,
-    signature: row.signature,
-    signerType: row.signer_type ?? 'device_keystore',
-    signingPublicKeySpki: row.signing_public_key_spki ?? null,
-    signingKeyFingerprint: row.signing_key_fingerprint ?? null,
-    createdAt: toIso(row.created_at),
-  };
-}
-
-function mapCommunityRiskRow(row) {
-  if (!row) return null;
-  return {
-    id: row.id,
-    reporterUid: row.reporter_uid,
-    category: row.category,
-    severity: row.severity ?? 'MEDIUM',
-    title: row.title,
-    description: row.description ?? '',
-    lat: Number(row.lat),
-    lng: Number(row.lng),
-    radiusMeters: Number(row.radius_meters ?? 250),
-    status: row.status ?? 'pending',
-    reviewedBy: row.reviewed_by ?? null,
-    reviewNote: row.review_note ?? null,
-    reviewedAt: toIso(row.reviewed_at),
+    familyId: row.family_id ?? null,
+    userId: row.user_id,
+    status: row.status,
+    durationSec: Number(row.duration_sec),
+    gracePeriodSec: Number(row.grace_period_sec ?? 60),
     expiresAt: toIso(row.expires_at),
+    encryptedLocation: row.encrypted_location ?? null,
+    encryptedNote: row.encrypted_note ?? null,
+    recipientKeys: parseJson(row.recipient_keys_json, {}),
+    triggeredSosId: row.triggered_sos_id ?? null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
-  };
-}
-
-function mapPublicCommunityRiskRow(row) {
-  if (!row) return null;
-  // Privacy invariant: TUYỆT ĐỐI không trả reporter_uid / thông tin người báo cáo
-  return {
-    id: row.id,
-    category: row.category,
-    severity: row.severity ?? 'MEDIUM',
-    title: row.title,
-    description: row.description ?? '',
-    lat: Number(row.lat),
-    lng: Number(row.lng),
-    radiusMeters: Number(row.radius_meters ?? 250),
-    expiresAt: toIso(row.expires_at),
-    createdAt: toIso(row.created_at),
-  };
-}
-
-function mapSecurityEventRow(row) {
-  if (!row) return null;
-  return {
-    eventId: row.event_id,
-    uid: row.uid ?? null,
-    deviceId: row.device_id ?? null,
-    eventType: row.event_type,
-    severity: row.severity,
-    ipAddress: row.ip_address ?? null,
-    metadata: parseJson(row.metadata_json, {}),
-    createdAt: toIso(row.created_at),
-  };
-}
-
-function mapRemoteCommandRow(row) {
-  if (!row) return null;
-  return {
-    commandId: row.command_id,
-    targetUid: row.target_uid,
-    targetDeviceId: row.target_device_id ?? null,
-    issuedByUid: row.issued_by_uid,
-    commandType: row.command_type,
-    status: row.status,
-    reason: row.reason ?? null,
-    createdAt: toIso(row.created_at),
-    acknowledgedAt: toIso(row.acknowledged_at),
+    resolvedAt: toIso(row.resolved_at),
   };
 }
 
@@ -437,107 +286,74 @@ export function createPostgresRepositories(db) {
     );
   };
 
-  let bumpSchemaPromise = null;
-  const ensureBumpSchema = () => {
-    if (!bumpSchemaPromise) {
-      bumpSchemaPromise = (async () => {
-        await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ghost_until TIMESTAMPTZ NULL`);
-        await db.query(`CREATE TABLE IF NOT EXISTS sos_responders (
-          sos_id VARCHAR(128) NOT NULL REFERENCES sos_events(sos_id) ON DELETE CASCADE,
-          responder_uid VARCHAR(128) NOT NULL,
-          responder_name VARCHAR(255) NULL,
-          status VARCHAR(32) NOT NULL DEFAULT 'on_my_way',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          PRIMARY KEY (sos_id, responder_uid))`);
-        await db.query(`CREATE TABLE IF NOT EXISTS user_avatars (
-          uid VARCHAR(128) PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
-          content_type VARCHAR(64) NOT NULL CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
-          byte_size INTEGER NOT NULL CHECK (byte_size > 0 AND byte_size <= 2097152),
-          sha256 VARCHAR(64) NOT NULL,
-          data BYTEA NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
-        await db.query(`CREATE TABLE IF NOT EXISTS buzzes (
-          buzz_id VARCHAR(128) PRIMARY KEY,
-          sender_uid VARCHAR(128) NOT NULL,
-          sender_name VARCHAR(255) NULL,
-          recipient_uid VARCHAR(128) NOT NULL,
-          message VARCHAR(280) NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
-      })().catch((err) => { bumpSchemaPromise = null; throw err; });
-    }
-    return bumpSchemaPromise;
+  const families = createPostgresFamiliesRepo({ db, ensureUserExists });
+
+  const familyRequiredError = () => {
+    const err = new Error('User must belong to a family first');
+    err.code = 'FAMILY_REQUIRED';
+    err.status = 409;
+    return err;
   };
 
   const users = {
-    async ping() {
-      return db.ping();
-    },
+    async ping() { return db.ping(); },
 
     async getByUid(uid) {
-      const rows = await db.query(
-        'SELECT * FROM users WHERE uid = $1 LIMIT 1',
-        [uid],
-      );
+      const rows = await db.query(`${USER_SELECT} WHERE u.uid = $1 LIMIT 1`, [uid]);
       if (!rows.length) return null;
-      const memberRows = await db.query(
-        'SELECT member_uid FROM circle_members WHERE user_uid = $1',
-        [uid],
-      );
-      return mapUserRow(rows[0], memberRows.map((r) => r.member_uid));
+      const members = await families.listCoMemberUids(uid).catch(() => []);
+      return mapUserRow(rows[0], members);
     },
 
     async getByEmail(email) {
-      const normalized = email.trim().toLowerCase();
       const rows = await db.query(
-        'SELECT * FROM users WHERE LOWER(email) = $1 LIMIT 1',
-        [normalized],
+        `${USER_SELECT} WHERE LOWER(u.email) = LOWER($1) LIMIT 1`,
+        [String(email).trim()],
       );
       return rows.length ? mapUserRow(rows[0]) : null;
     },
 
     async upsertProfile(uid, payload) {
-      const normalizedEmail = payload.email ? payload.email.trim().toLowerCase() : null;
-      await db.query(
-        `INSERT INTO users (uid, email, display_name, photo_url, public_key, public_key_fingerprint, keystore_protected)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+      const existing = await db.query('SELECT photo_url FROM users WHERE uid = $1', [uid]);
+      const keepAvatar = typeof existing[0]?.photo_url === 'string'
+        && existing[0].photo_url.startsWith('/api/avatars/');
+      const rows = await db.query(
+        `INSERT INTO users (uid, email, display_name, photo_url, public_key,
+                            public_key_fingerprint, keystore_protected)
+         VALUES ($1, $2, COALESCE($3, 'Người dùng'), $4, $5, $6, COALESCE($7, TRUE))
          ON CONFLICT (uid) DO UPDATE SET
            email = COALESCE(EXCLUDED.email, users.email),
-           display_name = COALESCE(EXCLUDED.display_name, users.display_name),
-           photo_url = CASE
-             WHEN users.photo_url LIKE '/api/avatars/%' THEN users.photo_url
-             ELSE COALESCE(EXCLUDED.photo_url, users.photo_url)
-           END,
+           display_name = COALESCE($3, users.display_name),
+           photo_url = CASE WHEN $8 THEN users.photo_url
+                            ELSE COALESCE(EXCLUDED.photo_url, users.photo_url) END,
            public_key = COALESCE(EXCLUDED.public_key, users.public_key),
            public_key_fingerprint = COALESCE(EXCLUDED.public_key_fingerprint, users.public_key_fingerprint),
-           keystore_protected = COALESCE(EXCLUDED.keystore_protected, users.keystore_protected),
-           updated_at = CURRENT_TIMESTAMP`,
+           keystore_protected = COALESCE($7, users.keystore_protected)
+         RETURNING *`,
         [
           uid,
-          normalizedEmail,
-          payload.displayName ?? 'Người dùng',
+          payload.email ? String(payload.email).trim().toLowerCase() : null,
+          payload.displayName ?? null,
           payload.photoUrl ?? null,
           payload.publicKey ?? null,
           payload.fingerprint ?? payload.publicKeyFingerprint ?? null,
-          payload.keystoreProtected !== undefined ? Boolean(payload.keystoreProtected) : true,
+          payload.keystoreProtected !== undefined ? Boolean(payload.keystoreProtected) : null,
+          keepAvatar,
         ],
       );
-      return users.getByUid(uid);
+      const ghost = await families.getGhost(uid).catch(() => ({ isGhost: false, ghostUntil: null }));
+      return { ...mapUserRow(rows[0]), ...ghost };
     },
 
     async countAll() {
-      const rows = await db.query('SELECT COUNT(*)::int AS total FROM users');
-      return Number(rows[0]?.total ?? 0);
+      const rows = await db.query('SELECT COUNT(*)::int AS n FROM users');
+      return Number(rows[0]?.n ?? 0);
     },
 
     async listAll({ limit = 200 } = {}) {
       const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
       const rows = await db.query(
-        `SELECT uid, email, display_name, role, account_status, public_key_fingerprint, created_at, updated_at
-         FROM users
-         ORDER BY updated_at DESC
-         LIMIT $1`,
+        'SELECT * FROM users ORDER BY updated_at DESC LIMIT $1',
         [safeLimit],
       );
       return rows.map((r) => ({
@@ -554,928 +370,322 @@ export function createPostgresRepositories(db) {
 
     async setAccountStatus(uid, accountStatus) {
       await ensureUserExists(db, uid);
-      await db.query(
-        `UPDATE users
-         SET account_status = $1,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE uid = $2`,
-        [accountStatus, uid],
-      );
+      await db.query('UPDATE users SET account_status = $2 WHERE uid = $1', [uid, accountStatus]);
       return users.getByUid(uid);
     },
 
     async setRole(uid, role) {
       await ensureUserExists(db, uid);
-      await db.query(
-        `UPDATE users
-         SET role = $1,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE uid = $2`,
-        [role, uid],
-      );
+      await db.query('UPDATE users SET role = $2 WHERE uid = $1', [uid, role]);
       return users.getByUid(uid);
     },
 
+    // Ghost phụ huynh: family_members.ghost_until (xem familyPostgres.setGhost).
     async setGhostMode(uid, ghostUntil) {
-      await ensureBumpSchema();
-      await ensureUserExists(db, uid);
-      const rows = await db.query(
-        `UPDATE users SET ghost_until = $1, updated_at = CURRENT_TIMESTAMP WHERE uid = $2 RETURNING ghost_until`,
-        [ghostUntil ?? null, uid],
-      );
-      return { uid, ...ghostState(rows[0] ?? {}) };
+      const status = await families.setGhost(uid, ghostUntil);
+      return status ?? { uid, isGhost: false, ghostUntil: null, forbidden: true };
     },
     async getGhostStatus(uid) {
-      await ensureBumpSchema();
-      const rows = await db.query('SELECT ghost_until FROM users WHERE uid = $1 LIMIT 1', [uid]);
-      return { uid, ...ghostState(rows[0] ?? {}) };
+      return families.getGhost(uid);
     },
+
     async saveAvatar(uid, { contentType, data, sha256 }) {
-      await ensureBumpSchema();
       await ensureUserExists(db, uid);
-      const photoUrl = `/api/avatars/${encodeURIComponent(uid)}?v=${String(sha256).slice(0, 12)}`;
       const rows = await db.query(
         `INSERT INTO user_avatars (uid, content_type, byte_size, sha256, data)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (uid) DO UPDATE SET
-           content_type = EXCLUDED.content_type,
-           byte_size = EXCLUDED.byte_size,
-           sha256 = EXCLUDED.sha256,
-           data = EXCLUDED.data,
-           updated_at = CURRENT_TIMESTAMP
-         RETURNING updated_at`,
+           content_type = EXCLUDED.content_type, byte_size = EXCLUDED.byte_size,
+           sha256 = EXCLUDED.sha256, data = EXCLUDED.data
+         RETURNING uid, content_type, byte_size, sha256, updated_at`,
         [uid, contentType, data.length, sha256, data],
       );
-      await db.query(
-        'UPDATE users SET photo_url = $1, updated_at = CURRENT_TIMESTAMP WHERE uid = $2',
-        [photoUrl, uid],
-      );
-      return { uid, photoUrl, contentType, byteSize: data.length, sha256, updatedAt: toIso(rows[0]?.updated_at) };
+      const photoUrl = `/api/avatars/${encodeURIComponent(uid)}?v=${String(sha256).slice(0, 12)}`;
+      await db.query('UPDATE users SET photo_url = $2 WHERE uid = $1', [uid, photoUrl]);
+      return {
+        uid, photoUrl, contentType: rows[0].content_type,
+        byteSize: Number(rows[0].byte_size), sha256: rows[0].sha256,
+        updatedAt: toIso(rows[0].updated_at),
+      };
     },
+
     async getAvatar(uid) {
-      await ensureBumpSchema();
-      const rows = await db.query(
-        'SELECT uid, content_type, byte_size, sha256, data, updated_at FROM user_avatars WHERE uid = $1 LIMIT 1',
-        [uid],
-      );
+      const rows = await db.query('SELECT * FROM user_avatars WHERE uid = $1 LIMIT 1', [uid]);
       if (!rows.length) return null;
       const r = rows[0];
       return {
-        uid: r.uid,
-        contentType: r.content_type,
-        byteSize: Number(r.byte_size),
-        sha256: r.sha256,
-        data: Buffer.isBuffer(r.data) ? r.data : Buffer.from(r.data),
-        updatedAt: toIso(r.updated_at),
+        uid: r.uid, contentType: r.content_type, data: r.data,
+        sha256: r.sha256, byteSize: Number(r.byte_size), updatedAt: toIso(r.updated_at),
       };
     },
+
     async deleteAvatar(uid) {
-      await ensureBumpSchema();
       const rows = await db.query('DELETE FROM user_avatars WHERE uid = $1 RETURNING uid', [uid]);
       await db.query(
-        `UPDATE users SET photo_url = NULL, updated_at = CURRENT_TIMESTAMP
+        `UPDATE users SET photo_url = NULL
          WHERE uid = $1 AND photo_url LIKE '/api/avatars/%'`,
         [uid],
       );
-      const user = await users.getByUid(uid);
-      return { uid, deleted: rows.length > 0, photoUrl: user?.photoUrl ?? null };
-    },
-    async listCircleMemberUids(uid) {
-      const rows = await db.query(
-        'SELECT member_uid FROM circle_members WHERE user_uid = $1',
-        [uid],
-      );
-      return rows.map((r) => r.member_uid);
+      const user = await db.query('SELECT photo_url FROM users WHERE uid = $1', [uid]);
+      return { uid, deleted: rows.length > 0, photoUrl: user[0]?.photo_url ?? null };
     },
 
-    async listCircleMembers(uid) {
-      const rows = await db.query(
-        `SELECT u.*,
-                cm.relation AS my_relation,
-                cm.is_guardian AS my_is_guardian,
-                cm.alert_enabled AS my_alert_enabled,
-                cm.can_view_location AS my_can_view_location,
-                cm.guardian_locked AS my_guardian_locked,
-                cm.guardian_status AS my_guardian_status,
-                cm.guardian_requested_by AS my_guardian_requested_by,
-                cm_peer.can_view_location AS peer_can_view_location,
-                cm_peer.guardian_locked AS peer_guardian_locked,
-                cm_peer.guardian_status AS peer_guardian_status
-         FROM circle_members cm
-         INNER JOIN users u ON u.uid = cm.member_uid
-         LEFT JOIN circle_members cm_peer
-           ON cm_peer.user_uid = u.uid AND cm_peer.member_uid = cm.user_uid
-         WHERE cm.user_uid = $1
-         ORDER BY cm.created_at ASC`,
-        [uid],
-      );
-      return rows.map((r) => ({
-        ...mapUserRow(r),
-        relation: r.my_relation ?? 'Người thân',
-        isGuardian: Boolean(r.my_is_guardian),
-        alertEnabled: r.my_alert_enabled !== false,
-        canViewLocation: r.my_can_view_location !== false,
-        isGuardedByMember: Boolean(r.my_guardian_locked),
-        guardianStatus: r.my_guardian_status ?? 'none',
-        guardianRequestedBy: r.my_guardian_requested_by ?? null,
-        peerCanShareWithMe:
-          r.peer_can_view_location !== false || Boolean(r.peer_guardian_locked),
-        outgoingGuardianStatus: r.peer_guardian_status ?? 'none',
-        outgoingGuardianLocked: Boolean(r.peer_guardian_locked),
-      }));
-    },
-
+    // "Circle" V1 = thành viên cùng gia đình V2.
+    async listCircleMemberUids(uid) { return families.listCoMemberUids(uid); },
+    async listCircleMembers(uid) { return families.listCoMembers(uid); },
     async isCircleMember(ownerUid, candidateUid) {
-      if (ownerUid === candidateUid) return true;
-      const rows = await db.query(
-        'SELECT 1 AS ok FROM circle_members WHERE user_uid = $1 AND member_uid = $2 LIMIT 1',
-        [ownerUid, candidateUid],
-      );
-      return rows.length > 0;
+      return families.isCoMember(ownerUid, candidateUid);
     },
-
-    async hasCircleConsent(uidA, uidB) {
-      if (!uidA || !uidB || uidA === uidB) return false;
-      const rows = await db.query(
-        `SELECT 1 AS ok
-         FROM circle_members
-         WHERE (user_uid = $1 AND member_uid = $2)
-            OR (user_uid = $2 AND member_uid = $1)
-         UNION ALL
-         SELECT 1 AS ok
-         FROM invitations
-         WHERE status = 'accepted'
-           AND ((sender_uid = $1 AND recipient_uid = $2)
-             OR (sender_uid = $2 AND recipient_uid = $1))
-         UNION ALL
-         SELECT 1 AS ok
-         FROM pairing_codes
-         WHERE status = 'used'
-           AND ((uid = $1 AND used_by_uid = $2)
-             OR (uid = $2 AND used_by_uid = $1))
-         LIMIT 1`,
-        [uidA, uidB],
-      );
-      return rows.length > 0;
-    },
-
     async getCircleMemberSettings(userUid, memberUid) {
-      const rows = await db.query(
-        `SELECT cm.*,
-                cm_peer.guardian_locked AS peer_guardian_locked,
-                cm_peer.guardian_status AS peer_guardian_status
-         FROM circle_members cm
-         LEFT JOIN circle_members cm_peer
-           ON cm_peer.user_uid = cm.member_uid AND cm_peer.member_uid = cm.user_uid
-         WHERE cm.user_uid = $1 AND cm.member_uid = $2
-         LIMIT 1`,
-        [userUid, memberUid],
-      );
-      if (!rows.length) return null;
-      const r = rows[0];
-      return {
-        userUid: r.user_uid,
-        memberUid: r.member_uid,
-        relation: r.relation ?? 'Người thân',
-        isGuardian: Boolean(r.is_guardian),
-        alertEnabled: r.alert_enabled !== false,
-        canViewLocation: r.can_view_location !== false,
-        guardianLocked: Boolean(r.guardian_locked),
-        guardianStatus: r.guardian_status ?? 'none',
-        guardianRequestedBy: r.guardian_requested_by ?? null,
-        outgoingGuardianStatus: r.peer_guardian_status ?? 'none',
-        outgoingGuardianLocked: Boolean(r.peer_guardian_locked),
-      };
+      return families.getCoMemberSettings(userUid, memberUid);
     },
-
-    async addCircleMember(userUid, memberUid, { bidirectional = false, relation = null } = {}) {
-      await db.withTransaction(async (tx) => {
-        await ensureUserExists(tx, userUid);
-        await ensureUserExists(tx, memberUid);
-        const effRel = relation && String(relation).trim() ? String(relation).trim() : null;
-        if (effRel) {
-          await tx.query(
-            `INSERT INTO circle_members (user_uid, member_uid, relation)
-               VALUES ($1, $2, $3)
-             ON CONFLICT (user_uid, member_uid) DO UPDATE SET
-               relation = CASE
-                 WHEN circle_members.relation IS NULL OR circle_members.relation = 'Người thân'
-                 THEN EXCLUDED.relation
-                 ELSE circle_members.relation
-               END`,
-            [userUid, memberUid, effRel],
-          );
-        } else {
-          await tx.query(
-            `INSERT INTO circle_members (user_uid, member_uid, relation)
-               VALUES ($1, $2, 'Người thân')
-             ON CONFLICT (user_uid, member_uid) DO NOTHING`,
-            [userUid, memberUid],
-          );
-        }
-        if (bidirectional) {
-          const peerRel = effRel ? getReciprocalRelation(effRel) : 'Người thân';
-          await tx.query(
-            `INSERT INTO circle_members (user_uid, member_uid, relation)
-               VALUES ($1, $2, $3)
-             ON CONFLICT (user_uid, member_uid) DO UPDATE SET
-               relation = CASE
-                 WHEN circle_members.relation IS NULL OR circle_members.relation = 'Người thân'
-                 THEN EXCLUDED.relation
-                 ELSE circle_members.relation
-               END`,
-            [memberUid, userUid, peerRel],
-          );
-        }
-      });
-    },
-
     async updateCircleMemberSettings(userUid, memberUid, settings = {}) {
-      return db.withTransaction(async (tx) => {
-        const rows = await tx.query(
-          `UPDATE circle_members
-           SET relation = COALESCE($3, relation),
-               is_guardian = COALESCE($4, is_guardian),
-               alert_enabled = COALESCE($5, alert_enabled)
-           WHERE user_uid = $1 AND member_uid = $2
-           RETURNING user_uid, member_uid, relation, is_guardian, alert_enabled, can_view_location, guardian_locked, guardian_status`,
-          [
-            userUid,
-            memberUid,
-            settings.relation ?? null,
-            settings.isGuardian === undefined ? null : Boolean(settings.isGuardian),
-            settings.alertEnabled === undefined ? null : Boolean(settings.alertEnabled),
-          ],
-        );
-        if (!rows.length) return null;
-        if (settings.relation) {
-          const reciprocal = getReciprocalRelation(settings.relation);
-          const peerRows = await tx.query(
-            'SELECT relation FROM circle_members WHERE user_uid = $1 AND member_uid = $2 LIMIT 1',
-            [memberUid, userUid],
-          );
-          if (peerRows.length && !isSameReciprocalGroup(peerRows[0].relation, reciprocal)) {
-            await tx.query(
-              `UPDATE circle_members
-               SET relation = $3
-               WHERE user_uid = $1 AND member_uid = $2`,
-              [memberUid, userUid, reciprocal],
-            );
-          }
-        }
-        if (settings.isGuardian === false) {
-          await tx.query(
-            `UPDATE circle_members
-             SET guardian_locked = FALSE, guardian_status = 'none', guardian_requested_by = NULL
-             WHERE user_uid = $1 AND member_uid = $2`,
-            [memberUid, userUid],
-          );
-          await tx.query(
-            'DELETE FROM guardian_safe_zones WHERE guardian_uid = $1 AND target_uid = $2',
-            [userUid, memberUid],
-          );
-        }
-        return {
-          userUid: rows[0].user_uid,
-          memberUid: rows[0].member_uid,
-          relation: rows[0].relation,
-          isGuardian: rows[0].is_guardian,
-          alertEnabled: rows[0].alert_enabled,
-          canViewLocation: rows[0].can_view_location !== false,
-          guardianLocked: Boolean(rows[0].guardian_locked),
-          guardianStatus: rows[0].guardian_status ?? 'none',
-        };
-      });
+      return families.updateCoMemberSettings(userUid, memberUid, settings);
     },
-
-    async updateMemberPrivacy(ownerUid, viewerUid, { canViewLocation }) {
-      const existing = await users.getCircleMemberSettings(ownerUid, viewerUid);
-      if (!existing) return { notFound: true };
-      if (existing.guardianLocked && !canViewLocation) {
-        return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
-      }
-      const rows = await db.query(
-        `UPDATE circle_members
-         SET can_view_location = $3
-         WHERE user_uid = $1 AND member_uid = $2
-         RETURNING user_uid, member_uid, can_view_location, guardian_locked, guardian_status`,
-        [ownerUid, viewerUid, Boolean(canViewLocation)],
-      );
-      return {
-        settings: {
-          userUid: rows[0].user_uid,
-          memberUid: rows[0].member_uid,
-          canViewLocation: Boolean(rows[0].can_view_location),
-          guardianLocked: Boolean(rows[0].guardian_locked),
-          guardianStatus: rows[0].guardian_status ?? 'none',
-        },
-      };
+    async updateMemberPrivacy(ownerUid, viewerUid, opts) {
+      return families.updateMemberPrivacy(ownerUid, viewerUid, opts);
     },
-
     async requestGuardian(guardianUid, targetUid) {
-      return db.withTransaction(async (tx) => {
-        const pair = await tx.query(
-          'SELECT 1 FROM circle_members WHERE user_uid = $1 AND member_uid = $2 LIMIT 1',
-          [targetUid, guardianUid],
-        );
-        if (!pair.length) return null;
-        // Chặn khóa giám hộ ngược vòng tròn (nếu targetUid đang giám hộ guardianUid)
-        const reverseGuard = await tx.query(
-          'SELECT guardian_locked FROM circle_members WHERE user_uid = $1 AND member_uid = $2 LIMIT 1',
-          [guardianUid, targetUid],
-        );
-        if (reverseGuard.length && Boolean(reverseGuard[0].guardian_locked)) {
-          return { forbidden: true, reason: 'GUARDIAN_CONFLICT' };
-        }
-        await tx.query(
-          `UPDATE circle_members
-           SET is_guardian = TRUE
-           WHERE user_uid = $1 AND member_uid = $2`,
-          [guardianUid, targetUid],
-        );
-        const rows = await tx.query(
-          `UPDATE circle_members
-           SET guardian_status = CASE WHEN guardian_locked = TRUE THEN 'active' ELSE 'pending' END,
-               guardian_requested_by = $2
-           WHERE user_uid = $1 AND member_uid = $2
-           RETURNING *`,
-          [targetUid, guardianUid],
-        );
-        return rows.length
-          ? {
-              guardianUid,
-              targetUid,
-              guardianStatus: rows[0].guardian_status,
-              guardianLocked: Boolean(rows[0].guardian_locked),
-            }
-          : null;
-      });
+      return families.requestGuardian(guardianUid, targetUid);
     },
-
     async respondGuardian(targetUid, guardianUid, accept) {
-      return db.withTransaction(async (tx) => {
-        const rows = await tx.query(
-          'SELECT * FROM circle_members WHERE user_uid = $1 AND member_uid = $2 LIMIT 1',
-          [targetUid, guardianUid],
-        );
-        if (!rows.length) return null;
-        if (accept) {
-          await tx.query(
-            `UPDATE circle_members
-             SET guardian_status = 'active',
-                 guardian_locked = TRUE,
-                 can_view_location = TRUE,
-                 guardian_requested_by = $2
-             WHERE user_uid = $1 AND member_uid = $2`,
-            [targetUid, guardianUid],
-          );
-          await tx.query(
-            `UPDATE circle_members
-             SET is_guardian = TRUE
-             WHERE user_uid = $1 AND member_uid = $2`,
-            [guardianUid, targetUid],
-          );
-          return { guardianUid, targetUid, guardianStatus: 'active', guardianLocked: true, canViewLocation: true };
-        }
-        if (!accept && rows[0].guardian_locked) {
-          return { forbidden: true };
-        }
-        await tx.query(
-          `UPDATE circle_members
-           SET guardian_status = 'none',
-               guardian_locked = FALSE,
-               guardian_requested_by = NULL
-           WHERE user_uid = $1 AND member_uid = $2`,
-          [targetUid, guardianUid],
-        );
-        await tx.query(
-          `UPDATE circle_members
-           SET is_guardian = FALSE
-           WHERE user_uid = $1 AND member_uid = $2`,
-          [guardianUid, targetUid],
-        );
-        return { guardianUid, targetUid, guardianStatus: 'none', guardianLocked: false };
-      });
+      return families.respondGuardian(targetUid, guardianUid, accept);
     },
-
     async revokeGuardian(guardianUid, targetUid) {
-      return db.withTransaction(async (tx) => {
-        const gRows = await tx.query(
-          'SELECT is_guardian, guardian_locked, guardian_status FROM circle_members WHERE user_uid = $1 AND member_uid = $2 LIMIT 1',
-          [guardianUid, targetUid],
-        );
-        const tRows = await tx.query(
-          'SELECT is_guardian, guardian_locked, guardian_status FROM circle_members WHERE user_uid = $1 AND member_uid = $2 LIMIT 1',
-          [targetUid, guardianUid],
-        );
-        if (!gRows.length || !tRows.length) return null;
-
-        const gRow = gRows[0];
-        const tRow = tRows[0];
-        const callerIsGuardian =
-          Boolean(gRow.is_guardian) ||
-          Boolean(tRow.guardian_locked) ||
-          tRow.guardian_status === 'active' ||
-          tRow.guardian_status === 'pending';
-
-        if (!callerIsGuardian) {
-          if (Boolean(gRow.guardian_locked)) {
-            return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
-          }
-          return { forbidden: true, reason: 'NOT_GUARDIAN' };
-        }
-
-        await tx.query(
-          `UPDATE circle_members
-           SET is_guardian = FALSE, alert_enabled = FALSE
-           WHERE user_uid = $1 AND member_uid = $2`,
-          [guardianUid, targetUid],
-        );
-        await tx.query(
-          `UPDATE circle_members
-           SET guardian_locked = FALSE,
-               guardian_status = 'none',
-               guardian_requested_by = NULL
-           WHERE user_uid = $1 AND member_uid = $2`,
-          [targetUid, guardianUid],
-        );
-        const deletedZones = await tx.query(
-          'DELETE FROM guardian_safe_zones WHERE guardian_uid = $1 AND target_uid = $2 RETURNING zone_id',
-          [guardianUid, targetUid],
-        );
-        const deletedZoneIds = deletedZones.map((r) => r.zone_id);
-
-        return {
-          guardianUid,
-          targetUid,
-          guardianStatus: 'none',
-          guardianLocked: false,
-          isGuardian: false,
-          revokedByGuardian: true,
-          deletedZoneIds,
-        };
-      });
-    },
-
-    async removeCircleMember(userUid, memberUid) {
-      const existing = await users.getCircleMemberSettings(userUid, memberUid);
-      if (existing?.guardianLocked) {
-        return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
-      }
-      await db.withTransaction(async (tx) => {
-        await tx.query(
-          'DELETE FROM circle_members WHERE (user_uid = $1 AND member_uid = $2) OR (user_uid = $3 AND member_uid = $4)',
-          [userUid, memberUid, memberUid, userUid],
-        );
-        await tx.query(
-          'DELETE FROM guardian_safe_zones WHERE (guardian_uid = $1 AND target_uid = $2) OR (guardian_uid = $3 AND target_uid = $4)',
-          [userUid, memberUid, memberUid, userUid],
-        );
-        await tx.query(
-          `UPDATE invitations
-           SET status = 'revoked', updated_at = CURRENT_TIMESTAMP
-           WHERE status = 'accepted'
-             AND ((sender_uid = $1 AND recipient_uid = $2)
-               OR (sender_uid = $2 AND recipient_uid = $1))`,
-          [userUid, memberUid],
-        );
-        await tx.query(
-          `UPDATE pairing_codes
-           SET status = 'revoked'
-           WHERE status = 'used'
-             AND ((uid = $1 AND used_by_uid = $2)
-               OR (uid = $2 AND used_by_uid = $1))`,
-          [userUid, memberUid],
-        );
-      });
-      return { ok: true };
+      return families.revokeGuardian(guardianUid, targetUid);
     },
 
     async saveFcmToken(uid, fcmToken) {
-      await db.withTransaction(async (tx) => {
-        await ensureUserExists(tx, uid);
-        await tx.query(
-          `INSERT INTO user_fcm_tokens (uid, fcm_token)
-           VALUES ($1, $2)
-           ON CONFLICT (uid) DO UPDATE SET
-             fcm_token = EXCLUDED.fcm_token,
-             updated_at = CURRENT_TIMESTAMP`,
-          [uid, fcmToken],
-        );
-      });
+      await ensureUserExists(db, uid);
+      await db.query(
+        `INSERT INTO user_fcm_tokens (uid, fcm_token) VALUES ($1, $2)
+         ON CONFLICT (uid) DO UPDATE SET fcm_token = EXCLUDED.fcm_token`,
+        [uid, fcmToken],
+      );
     },
-
     async getFcmToken(uid) {
       const rows = await db.query(
         'SELECT fcm_token, updated_at FROM user_fcm_tokens WHERE uid = $1 LIMIT 1',
         [uid],
       );
-      if (!rows.length) return null;
-      return { fcmToken: rows[0].fcm_token, updatedAt: toIso(rows[0].updated_at) };
+      return rows.length
+        ? { fcmToken: rows[0].fcm_token, updatedAt: toIso(rows[0].updated_at) }
+        : null;
     },
-
     async getFcmTokensByUids(uids) {
       const uniqueUids = Array.isArray(uids)
         ? [...new Set(uids.map((u) => String(u ?? '').trim()).filter(Boolean))]
         : [];
-      if (uniqueUids.length === 0) return [];
+      if (!uniqueUids.length) return [];
       const rows = await db.query(
         'SELECT uid, fcm_token FROM user_fcm_tokens WHERE uid = ANY($1)',
         [uniqueUids],
       );
-      return rows
-        .filter((r) => Boolean(r.fcm_token))
-        .map((r) => ({ uid: r.uid, fcmToken: r.fcm_token }));
+      return rows.map((r) => ({ uid: r.uid, fcmToken: r.fcm_token }));
     },
   };
 
   const keyBackups = {
     async getByUid(uid) {
-      const rows = await db.query(
-        'SELECT * FROM user_key_backups WHERE uid = $1 LIMIT 1',
-        [uid],
-      );
-      return rows.length ? mapBackupRow(rows[0]) : null;
+      const rows = await db.query('SELECT * FROM user_key_backups WHERE uid = $1 LIMIT 1', [uid]);
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        version: r.version, alg: r.alg, iterations: Number(r.iterations),
+        salt: r.salt, nonce: r.nonce, ciphertext: r.ciphertext, mac: r.mac,
+        publicKey: r.public_key ?? '', publicKeyFingerprint: r.public_key_fingerprint ?? '',
+        createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
+      };
     },
-
     async upsert(uid, data, { overwriteExisting = false } = {}) {
-      return db.withTransaction(async (tx) => {
-        await ensureUserExists(tx, uid);
-        const existing = await tx.query(
-          'SELECT uid FROM user_key_backups WHERE uid = $1 FOR UPDATE',
-          [uid],
-        );
-        if (existing.length > 0 && !overwriteExisting) {
-          return { conflict: true };
-        }
-        await tx.query(
-          `INSERT INTO user_key_backups
-             (uid, version, alg, iterations, salt, nonce, ciphertext, mac, public_key, public_key_fingerprint)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-           ON CONFLICT (uid) DO UPDATE SET
-             version = EXCLUDED.version,
-             alg = EXCLUDED.alg,
-             iterations = EXCLUDED.iterations,
-             salt = EXCLUDED.salt,
-             nonce = EXCLUDED.nonce,
-             ciphertext = EXCLUDED.ciphertext,
-             mac = EXCLUDED.mac,
-             public_key = EXCLUDED.public_key,
-             public_key_fingerprint = EXCLUDED.public_key_fingerprint,
-             updated_at = CURRENT_TIMESTAMP`,
-          [
-            uid,
-            data.version,
-            data.alg,
-            Number(data.iterations),
-            data.salt,
-            data.nonce,
-            data.ciphertext,
-            data.mac,
-            data.publicKey ?? '',
-            data.publicKeyFingerprint ?? '',
-          ],
-        );
-        const rows = await tx.query(
-          'SELECT * FROM user_key_backups WHERE uid = $1 LIMIT 1',
-          [uid],
-        );
-        return { conflict: false, backup: mapBackupRow(rows[0]) };
-      });
+      await ensureUserExists(db, uid);
+      const existing = await keyBackups.getByUid(uid);
+      if (existing && !overwriteExisting) return { conflict: true };
+      await db.query(
+        `INSERT INTO user_key_backups
+           (uid, version, alg, iterations, salt, nonce, ciphertext, mac,
+            public_key, public_key_fingerprint)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT (uid) DO UPDATE SET
+           version = EXCLUDED.version, alg = EXCLUDED.alg,
+           iterations = EXCLUDED.iterations, salt = EXCLUDED.salt,
+           nonce = EXCLUDED.nonce, ciphertext = EXCLUDED.ciphertext,
+           mac = EXCLUDED.mac, public_key = EXCLUDED.public_key,
+           public_key_fingerprint = EXCLUDED.public_key_fingerprint`,
+        [
+          uid, data.version, data.alg, Number(data.iterations), data.salt, data.nonce,
+          data.ciphertext, data.mac, data.publicKey ?? '', data.publicKeyFingerprint ?? '',
+        ],
+      );
+      return { conflict: false, backup: await keyBackups.getByUid(uid) };
     },
-
     async delete(uid) {
       await db.query('DELETE FROM user_key_backups WHERE uid = $1', [uid]);
     },
   };
 
-  const pairingCodes = {
-    async create({ code, uid, name, email, expiresAt }) {
-      await db.withTransaction(async (tx) => {
-        await ensureUserExists(tx, uid, email, name);
-        await tx.query(
-          `INSERT INTO pairing_codes (code, uid, owner_name, owner_email, status, expires_at)
-           VALUES ($1, $2, $3, $4, 'active', $5)
-           ON CONFLICT (code) DO UPDATE SET
-             uid = EXCLUDED.uid,
-             owner_name = EXCLUDED.owner_name,
-             owner_email = EXCLUDED.owner_email,
-             status = 'active',
-             used_by_uid = NULL,
-             used_at = NULL,
-             created_at = CURRENT_TIMESTAMP,
-             expires_at = EXCLUDED.expires_at`,
-          [code, uid, name ?? 'Thành viên', email ?? null, toPgTimestamp(expiresAt)],
-        );
-      });
-      return pairingCodes.getByCode(code);
-    },
-
-    async getByCode(code) {
-      const rows = await db.query(
-        'SELECT * FROM pairing_codes WHERE code = $1 LIMIT 1',
-        [code],
-      );
-      return rows.length ? mapPairingRow(rows[0]) : null;
-    },
-
-    async redeem(code, redeemerUid, redeemerEmail = null) {
-      return db.withTransaction(async (tx) => {
-        const rows = await tx.query(
-          'SELECT * FROM pairing_codes WHERE code = $1 FOR UPDATE',
-          [code],
-        );
-        if (!rows.length) return { status: 'NOT_FOUND' };
-        const row = rows[0];
-        if (row.status !== 'active') return { status: 'NOT_ACTIVE' };
-        const expiresAt = new Date(toIso(row.expires_at));
-        if (Date.now() >= expiresAt.getTime()) return { status: 'EXPIRED' };
-        if (row.uid === redeemerUid) return { status: 'SELF_PAIR' };
-
-        await ensureUserExists(tx, redeemerUid, redeemerEmail);
-        await tx.query(
-          `UPDATE pairing_codes
-           SET status = 'used', used_by_uid = $1, used_at = CURRENT_TIMESTAMP
-           WHERE code = $2 AND status = 'active'`,
-          [redeemerUid, code],
-        );
-        await tx.query(
-          'INSERT INTO circle_members (user_uid, member_uid) VALUES ($1, $2), ($3, $4) ON CONFLICT DO NOTHING',
-          [row.uid, redeemerUid, redeemerUid, row.uid],
-        );
-        const updated = await tx.query(
-          'SELECT * FROM pairing_codes WHERE code = $1 LIMIT 1',
-          [code],
-        );
-        return { status: 'OK', pairing: mapPairingRow(updated[0]) };
-      });
-    },
-
-    async delete(code) {
-      await db.query('DELETE FROM pairing_codes WHERE code = $1', [code]);
-    },
-  };
-
-  const invitations = {
-    async listForUser(uid, email) {
-      const normalizedEmail = email ? email.trim().toLowerCase() : null;
-      const rows = normalizedEmail
-        ? await db.query(
-            `SELECT * FROM invitations
-             WHERE sender_uid = $1 OR recipient_uid = $2 OR LOWER(recipient_email) = $3
-             ORDER BY created_at ASC`,
-            [uid, uid, normalizedEmail],
-          )
-        : await db.query(
-            `SELECT * FROM invitations
-             WHERE sender_uid = $1 OR recipient_uid = $2
-             ORDER BY created_at ASC`,
-            [uid, uid],
-          );
-      return rows.map(mapInvitationRow);
-    },
-
-    async getById(id) {
-      const rows = await db.query(
-        'SELECT * FROM invitations WHERE id = $1 LIMIT 1',
-        [id],
-      );
-      return rows.length ? mapInvitationRow(rows[0]) : null;
-    },
-
-    async create(inv) {
-      await db.query(
-        `INSERT INTO invitations
-           (id, sender_uid, sender_email, sender_name, sender_photo_url,
-            recipient_uid, recipient_email, recipient_photo_url, relation, avatar_color, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          inv.id,
-          inv.senderUid,
-          inv.fromEmail ?? null,
-          inv.fromName ?? null,
-          inv.fromPhotoUrl ?? null,
-          inv.recipientUid ?? null,
-          inv.toEmail ? inv.toEmail.trim().toLowerCase() : null,
-          inv.toPhotoUrl ?? null,
-          inv.relation ?? 'Người thân',
-          inv.avatarColor ?? null,
-          inv.status ?? 'pending',
-        ],
-      );
-      return invitations.getById(inv.id);
-    },
-
-    async updateStatus(id, status, actorUid) {
-      return db.withTransaction(async (tx) => {
-        const rows = await tx.query(
-          'SELECT * FROM invitations WHERE id = $1 FOR UPDATE',
-          [id],
-        );
-        if (!rows.length) return null;
-        const row = rows[0];
-        const recipientUid = row.recipient_uid || (actorUid !== row.sender_uid ? actorUid : null);
-        await tx.query(
-          `UPDATE invitations
-           SET status = $1, recipient_uid = COALESCE(recipient_uid, $2), updated_at = CURRENT_TIMESTAMP
-           WHERE id = $3`,
-          [status, recipientUid, id],
-        );
-        if (status === 'accepted' && row.sender_uid && recipientUid && row.sender_uid !== recipientUid) {
-          await ensureUserExists(tx, row.sender_uid, row.sender_email, row.sender_name);
-          await ensureUserExists(tx, recipientUid, row.recipient_email);
-          const senderRelation = row.relation ?? 'Người thân';
-          const recipientRelation = getReciprocalRelation(senderRelation);
-          await tx.query(
-            `INSERT INTO circle_members (user_uid, member_uid, relation)
-             VALUES ($1, $2, $5), ($3, $4, $6)
-             ON CONFLICT (user_uid, member_uid) DO UPDATE SET relation = EXCLUDED.relation`,
-            [row.sender_uid, recipientUid, recipientUid, row.sender_uid, senderRelation, recipientRelation],
-          );
-          // Dọn sạch mọi lời mời pending trùng lặp khác giữa cùng 2 người
-          await tx.query(
-            `UPDATE invitations
-             SET status = 'accepted',
-                 recipient_uid = COALESCE(recipient_uid, $2),
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE id <> $3
-               AND status = 'pending'
-               AND ((sender_uid = $1 AND (recipient_uid = $2 OR LOWER(recipient_email) = LOWER($4)))
-                 OR (sender_uid = $2 AND (recipient_uid = $1 OR LOWER(recipient_email) = LOWER($5))))`,
-            [row.sender_uid, recipientUid, id, row.recipient_email ?? '', row.sender_email ?? ''],
-          );
-        }
-        const updated = await tx.query(
-          'SELECT * FROM invitations WHERE id = $1 LIMIT 1',
-          [id],
-        );
-        return mapInvitationRow(updated[0]);
-      });
-    },
-
-    async delete(id) {
-      await db.query('DELETE FROM invitations WHERE id = $1', [id]);
-    },
-  };
+  async function locationView(row, viewerUid) {
+    const loc = mapLocationRow(row);
+    if (!viewerUid || viewerUid === loc.uid) {
+      const ghost = await families.getGhost(loc.uid);
+      return { ...loc, ...ghost };
+    }
+    const ghost = await families.getGhost(loc.uid);
+    if (ghost.isGhost) {
+      return { ...loc, isSharing: false, ...ghost, encryptedPos: null, recipientKeys: null };
+    }
+    const settings = await families.getCoMemberSettings(viewerUid, loc.uid);
+    const isGuardian = Boolean(settings?.outgoingGuardianLocked);
+    const canView = settings?.canViewLocation !== false || isGuardian;
+    if (!canView || (!loc.isSharing && !isGuardian)) {
+      return {
+        ...loc, isSharing: false, isGhost: false, ghostUntil: null,
+        encryptedPos: null, recipientKeys: null,
+      };
+    }
+    return { ...loc, isSharing: true, isGhost: false, ghostUntil: null };
+  }
 
   const locations = {
     async upsert(uid, data) {
-      await db.withTransaction(async (tx) => {
-        await ensureUserExists(tx, uid, data.senderEmail ?? data.email ?? null);
-        const keepPosForGuardian = Boolean(data.keepPosForGuardian && data.encryptedPos);
-        const storedPos = (data.isSharing || keepPosForGuardian) ? (data.encryptedPos ?? null) : null;
-        const storedRecipientKeys = (data.isSharing || keepPosForGuardian) && data.recipientKeys
-          ? JSON.stringify(data.recipientKeys)
-          : null;
-        await tx.query(
-          `INSERT INTO locations (uid, is_sharing, encrypted_pos, is_mocked, battery, sender_email, session_key_id, recipient_keys_json)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-           ON CONFLICT (uid) DO UPDATE SET
-             is_sharing = EXCLUDED.is_sharing,
-             encrypted_pos = EXCLUDED.encrypted_pos,
-             is_mocked = EXCLUDED.is_mocked,
-             battery = EXCLUDED.battery,
-             sender_email = COALESCE(EXCLUDED.sender_email, locations.sender_email),
-             session_key_id = COALESCE(EXCLUDED.session_key_id, locations.session_key_id),
-             recipient_keys_json = EXCLUDED.recipient_keys_json,
-             updated_at = CURRENT_TIMESTAMP`,
-          [
-            uid,
-            Boolean(data.isSharing),
-            storedPos,
-            Boolean(data.isMocked),
-            data.battery ?? null,
-            data.senderEmail ?? data.email ?? null,
-            data.sessionKeyId ?? null,
-            storedRecipientKeys,
-          ],
-        );
-      });
-      return locations.getByUid(uid);
+      await ensureUserExists(db, uid, data.senderEmail ?? data.email ?? null);
+      const familyId = await families.resolveFamilyId(uid, data.familyId ?? null)
+        .catch(() => null);
+      const keepPos = Boolean(data.keepPosForGuardian && data.encryptedPos);
+      const heartbeat = toIso(data.updatedAt) ?? new Date().toISOString();
+      const gpsEnabled = data.gpsEnabled !== undefined ? Boolean(data.gpsEnabled) : true;
+      const signalStatus = data.signalStatus
+        ?? (gpsEnabled ? 'ok' : 'gps_off');
+      const rows = await db.query(
+        `INSERT INTO locations
+           (uid, family_id, is_sharing, encrypted_pos, is_mocked, battery,
+            session_key_id, recipient_keys_json, gps_enabled, network_status,
+            signal_status, last_heartbeat_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$12)
+         ON CONFLICT (uid) DO UPDATE SET
+           family_id = COALESCE(EXCLUDED.family_id, locations.family_id),
+           is_sharing = EXCLUDED.is_sharing,
+           encrypted_pos = EXCLUDED.encrypted_pos,
+           is_mocked = EXCLUDED.is_mocked,
+           battery = EXCLUDED.battery,
+           session_key_id = EXCLUDED.session_key_id,
+           recipient_keys_json = EXCLUDED.recipient_keys_json,
+           gps_enabled = EXCLUDED.gps_enabled,
+           network_status = EXCLUDED.network_status,
+           signal_status = CASE WHEN locations.signal_lost_since IS NOT NULL
+                                THEN locations.signal_status
+                                ELSE EXCLUDED.signal_status END,
+           last_heartbeat_at = EXCLUDED.last_heartbeat_at,
+           updated_at = EXCLUDED.updated_at
+         RETURNING *`,
+        [
+          uid, familyId, Boolean(data.isSharing),
+          (data.isSharing || keepPos) ? (data.encryptedPos ?? null) : null,
+          Boolean(data.isMocked),
+          data.battery != null ? Number(data.battery) : null,
+          data.sessionKeyId ?? null,
+          JSON.stringify((data.isSharing || keepPos) ? (data.recipientKeys ?? {}) : {}),
+          gpsEnabled,
+          ['online', 'poor', 'offline'].includes(data.networkStatus) ? data.networkStatus : 'online',
+          ['ok', 'weak', 'gps_off', 'lost'].includes(signalStatus) ? signalStatus : 'ok',
+          heartbeat,
+        ],
+      );
+      const emailRow = await db.query('SELECT email FROM users WHERE uid = $1', [uid]);
+      return locationView({ ...rows[0], sender_email: emailRow[0]?.email ?? null }, uid);
     },
 
     async getByUid(uid, viewerUid = null) {
-      await ensureBumpSchema();
-      const rows = await db.query(
-        `SELECT l.*, u.ghost_until AS owner_ghost_until
-         FROM locations l LEFT JOIN users u ON u.uid = l.uid
-         WHERE l.uid = $1 LIMIT 1`,
-        [uid],
-      );
+      const rows = await db.query(`${LOCATION_SELECT} WHERE l.uid = $1 LIMIT 1`, [uid]);
       if (!rows.length) return null;
-      const mapped = { ...mapLocationRow(rows[0]), ...ghostState({ ghost_until: rows[0].owner_ghost_until }) };
-      if (!viewerUid || viewerUid === uid) return mapped;
-      if (mapped.isGhost) {
-        const settings0 = await users.getCircleMemberSettings(uid, viewerUid);
-        if (!settings0) return null;
-        return { ...mapped, isSharing: false, encryptedPos: null, recipientKeys: null };
-      }
-      const settings = await users.getCircleMemberSettings(uid, viewerUid);
-      if (!settings) return null;
-      const isGuardian = Boolean(settings.guardianLocked);
-      const allowed = (settings.canViewLocation || isGuardian) && (mapped.isSharing || isGuardian);
-      if (!allowed) {
-        return { ...mapped, isSharing: false, encryptedPos: null, recipientKeys: null };
-      }
-      return { ...mapped, isSharing: true };
+      if (viewerUid && viewerUid !== uid
+        && !(await families.isCoMember(uid, viewerUid))) return null;
+      return locationView(rows[0], viewerUid);
     },
 
     async listAccessible(requesterUid) {
-      await ensureBumpSchema();
+      const uids = [requesterUid, ...(await families.listCoMemberUids(requesterUid))];
       const rows = await db.query(
-        `SELECT l.*,
-                cm.can_view_location AS viewer_allowed,
-                cm.guardian_locked AS viewer_guardian_locked,
-                u.ghost_until AS owner_ghost_until
-         FROM locations l
-         LEFT JOIN users u ON u.uid = l.uid
-         LEFT JOIN circle_members cm
-           ON cm.user_uid = l.uid AND cm.member_uid = $1
-         WHERE l.uid = $1
-            OR cm.member_uid IS NOT NULL`,
-        [requesterUid],
+        `${LOCATION_SELECT} WHERE l.uid = ANY($1)`,
+        [[...new Set(uids)]],
       );
-      return rows.map((row) => {
-        const mapped = { ...mapLocationRow(row), ...ghostState({ ghost_until: row.owner_ghost_until }) };
-        if (row.uid === requesterUid) return mapped;
-        if (mapped.isGhost) {
-          return { ...mapped, isSharing: false, encryptedPos: null, recipientKeys: null };
-        }
-        const isGuardian = Boolean(row.viewer_guardian_locked);
-        const canView = row.viewer_allowed !== false || isGuardian;
-        if (!canView || (!mapped.isSharing && !isGuardian)) {
-          return { ...mapped, isSharing: false, encryptedPos: null, recipientKeys: null };
-        }
-        return { ...mapped, isSharing: true };
-      });
+      const out = [];
+      for (const row of rows) out.push(await locationView(row, requesterUid));
+      return out;
     },
 
     async listAuthorizedViewerUids(ownerUid, { isSharing = true } = {}) {
-      const ghost = await users.getGhostStatus(ownerUid).catch(() => ({ isGhost: false }));
-      const rows = await db.query(
-        `SELECT member_uid, can_view_location, guardian_locked
-         FROM circle_members
-         WHERE user_uid = $1`,
-        [ownerUid],
-      );
+      const ids = await families.listCoMemberUids(ownerUid);
+      const ghost = await families.getGhost(ownerUid);
+      if (ghost.isGhost) return { allowed: [], blocked: ids };
       const allowed = [];
       const blocked = [];
-      for (const r of rows) {
-        const isGuardian = Boolean(r.guardian_locked);
-        const canView = !ghost.isGhost && (r.can_view_location !== false || isGuardian);
-        if (canView && (isSharing || isGuardian)) {
-          allowed.push(r.member_uid);
-        } else {
-          blocked.push(r.member_uid);
-        }
+      for (const memberUid of ids) {
+        const settings = await families.getCoMemberSettings(memberUid, ownerUid);
+        const isGuardian = Boolean(settings?.outgoingGuardianLocked);
+        const canView = settings?.canViewLocation !== false || isGuardian;
+        if (canView && (isSharing || isGuardian)) allowed.push(memberUid);
+        else blocked.push(memberUid);
       }
       return { allowed, blocked };
     },
   };
 
+  const ACTION_NORMALIZE = new Map([
+    ['left', 'exit'], ['exit_zone', 'exit'], ['entered', 'enter'], ['enter_zone', 'enter'],
+  ]);
   const geofenceEvents = {
     async create(evt) {
-      await db.query(
+      await ensureUserExists(db, evt.senderUid, evt.senderEmail ?? null, evt.senderName ?? null);
+      const familyId = evt.familyId
+        ?? await families.resolveFamilyId(evt.senderUid, null);
+      if (!familyId) throw familyRequiredError();
+      let zoneId = evt.zoneId ?? null;
+      if (zoneId) {
+        const z = await db.query('SELECT zone_id FROM family_safe_zones WHERE zone_id = $1', [zoneId]);
+        if (!z.length) zoneId = null;
+      }
+      let guardianUid = evt.guardianUid ?? null;
+      if (guardianUid && !(await families.getMember(familyId, guardianUid))) {
+        guardianUid = null;
+      }
+      const action = ACTION_NORMALIZE.get(String(evt.action)) ?? String(evt.action);
+      const rows = await db.query(
         `INSERT INTO geofence_events
-           (event_id, uid, sender_uid, sender_name, sender_email, fence_name, action, encrypted_event, session_key_id, recipient_keys_json, guardian_uid, zone_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)`,
+           (event_id, family_id, zone_id, subject_uid, guardian_uid, fence_name,
+            action, encrypted_event, session_key_id, recipient_keys_json)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)
+         RETURNING *`,
         [
-          evt.eventId,
-          evt.uid,
-          evt.senderUid,
-          evt.senderName,
-          evt.senderEmail ?? null,
-          evt.fenceName,
-          evt.action,
-          evt.encryptedEvent,
-          evt.sessionKeyId ?? null,
-          evt.recipientKeys ? JSON.stringify(evt.recipientKeys) : null,
-          evt.guardianUid ?? null,
-          evt.zoneId ?? null,
+          evt.eventId, familyId, zoneId, evt.senderUid, guardianUid, evt.fenceName,
+          action, evt.encryptedEvent, evt.sessionKeyId ?? null,
+          JSON.stringify(evt.recipientKeys ?? {}),
         ],
       );
-      const rows = await db.query(
-        'SELECT * FROM geofence_events WHERE event_id = $1 LIMIT 1',
-        [evt.eventId],
+      const userRow = await db.query(
+        'SELECT display_name, email FROM users WHERE uid = $1', [evt.senderUid],
       );
-      return mapGeofenceRow(rows[0]);
+      const mapped = mapGeofenceRow({
+        ...rows[0],
+        sender_name: userRow[0]?.display_name ?? evt.senderName,
+        sender_email: userRow[0]?.email ?? evt.senderEmail ?? null,
+      });
+      // Giữ zoneId client gửi trong response (dedupe cảnh báo), dù FK lưu NULL
+      // khi vùng chưa tồn tại trong CSDL.
+      return { ...mapped, zoneId: evt.zoneId ?? mapped.zoneId };
     },
 
     async listAccessible(requesterUid, limit = 20) {
       const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
       const rows = await db.query(
-        `SELECT g.* FROM geofence_events g
-         WHERE g.sender_uid = $1
-            OR (
-              EXISTS (
-                SELECT 1 FROM circle_members cm
-                WHERE cm.user_uid = g.sender_uid AND cm.member_uid = $2
-              )
-              AND (g.guardian_uid IS NULL OR g.guardian_uid = $2)
-            )
-         ORDER BY g.created_at DESC
-         LIMIT $3`,
-        [requesterUid, requesterUid, safeLimit],
+        `${GEOFENCE_SELECT}
+         WHERE g.subject_uid = $1
+            OR (EXISTS (SELECT 1 FROM family_members fm
+                        WHERE fm.family_id = g.family_id AND fm.user_uid = $1
+                          AND fm.status = 'active')
+                AND (g.guardian_uid IS NULL OR g.guardian_uid = $1))
+         ORDER BY g.created_at DESC LIMIT $2`,
+        [requesterUid, safeLimit],
       );
       return rows.map(mapGeofenceRow);
     },
@@ -1484,619 +694,505 @@ export function createPostgresRepositories(db) {
   const safeZones = {
     async listForGuardian(uid) {
       const rows = await db.query(
-        `SELECT z.* FROM guardian_safe_zones z
+        `SELECT z.* FROM family_safe_zones z
          WHERE z.guardian_uid = $1
-           AND (
-             z.target_uid = $1
-             OR EXISTS (
-               SELECT 1 FROM circle_members cm
-               WHERE cm.user_uid = $1 AND cm.member_uid = z.target_uid
-             )
-           )
-         ORDER BY z.created_at DESC`,
+           AND EXISTS (SELECT 1 FROM family_members fm
+                       WHERE fm.family_id = z.family_id AND fm.user_uid = z.target_uid
+                         AND fm.status = 'active')
+         ORDER BY z.created_at ASC`,
         [uid],
       );
       return rows.map(mapSafeZoneRow);
     },
     async listForTarget(uid) {
       const rows = await db.query(
-        `SELECT z.* FROM guardian_safe_zones z
-         WHERE z.target_uid = $1
-           AND z.is_active = TRUE
-           AND (
-             z.guardian_uid = $1
-             OR EXISTS (
-               SELECT 1 FROM circle_members cm
-               WHERE cm.user_uid = $1 AND cm.member_uid = z.guardian_uid
-             )
-           )
-         ORDER BY z.created_at DESC`,
+        `SELECT z.* FROM family_safe_zones z
+         WHERE z.target_uid = $1 AND z.is_active = TRUE
+           AND EXISTS (SELECT 1 FROM family_members fm
+                       WHERE fm.family_id = z.family_id AND fm.user_uid = z.guardian_uid
+                         AND fm.status = 'active')
+         ORDER BY z.created_at ASC`,
         [uid],
       );
       return rows.map(mapSafeZoneRow);
     },
     async getById(zoneId) {
-      const rows = await db.query('SELECT * FROM guardian_safe_zones WHERE zone_id = $1 LIMIT 1', [zoneId]);
+      const rows = await db.query(
+        'SELECT * FROM family_safe_zones WHERE zone_id = $1 LIMIT 1', [zoneId],
+      );
       return rows.length ? mapSafeZoneRow(rows[0]) : null;
     },
     async upsert(zone) {
+      const familyId = zone.familyId
+        ?? await families.resolveSharedFamilyId(zone.guardianUid, zone.targetUid);
+      if (!familyId) throw familyRequiredError();
       const rows = await db.query(
-        `INSERT INTO guardian_safe_zones
-          (zone_id, guardian_uid, target_uid, zone_name, zone_type, encrypted_zone, radius_km, cooldown_minutes, max_outside_minutes, is_active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+        `INSERT INTO family_safe_zones
+           (zone_id, family_id, guardian_uid, target_uid, zone_name, zone_type,
+            encrypted_zone, recipient_keys_json, radius_km, cooldown_minutes,
+            max_outside_minutes, notify_scope, is_active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
          ON CONFLICT (zone_id) DO UPDATE SET
-           zone_name=EXCLUDED.zone_name,
-           zone_type=EXCLUDED.zone_type,
-           encrypted_zone=EXCLUDED.encrypted_zone,
-           radius_km=EXCLUDED.radius_km,
-           cooldown_minutes=EXCLUDED.cooldown_minutes,
-           max_outside_minutes=EXCLUDED.max_outside_minutes,
-           is_active=EXCLUDED.is_active,
-           updated_at=CURRENT_TIMESTAMP
+           zone_name = EXCLUDED.zone_name, zone_type = EXCLUDED.zone_type,
+           encrypted_zone = EXCLUDED.encrypted_zone,
+           recipient_keys_json = EXCLUDED.recipient_keys_json,
+           radius_km = EXCLUDED.radius_km,
+           cooldown_minutes = EXCLUDED.cooldown_minutes,
+           max_outside_minutes = EXCLUDED.max_outside_minutes,
+           notify_scope = EXCLUDED.notify_scope, is_active = EXCLUDED.is_active
          RETURNING *`,
         [
-          zone.zoneId,
-          zone.guardianUid,
-          zone.targetUid,
-          zone.zoneName,
-          zone.zoneType ?? 'custom',
-          zone.encryptedZone,
-          zone.radiusKm,
-          Number(zone.cooldownMinutes ?? 5),
-          Math.max(0, Number(zone.maxOutsideMinutes ?? 0)),
-          zone.isActive !== false,
+          zone.zoneId, familyId, zone.guardianUid, zone.targetUid, zone.zoneName,
+          zone.zoneType ?? 'custom', zone.encryptedZone,
+          JSON.stringify(zone.recipientKeys ?? {}), Number(zone.radiusKm),
+          Number(zone.cooldownMinutes ?? 5), Number(zone.maxOutsideMinutes ?? 0),
+          zone.notifyScope ?? 'both', zone.isActive !== false,
         ],
       );
       return mapSafeZoneRow(rows[0]);
     },
     async update(zoneId, guardianUid, patch = {}) {
+      const sets = [];
+      const vals = [];
+      const cols = {
+        zoneName: 'zone_name', zoneType: 'zone_type', encryptedZone: 'encrypted_zone',
+        radiusKm: 'radius_km', cooldownMinutes: 'cooldown_minutes',
+        maxOutsideMinutes: 'max_outside_minutes', isActive: 'is_active',
+      };
+      for (const [key, col] of Object.entries(cols)) {
+        if (patch[key] !== undefined) { vals.push(patch[key]); sets.push(`${col} = $${vals.length}`); }
+      }
+      if (!sets.length) {
+        const zone = await safeZones.getById(zoneId);
+        return zone && zone.guardianUid === guardianUid ? zone : null;
+      }
+      vals.push(zoneId, guardianUid);
       const rows = await db.query(
-        `UPDATE guardian_safe_zones
-         SET zone_name = COALESCE($3, zone_name),
-             zone_type = COALESCE($4, zone_type),
-             encrypted_zone = COALESCE($5, encrypted_zone),
-             radius_km = COALESCE($6, radius_km),
-             cooldown_minutes = COALESCE($7, cooldown_minutes),
-             max_outside_minutes = COALESCE($8, max_outside_minutes),
-             is_active = COALESCE($9, is_active),
-             updated_at = CURRENT_TIMESTAMP
-         WHERE zone_id = $1 AND guardian_uid = $2
+        `UPDATE family_safe_zones SET ${sets.join(', ')}
+         WHERE zone_id = $${vals.length - 1} AND guardian_uid = $${vals.length}
          RETURNING *`,
-        [
-          zoneId,
-          guardianUid,
-          patch.zoneName ?? null,
-          patch.zoneType ?? null,
-          patch.encryptedZone ?? null,
-          patch.radiusKm ?? null,
-          patch.cooldownMinutes ?? null,
-          patch.maxOutsideMinutes === undefined ? null : Math.max(0, Number(patch.maxOutsideMinutes)),
-          patch.isActive === undefined ? null : Boolean(patch.isActive),
-        ],
+        vals,
       );
       return rows.length ? mapSafeZoneRow(rows[0]) : null;
     },
     async delete(zoneId, guardianUid) {
-      const existing = await safeZones.getById(zoneId);
-      if (!existing || existing.guardianUid !== guardianUid) return null;
-      await db.query('DELETE FROM guardian_safe_zones WHERE zone_id = $1 AND guardian_uid = $2', [zoneId, guardianUid]);
-      return existing;
+      const rows = await db.query(
+        'DELETE FROM family_safe_zones WHERE zone_id = $1 AND guardian_uid = $2 RETURNING *',
+        [zoneId, guardianUid],
+      );
+      return rows.length ? mapSafeZoneRow(rows[0]) : null;
     },
   };
 
   const sosEvents = {
     async create(evt) {
-      await db.query(
+      await ensureUserExists(db, evt.senderUid, evt.senderEmail ?? null, evt.senderName ?? null);
+      const familyId = evt.familyId
+        ?? await families.resolveFamilyId(evt.senderUid, null);
+      if (!familyId) throw familyRequiredError();
+      const rows = await db.query(
         `INSERT INTO sos_events
-           (sos_id, sender_uid, sender_name, sender_email, status, trigger_source, encrypted_event,
+           (sos_id, family_id, sender_uid, status, trigger_source, encrypted_event,
             encrypted_location, encrypted_audio, audio_duration_sec, audio_mime_type,
             nonce, session_key_id, recipient_keys_json)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
+         RETURNING *`,
         [
-          evt.sosId,
-          evt.senderUid,
-          evt.senderName,
-          evt.senderEmail ?? null,
-          evt.status ?? 'active',
-          evt.triggerSource ?? 'manual',
-          evt.encryptedEvent,
-          evt.encryptedLocation,
-          evt.encryptedAudio ?? null,
-          evt.audioDurationSec ?? null,
-          evt.audioMimeType ?? null,
-          evt.nonce ?? null,
-          evt.sessionKeyId ?? null,
-          evt.recipientKeys ? JSON.stringify(evt.recipientKeys) : null,
+          evt.sosId, familyId, evt.senderUid, evt.status ?? 'active',
+          evt.triggerSource ?? 'manual', evt.encryptedEvent, evt.encryptedLocation,
+          evt.encryptedAudio ?? null, evt.audioDurationSec ?? null,
+          evt.audioMimeType ?? null, evt.nonce ?? null, evt.sessionKeyId ?? null,
+          JSON.stringify(evt.recipientKeys ?? {}),
         ],
       );
-      return sosEvents.getById(evt.sosId);
-    },
-
-    async getById(sosId) {
-      const rows = await db.query(
-        'SELECT * FROM sos_events WHERE sos_id = $1 LIMIT 1',
-        [sosId],
+      const userRow = await db.query(
+        'SELECT display_name, email FROM users WHERE uid = $1', [evt.senderUid],
       );
+      return mapSosRow({
+        ...rows[0],
+        sender_name: userRow[0]?.display_name ?? evt.senderName,
+        sender_email: userRow[0]?.email ?? evt.senderEmail ?? null,
+      });
+    },
+    async getById(sosId) {
+      const rows = await db.query(`${SOS_SELECT} WHERE s.sos_id = $1 LIMIT 1`, [sosId]);
       return rows.length ? mapSosRow(rows[0]) : null;
     },
-
     async updateAudio(sosId, { encryptedAudio, audioDurationSec, audioMimeType }) {
       await db.query(
-        `UPDATE sos_events
-         SET encrypted_audio = $1,
-             audio_duration_sec = $2,
-             audio_mime_type = $3,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE sos_id = $4`,
-        [
-          encryptedAudio ?? null,
-          audioDurationSec ?? null,
-          audioMimeType ?? null,
-          sosId,
-        ],
+        `UPDATE sos_events SET encrypted_audio = $2, audio_duration_sec = $3,
+           audio_mime_type = $4 WHERE sos_id = $1`,
+        [sosId, encryptedAudio ?? null, audioDurationSec ?? null, audioMimeType ?? null],
       );
       return sosEvents.getById(sosId);
     },
-
     async updateStatus(sosId, status, { triggerSource = null } = {}) {
-      const resolved = status === 'resolved' || status === 'cancelled';
       await db.query(
         `UPDATE sos_events
-         SET status = $1,
-             trigger_source = COALESCE($2, trigger_source),
-             resolved_at = CASE WHEN $3 THEN CURRENT_TIMESTAMP ELSE resolved_at END,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE sos_id = $4`,
-        [status, triggerSource, resolved, sosId],
+         SET status = $2,
+             trigger_source = COALESCE($3, trigger_source),
+             resolved_at = CASE WHEN $2 IN ('resolved', 'cancelled')
+                                THEN CURRENT_TIMESTAMP ELSE resolved_at END
+         WHERE sos_id = $1`,
+        [sosId, status, triggerSource],
       );
       return sosEvents.getById(sosId);
     },
-
     async listAccessible(requesterUid) {
       const rows = await db.query(
-        `SELECT s.* FROM sos_events s
-         WHERE s.sender_uid = $1
-            OR EXISTS (
-              SELECT 1 FROM circle_members cm
-              WHERE cm.user_uid = s.sender_uid AND cm.member_uid = $2
-            )
-         ORDER BY s.created_at DESC
-         LIMIT 50`,
-        [requesterUid, requesterUid],
+        `${SOS_SELECT}
+         WHERE EXISTS (SELECT 1 FROM family_members fm
+                       WHERE fm.family_id = s.family_id AND fm.user_uid = $1
+                         AND fm.status = 'active')
+         ORDER BY s.created_at DESC LIMIT 100`,
+        [requesterUid],
       );
       return rows.map(mapSosRow);
     },
-
     async listAllMetadata({ status = null, limit = 50 } = {}) {
-      await ensureEvidenceSchema();
       const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
-      const params = [];
-      let whereClause = '';
-      if (status) {
-        params.push(status);
-        whereClause = `WHERE s.status = $${params.length}`;
-      }
-      params.push(safeLimit);
       const rows = await db.query(
-        `SELECT s.sos_id, s.sender_uid, s.sender_name, s.status, s.trigger_source,
-                (s.encrypted_audio IS NOT NULL AND s.encrypted_audio <> '') AS has_audio,
-                s.audio_duration_sec, s.created_at, s.updated_at, s.resolved_at,
-                COALESCE(ev.cnt, 0)::int AS evidence_count
-         FROM sos_events s
-         LEFT JOIN (
-           SELECT sos_id, COUNT(*)::int AS cnt
-           FROM sos_evidence_ledger
-           GROUP BY sos_id
-         ) ev ON ev.sos_id = s.sos_id
-         ${whereClause}
-         ORDER BY s.created_at DESC
-         LIMIT $${params.length}`,
-        params,
+        `SELECT v.*, u.display_name AS sender_name, s.updated_at
+         FROM v_soc_sos_metadata v
+         INNER JOIN sos_events s ON s.sos_id = v.sos_id
+         INNER JOIN users u ON u.uid = v.sender_uid
+         WHERE ($1::text IS NULL OR v.status = $1)
+         ORDER BY v.created_at DESC LIMIT $2`,
+        [status, safeLimit],
       );
-      return rows.map((r) => {
-        const evidenceCount = Number(r.evidence_count ?? 0);
-        return {
-          sosId: r.sos_id,
-          senderUid: r.sender_uid,
-          senderName: r.sender_name,
-          status: r.status,
-          triggerSource: r.trigger_source ?? 'manual',
-          hasAudio: Boolean(r.has_audio),
-          audioDurationSec: r.audio_duration_sec ?? null,
-          evidenceCount,
-          evidenceChainStatus: evidenceCount > 0 ? 'signed' : 'unsigned',
-          createdAt: toIso(r.created_at),
-          updatedAt: toIso(r.updated_at),
-          resolvedAt: toIso(r.resolved_at),
-        };
-      });
+      return rows.map((r) => ({
+        sosId: r.sos_id,
+        familyId: r.family_id,
+        senderUid: r.sender_uid,
+        senderName: r.sender_name ?? 'Thành viên',
+        status: r.status,
+        triggerSource: r.trigger_source ?? 'manual',
+        hasAudio: Boolean(r.has_audio),
+        audioDurationSec: r.audio_duration_sec ?? null,
+        evidenceCount: Number(r.evidence_entry_count ?? 0),
+        evidenceChainStatus: Number(r.evidence_entry_count ?? 0) > 0 ? 'signed' : 'unsigned',
+        createdAt: toIso(r.created_at),
+        updatedAt: toIso(r.updated_at),
+        resolvedAt: toIso(r.resolved_at),
+      }));
     },
-
-    async ackResponder(sosId, { responderUid, responderName = null }) {
-      await ensureBumpSchema();
+    async ackResponder(sosId, { responderUid, responderName = null, familyId = null }) {
+      const sos = await sosEvents.getById(sosId);
+      const famId = familyId ?? sos?.familyId;
       const rows = await db.query(
-        `INSERT INTO sos_responders (sos_id, responder_uid, responder_name, status)
-         VALUES ($1, $2, $3, 'on_my_way')
+        `INSERT INTO sos_responders (sos_id, family_id, responder_uid, responder_name, status)
+         VALUES ($1, $2, $3, $4, 'on_my_way')
          ON CONFLICT (sos_id, responder_uid) DO UPDATE SET
            responder_name = COALESCE(EXCLUDED.responder_name, sos_responders.responder_name),
-           status = 'on_my_way',
-           updated_at = CURRENT_TIMESTAMP
+           status = 'on_my_way'
          RETURNING *`,
-        [sosId, responderUid, responderName ?? null],
+        [sosId, famId, responderUid, responderName],
       );
       const r = rows[0];
       return {
-        sosId: r.sos_id, responderUid: r.responder_uid, responderName: r.responder_name ?? null,
-        status: r.status, createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
+        sosId: r.sos_id, familyId: r.family_id, responderUid: r.responder_uid,
+        responderName: r.responder_name ?? null, status: r.status,
+        createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
       };
     },
     async listResponders(sosId) {
-      await ensureBumpSchema();
       const rows = await db.query(
         'SELECT * FROM sos_responders WHERE sos_id = $1 ORDER BY created_at ASC',
         [sosId],
       );
       return rows.map((r) => ({
-        sosId: r.sos_id, responderUid: r.responder_uid, responderName: r.responder_name ?? null,
-        status: r.status, createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
+        sosId: r.sos_id, familyId: r.family_id, responderUid: r.responder_uid,
+        responderName: r.responder_name ?? null, status: r.status,
+        createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
       }));
     },
     async countActive() {
       const rows = await db.query(
-        `SELECT COUNT(*)::int AS total FROM sos_events WHERE status = 'active'`,
+        "SELECT COUNT(*)::int AS n FROM sos_events WHERE status = 'active'",
       );
-      return Number(rows[0]?.total ?? 0);
+      return Number(rows[0]?.n ?? 0);
     },
-  };
-
-  let journeysSchemaPromise = null;
-  const ensureJourneysSchema = () => {
-    if (!journeysSchemaPromise) {
-      journeysSchemaPromise = (async () => {
-        await db.query(
-          `ALTER TABLE journeys
-           ADD COLUMN IF NOT EXISTS recipient_keys_json JSONB NULL,
-           ADD COLUMN IF NOT EXISTS share_code_hash TEXT NULL,
-           ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ NULL`,
-        );
-        await db.query(
-          `CREATE INDEX IF NOT EXISTS idx_journey_share_code_hash
-           ON journeys (share_code_hash)
-           WHERE share_code_hash IS NOT NULL`,
-        );
-      })().catch((err) => {
-        journeysSchemaPromise = null;
-        throw err;
-      });
-    }
-    return journeysSchemaPromise;
   };
 
   const journeys = {
-    async ensureSchema() {
-      return ensureJourneysSchema();
-    },
-
+    async ensureSchema() { return true; },
     async create(j) {
-      await ensureJourneysSchema();
+      await ensureUserExists(db, j.userId);
+      const familyId = j.familyId ?? await families.resolveFamilyId(j.userId, null);
+      if (!familyId) throw familyRequiredError();
       const storedDestinationName = j.encryptedDestination ? null : (j.destinationName ?? null);
-      await db.withTransaction(async (tx) => {
-        await ensureUserExists(tx, j.userId);
-        await tx.query(
-          `INSERT INTO journeys
-             (journey_id, user_id, destination_name, encrypted_destination, start_time, status,
-              adaptive_interval_seconds, estimated_arrival, waypoint_count, encrypted_waypoints,
-              nonce, mac, encrypted_latest_location, recipient_keys_json, share_code_hash, expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16)`,
-          [
-            j.journeyId,
-            j.userId,
-            storedDestinationName,
-            j.encryptedDestination ?? null,
-            toPgTimestamp(j.startTime),
-            j.status ?? 'active',
-            j.adaptiveIntervalSeconds ?? null,
-            toPgTimestamp(j.estimatedArrival),
-            j.waypointCount ?? 0,
-            j.encryptedWaypoints ?? null,
-            j.nonce ?? null,
-            j.mac ?? null,
-            j.encryptedLatestLocation ?? null,
-            j.recipientKeys ? JSON.stringify(j.recipientKeys) : null,
-            j.shareCodeHash ?? null,
-            toPgTimestamp(j.expiresAt),
-          ],
-        );
-      });
-      return journeys.getById(j.journeyId);
-    },
-
-    async getById(journeyId) {
-      await ensureJourneysSchema();
       const rows = await db.query(
-        'SELECT * FROM journeys WHERE journey_id = $1 LIMIT 1',
-        [journeyId],
+        `INSERT INTO journeys
+           (journey_id, family_id, user_id, destination_name, encrypted_destination,
+            start_time, status, adaptive_interval_seconds, estimated_arrival,
+            waypoint_count, encrypted_waypoints, nonce, mac,
+            encrypted_latest_location, recipient_keys_json, share_code_hash, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17)
+         RETURNING *`,
+        [
+          j.journeyId, familyId, j.userId, storedDestinationName,
+          j.encryptedDestination ?? null, toIso(j.startTime) ?? new Date().toISOString(),
+          j.status ?? 'active', j.adaptiveIntervalSeconds ?? null,
+          toIso(j.estimatedArrival), Number(j.waypointCount ?? 0),
+          j.encryptedWaypoints ?? null, j.nonce ?? null, j.mac ?? null,
+          j.encryptedLatestLocation ?? null, JSON.stringify(j.recipientKeys ?? {}),
+          j.shareCodeHash ?? null, toIso(j.expiresAt),
+        ],
+      );
+      return mapJourneyRow(rows[0]);
+    },
+    async getById(journeyId) {
+      const rows = await db.query(
+        'SELECT * FROM journeys WHERE journey_id = $1 LIMIT 1', [journeyId],
       );
       return rows.length ? mapJourneyRow(rows[0]) : null;
     },
-
     async getByShareCodeHash(codeHash, callerUid = null) {
-      await ensureJourneysSchema();
-      if (callerUid) {
-        const rows = await db.query(
-          `SELECT j.*,
-                  (j.expires_at IS NOT NULL AND j.expires_at <= NOW()) AS is_expired,
-                  (
-                    j.user_id = $2
-                    OR EXISTS (
-                      SELECT 1 FROM circle_members cm
-                      WHERE cm.user_uid = j.user_id AND cm.member_uid = $2
-                    )
-                  ) AS is_authorized
-           FROM journeys j
-           WHERE j.share_code_hash = $1
-           ORDER BY
-             is_authorized DESC,
-             (j.expires_at IS NULL OR j.expires_at > NOW()) DESC,
-             j.created_at DESC
-           LIMIT 1`,
-          [codeHash, callerUid],
+      const rows = await db.query(
+        `SELECT * FROM journeys WHERE share_code_hash = $1
+         ORDER BY created_at DESC LIMIT 20`,
+        [codeHash],
+      );
+      if (!rows.length) return null;
+      const pick = async (candidates) => {
+        const active = candidates.find(
+          (r) => !r.expires_at || Date.now() < new Date(r.expires_at).getTime(),
         );
-        if (!rows.length) return null;
+        return active ?? candidates[0];
+      };
+      if (callerUid) {
+        const authorized = [];
+        for (const row of rows) {
+          if (await families.isCoMember(row.user_id, callerUid)) authorized.push(row);
+        }
+        if (authorized.length) {
+          const chosen = await pick(authorized);
+          return {
+            journey: mapJourneyRow(chosen),
+            isExpired: Boolean(chosen.expires_at
+              && Date.now() >= new Date(chosen.expires_at).getTime()),
+            authorized: true,
+          };
+        }
+        const first = rows[0];
         return {
-          journey: mapJourneyRow(rows[0]),
-          isExpired: Boolean(rows[0].is_expired),
-          authorized: Boolean(rows[0].is_authorized),
+          journey: mapJourneyRow(first),
+          isExpired: Boolean(first.expires_at
+            && Date.now() >= new Date(first.expires_at).getTime()),
+          authorized: false,
         };
       }
-      const rows = await db.query(
-        `SELECT j.*, (j.expires_at IS NOT NULL AND j.expires_at <= NOW()) AS is_expired
-         FROM journeys j
-         WHERE j.share_code_hash = $1
-         ORDER BY j.created_at DESC
-         LIMIT 1`,
-        [codeHash],
-      );
-      if (!rows.length) return null;
+      const latest = rows[0];
       return {
-        journey: mapJourneyRow(rows[0]),
-        isExpired: Boolean(rows[0].is_expired),
+        journey: mapJourneyRow(latest),
+        isExpired: Boolean(latest.expires_at
+          && Date.now() >= new Date(latest.expires_at).getTime()),
       };
     },
-
     async getPublicGuestViewByCodeHash(codeHash) {
-      await ensureJourneysSchema();
       const rows = await db.query(
-        `SELECT j.*,
-                (j.expires_at IS NOT NULL AND j.expires_at <= NOW()) AS is_expired,
-                u.display_name AS owner_display_name,
-                l.battery AS owner_battery_level,
-                EXISTS (
-                  SELECT 1 FROM sos_events s
-                  WHERE s.sender_uid = j.user_id AND s.status = 'active'
-                ) AS has_active_sos
+        `SELECT j.*, u.display_name AS owner_display_name, l.battery AS owner_battery_level,
+           EXISTS (SELECT 1 FROM sos_events s
+                   WHERE s.sender_uid = j.user_id AND s.status = 'active') AS has_active_sos,
+           (j.expires_at IS NOT NULL AND j.expires_at <= CURRENT_TIMESTAMP) AS is_expired
          FROM journeys j
-         LEFT JOIN users u ON u.uid = j.user_id
+         INNER JOIN users u ON u.uid = j.user_id
          LEFT JOIN locations l ON l.uid = j.user_id
          WHERE j.share_code_hash = $1
-         ORDER BY j.created_at DESC
-         LIMIT 1`,
+         ORDER BY j.created_at DESC LIMIT 1`,
         [codeHash],
       );
       if (!rows.length) return null;
-      const row = rows[0];
+      const r = rows[0];
       return {
-        journey: mapJourneyRow(row),
-        ownerDisplayName: row.owner_display_name ?? null,
-        batteryLevel:
-          row.owner_battery_level !== null && row.owner_battery_level !== undefined
-            ? Number(row.owner_battery_level)
-            : null,
-        hasActiveSos: Boolean(row.has_active_sos),
-        isExpired: Boolean(row.is_expired),
+        journey: mapJourneyRow(r),
+        ownerDisplayName: r.owner_display_name ?? null,
+        batteryLevel: r.owner_battery_level != null ? Number(r.owner_battery_level) : null,
+        hasActiveSos: Boolean(r.has_active_sos),
+        isExpired: Boolean(r.is_expired),
       };
     },
-
     async listActiveSharedByUserId(userId) {
-      await ensureJourneysSchema();
       const rows = await db.query(
         `SELECT * FROM journeys
-         WHERE user_id = $1
-           AND status = 'active'
-           AND share_code_hash IS NOT NULL
-           AND (expires_at IS NULL OR expires_at > NOW())
-         ORDER BY updated_at DESC`,
+         WHERE user_id = $1 AND status = 'active' AND share_code_hash IS NOT NULL
+           AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+         ORDER BY created_at DESC`,
         [userId],
       );
       return rows.map(mapJourneyRow);
     },
-
     async update(journeyId, patch) {
-      await ensureJourneysSchema();
-      const sets = [];
-      const params = [];
-      const mapField = (col, val) => {
-        params.push(val);
-        sets.push(`${col} = $${params.length}`);
+      const cols = {
+        status: 'status', adaptiveIntervalSeconds: 'adaptive_interval_seconds',
+        estimatedArrival: 'estimated_arrival', latestSpeed: 'latest_speed',
+        waypointCount: 'waypoint_count', encryptedWaypoints: 'encrypted_waypoints',
+        nonce: 'nonce', mac: 'mac', encryptedLatestLocation: 'encrypted_latest_location',
+        shareCodeHash: 'share_code_hash', cancelReason: 'cancel_reason',
       };
-      if (patch.status !== undefined) mapField('status', patch.status);
-      if (patch.adaptiveIntervalSeconds !== undefined) {
-        mapField('adaptive_interval_seconds', patch.adaptiveIntervalSeconds);
-      }
-      if (patch.estimatedArrival !== undefined) {
-        mapField('estimated_arrival', toPgTimestamp(patch.estimatedArrival));
-      }
-      if (patch.latestSpeed !== undefined) mapField('latest_speed', patch.latestSpeed);
-      if (patch.waypointCount !== undefined) mapField('waypoint_count', patch.waypointCount);
-      if (patch.encryptedWaypoints !== undefined) {
-        mapField('encrypted_waypoints', patch.encryptedWaypoints);
-      }
-      if (patch.nonce !== undefined) mapField('nonce', patch.nonce);
-      if (patch.mac !== undefined) mapField('mac', patch.mac);
-      if (patch.encryptedLatestLocation !== undefined) {
-        mapField('encrypted_latest_location', patch.encryptedLatestLocation);
+      const sets = [];
+      const vals = [];
+      for (const [key, col] of Object.entries(cols)) {
+        if (patch[key] !== undefined) {
+          vals.push(key === 'estimatedArrival' ? toIso(patch[key]) : patch[key]);
+          sets.push(`${col} = $${vals.length}`);
+        }
       }
       if (patch.recipientKeys !== undefined) {
-        params.push(patch.recipientKeys ? JSON.stringify(patch.recipientKeys) : null);
-        sets.push(`recipient_keys_json = $${params.length}::jsonb`);
-      }
-      if (patch.shareCodeHash !== undefined) {
-        mapField('share_code_hash', patch.shareCodeHash);
+        vals.push(JSON.stringify(patch.recipientKeys ?? {}));
+        sets.push(`recipient_keys_json = $${vals.length}::jsonb`);
       }
       if (patch.expiresAt !== undefined) {
-        mapField('expires_at', toPgTimestamp(patch.expiresAt));
+        vals.push(toIso(patch.expiresAt));
+        sets.push(`expires_at = $${vals.length}`);
       }
-      if (patch.cancelReason !== undefined) mapField('cancel_reason', patch.cancelReason);
       if (patch.status === 'completed') sets.push('completed_at = CURRENT_TIMESTAMP');
       if (patch.status === 'cancelled') sets.push('cancelled_at = CURRENT_TIMESTAMP');
-      if (sets.length > 0) {
-        sets.push('updated_at = CURRENT_TIMESTAMP');
-        params.push(journeyId);
+      if (sets.length) {
+        vals.push(journeyId);
         await db.query(
-          `UPDATE journeys SET ${sets.join(', ')} WHERE journey_id = $${params.length}`,
-          params,
+          `UPDATE journeys SET ${sets.join(', ')} WHERE journey_id = $${vals.length}`,
+          vals,
         );
       }
       return journeys.getById(journeyId);
     },
-
     async listAccessible(requesterUid) {
-      await ensureJourneysSchema();
       const rows = await db.query(
-        `SELECT j.* FROM journeys j
-         WHERE j.user_id = $1
-            OR EXISTS (
-              SELECT 1 FROM circle_members cm
-              WHERE cm.user_uid = j.user_id AND cm.member_uid = $2
-            )
-         ORDER BY j.updated_at DESC
-         LIMIT 50`,
-        [requesterUid, requesterUid],
+        `SELECT * FROM journeys j
+         WHERE EXISTS (SELECT 1 FROM family_members fm
+                       WHERE fm.family_id = j.family_id AND fm.user_uid = $1
+                         AND fm.status = 'active')
+         ORDER BY j.created_at DESC LIMIT 100`,
+        [requesterUid],
       );
       return rows.map(mapJourneyRow);
     },
   };
 
+  async function chatRowToApi(row) {
+    if (!row) return null;
+    const members = await families.listMembers(row.family_id);
+    const typing = parseJson(row.typing_json, null);
+    return {
+      chatId: row.chat_id,
+      familyId: row.family_id,
+      chatName: row.chat_name,
+      members: members.map((m) => m.uid),
+      typing: typing && Object.keys(typing).length ? typing : null,
+      lastRead: parseJson(row.last_read_json, null),
+      lastMessageAt: toIso(row.last_message_at),
+      updatedAt: toIso(row.updated_at),
+    };
+  }
+
   const chats = {
     async getById(chatId) {
       const rows = await db.query(
-        'SELECT * FROM chats WHERE chat_id = $1 LIMIT 1',
-        [chatId],
+        'SELECT * FROM family_chats WHERE chat_id = $1 LIMIT 1', [chatId],
       );
-      return rows.length ? mapChatRow(rows[0]) : null;
+      return rows.length ? chatRowToApi(rows[0]) : null;
     },
-
-    async isMember(chatId, uid) {
+    async getByFamilyId(familyId) {
       const rows = await db.query(
-        'SELECT 1 AS ok FROM chats WHERE chat_id = $1 AND (member_a_uid = $2 OR member_b_uid = $3) LIMIT 1',
-        [chatId, uid, uid],
+        'SELECT * FROM family_chats WHERE family_id = $1 LIMIT 1', [familyId],
       );
-      return rows.length > 0;
+      return rows.length ? chatRowToApi(rows[0]) : null;
     },
-
-    async upsertChat(chatId, members, { typing, hasTyping = false } = {}) {
-      const existing = await chats.getById(chatId);
-      if (!existing) {
-        const sorted = [...members].sort();
-        await db.query(
-          `INSERT INTO chats (chat_id, member_a_uid, member_b_uid, typing_json)
-           VALUES ($1, $2, $3, $4::jsonb)`,
-          [chatId, sorted[0], sorted[1], hasTyping && typing ? JSON.stringify(typing) : null],
-        );
-        return chats.getById(chatId);
+    async isMember(chatId, uid) {
+      const chat = await chats.getById(chatId);
+      return Boolean(chat && chat.members.includes(uid));
+    },
+    // Chat duy nhất của gia đình: chatId/members client gửi chỉ để định vị
+    // gia đình chung; phòng thật là family_chats của gia đình đó.
+    async upsertChat(chatId, members, { typing, hasTyping = false, familyId = null } = {}) {
+      let chat = chatId ? await chats.getById(chatId) : null;
+      if (!chat) {
+        let famId = familyId;
+        if (!famId && Array.isArray(members) && members.length >= 2) {
+          famId = await families.resolveSharedFamilyId(members[0], members[1]);
+        }
+        if (!famId && Array.isArray(members) && members.length === 1) {
+          famId = await families.resolveFamilyId(members[0], null);
+        }
+        if (!famId) return null;
+        chat = await chats.getByFamilyId(famId);
+        if (!chat) return null;
       }
       if (hasTyping) {
         await db.query(
-          'UPDATE chats SET typing_json = $1::jsonb, updated_at = CURRENT_TIMESTAMP WHERE chat_id = $2',
-          [typing ? JSON.stringify(typing) : null, chatId],
+          'UPDATE family_chats SET typing_json = $2::jsonb WHERE chat_id = $1',
+          [chat.chatId, JSON.stringify(typing ?? {})],
         );
-      } else {
-        await db.query(
-          'UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE chat_id = $1',
-          [chatId],
-        );
+        chat = await chats.getById(chat.chatId);
       }
-      return chats.getById(chatId);
+      return chat;
     },
-
     async listMessages(chatId) {
       const rows = await db.query(
-        'SELECT * FROM messages WHERE chat_id = $1 ORDER BY created_at ASC',
+        `${MESSAGE_SELECT} WHERE m.chat_id = $1 ORDER BY m.created_at ASC LIMIT 500`,
         [chatId],
       );
       return rows.map(mapMessageRow);
     },
-
     async getMessage(chatId, msgId) {
       const rows = await db.query(
-        'SELECT * FROM messages WHERE chat_id = $1 AND msg_id = $2 LIMIT 1',
+        `${MESSAGE_SELECT} WHERE m.chat_id = $1 AND m.msg_id = $2 LIMIT 1`,
         [chatId, msgId],
       );
       return rows.length ? mapMessageRow(rows[0]) : null;
     },
-
     async createMessage(chatId, msg) {
-      await db.query(
-        `INSERT INTO messages
-           (msg_id, chat_id, sender_uid, sender_id, sender_name, sender_email, sender_photo_url,
-            msg_type, ciphertext, nonce, mac, is_ephemeral, ephemeral_duration, ephemeral_until,
+      const chat = await chats.getById(chatId);
+      if (!chat) return null;
+      const rows = await db.query(
+        `INSERT INTO family_messages
+           (msg_id, chat_id, family_id, sender_uid, msg_type, ciphertext, nonce, mac,
+            recipient_keys_json, is_ephemeral, ephemeral_duration, ephemeral_until,
             status, read_by_json)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14::jsonb)
+         RETURNING *`,
         [
-          msg.id,
-          chatId,
-          msg.senderUid,
-          msg.senderId ?? msg.senderUid,
-          msg.senderName ?? 'Thành viên',
-          msg.senderEmail ?? null,
-          msg.senderPhotoUrl ?? null,
-          msg.type ?? 'text',
-          msg.ciphertextBase64,
-          msg.nonceBase64,
-          msg.macBase64,
-          Boolean(msg.ephemeral),
-          msg.ephemeralDuration ?? null,
-          toPgTimestamp(msg.ephemeralUntil),
-          msg.status ?? 'sent',
+          msg.id, chatId, chat.familyId, msg.senderUid,
+          ['text', 'image', 'audio', 'location_pin', 'system_alert', 'task_notice']
+            .includes(msg.type) ? msg.type : 'text',
+          msg.ciphertextBase64, msg.nonceBase64, msg.macBase64,
+          JSON.stringify(msg.recipientKeys ?? {}),
+          Boolean(msg.ephemeral), msg.ephemeralDuration ?? null,
+          toIso(msg.ephemeralUntil), msg.status ?? 'sent',
           JSON.stringify(msg.readBy ?? []),
         ],
       );
-      return chats.getMessage(chatId, msg.id);
-    },
-
-    async updateMessageStatus(chatId, msgId, { status, readByUid }) {
-      return db.withTransaction(async (tx) => {
-        const rows = await tx.query(
-          'SELECT * FROM messages WHERE chat_id = $1 AND msg_id = $2 FOR UPDATE',
-          [chatId, msgId],
-        );
-        if (!rows.length) return null;
-        const row = rows[0];
-        const readBy = parseJson(row.read_by_json, []);
-        if (readByUid && !readBy.includes(readByUid)) {
-          readBy.push(readByUid);
-        }
-        const nextStatus = status ?? row.status;
-        await tx.query(
-          `UPDATE messages
-           SET status = $1::text,
-               delivered_at = CASE WHEN $1::text = 'delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,
-               read_at = CASE WHEN $1::text = 'read' THEN CURRENT_TIMESTAMP ELSE read_at END,
-               read_by_json = $2::jsonb
-           WHERE chat_id = $3 AND msg_id = $4`,
-          [nextStatus, JSON.stringify(readBy), chatId, msgId],
-        );
-        const updated = await tx.query(
-          'SELECT * FROM messages WHERE chat_id = $1 AND msg_id = $2 LIMIT 1',
-          [chatId, msgId],
-        );
-        return mapMessageRow(updated[0]);
+      await db.query(
+        'UPDATE family_chats SET last_message_at = CURRENT_TIMESTAMP WHERE chat_id = $1',
+        [chatId],
+      );
+      const userRow = await db.query(
+        'SELECT display_name, email, photo_url FROM users WHERE uid = $1', [msg.senderUid],
+      );
+      return mapMessageRow({
+        ...rows[0],
+        sender_name: userRow[0]?.display_name ?? msg.senderName,
+        sender_email: userRow[0]?.email ?? msg.senderEmail ?? null,
+        sender_photo_url: userRow[0]?.photo_url ?? msg.senderPhotoUrl ?? null,
       });
     },
-
+    async updateMessageStatus(chatId, msgId, { status, readByUid }) {
+      const current = await chats.getMessage(chatId, msgId);
+      if (!current) return null;
+      const readBy = [...current.readBy];
+      if (readByUid && !readBy.includes(readByUid)) readBy.push(readByUid);
+      await db.query(
+        `UPDATE family_messages
+         SET status = COALESCE($3, status), read_by_json = $4::jsonb
+         WHERE chat_id = $1 AND msg_id = $2`,
+        [chatId, msgId, status ?? null, JSON.stringify(readBy)],
+      );
+      return chats.getMessage(chatId, msgId);
+    },
     async deleteMessage(chatId, msgId) {
       await db.query(
-        'DELETE FROM messages WHERE chat_id = $1 AND msg_id = $2',
+        'DELETE FROM family_messages WHERE chat_id = $1 AND msg_id = $2',
         [chatId, msgId],
       );
     },
@@ -2104,145 +1200,105 @@ export function createPostgresRepositories(db) {
 
   const calls = {
     async getById(callId) {
-      const rows = await db.query(
-        'SELECT * FROM calls WHERE call_id = $1 LIMIT 1',
-        [callId],
-      );
+      const rows = await db.query(`${CALL_SELECT} WHERE c.call_id = $1 LIMIT 1`, [callId]);
       return rows.length ? mapCallRow(rows[0]) : null;
     },
-
     async isParticipant(callId, uid) {
-      const rows = await db.query(
-        'SELECT 1 AS ok FROM calls WHERE call_id = $1 AND (caller_uid = $2 OR receiver_uid = $3) LIMIT 1',
-        [callId, uid, uid],
-      );
-      return rows.length > 0;
+      const call = await calls.getById(callId);
+      return Boolean(call && (call.callerUid === uid || call.receiverUid === uid));
     },
-
     async create(call) {
-      await db.withTransaction(async (tx) => {
-        await tx.query(
-          `UPDATE calls SET status = 'ended', ended_at = CURRENT_TIMESTAMP
-           WHERE caller_uid = $1 AND status = 'ringing'`,
-          [call.callerUid],
-        );
-        await tx.query(
-          `INSERT INTO calls
-             (call_id, caller_uid, caller_name, caller_photo_url, receiver_uid, receiver_name,
-              receiver_photo_url, status, call_type, is_encrypted,
-              caller_candidates_json, receiver_candidates_json)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '[]'::jsonb, '[]'::jsonb)`,
-          [
-            call.callId,
-            call.callerUid,
-            call.callerName,
-            call.callerPhotoUrl ?? null,
-            call.receiverUid,
-            call.receiverName,
-            call.receiverPhotoUrl ?? null,
-            call.status ?? 'ringing',
-            call.type ?? 'voice',
-            call.isEncrypted !== false,
-          ],
-        );
-      });
+      await ensureUserExists(db, call.callerUid, null, call.callerName ?? null);
+      await ensureUserExists(db, call.receiverUid, null, call.receiverName ?? null);
+      const familyId = call.familyId
+        ?? await families.resolveSharedFamilyId(call.callerUid, call.receiverUid);
+      if (!familyId) throw familyRequiredError();
+      await db.query(
+        `UPDATE family_calls SET status = 'ended', ended_at = CURRENT_TIMESTAMP
+         WHERE caller_uid = $1 AND status = 'ringing'`,
+        [call.callerUid],
+      );
+      await db.query(
+        `INSERT INTO family_calls
+           (call_id, family_id, caller_uid, receiver_uid, status, call_type, is_encrypted)
+         VALUES ($1,$2,$3,$4,'ringing',$5,$6)`,
+        [
+          call.callId, familyId, call.callerUid, call.receiverUid,
+          call.type === 'video' ? 'video' : 'voice', call.isEncrypted !== false,
+        ],
+      );
       return calls.getById(call.callId);
     },
-
     async update(callId, patch) {
-      return db.withTransaction(async (tx) => {
-        const rows = await tx.query(
-          'SELECT * FROM calls WHERE call_id = $1 FOR UPDATE',
-          [callId],
+      const current = await calls.getById(callId);
+      if (!current) return null;
+      const sets = [];
+      const vals = [];
+      if (patch.status !== undefined) {
+        vals.push(patch.status);
+        sets.push(`status = $${vals.length}`);
+        if (patch.status === 'connected') sets.push('connected_at = COALESCE(connected_at, CURRENT_TIMESTAMP)');
+        if (['ended', 'rejected', 'busy', 'missed'].includes(patch.status)) {
+          sets.push('ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP)');
+        }
+      }
+      if (patch.sdpOffer !== undefined) {
+        vals.push(JSON.stringify(patch.sdpOffer ?? null));
+        sets.push(`sdp_offer_json = $${vals.length}::jsonb`);
+      }
+      if (patch.sdpAnswer !== undefined) {
+        vals.push(JSON.stringify(patch.sdpAnswer ?? null));
+        sets.push(`sdp_answer_json = $${vals.length}::jsonb`);
+      }
+      if (patch.appendCallerCandidate) {
+        vals.push(JSON.stringify([patch.appendCallerCandidate]));
+        sets.push(`caller_candidates_json = caller_candidates_json || $${vals.length}::jsonb`);
+      }
+      if (patch.appendReceiverCandidate) {
+        vals.push(JSON.stringify([patch.appendReceiverCandidate]));
+        sets.push(`receiver_candidates_json = receiver_candidates_json || $${vals.length}::jsonb`);
+      }
+      if (sets.length) {
+        vals.push(callId);
+        await db.query(
+          `UPDATE family_calls SET ${sets.join(', ')} WHERE call_id = $${vals.length}`,
+          vals,
         );
-        if (!rows.length) return null;
-        const row = rows[0];
-        const sets = [];
-        const params = [];
-
-        if (patch.status !== undefined) {
-          params.push(patch.status);
-          sets.push(`status = $${params.length}`);
-          if (patch.status === 'connected') {
-            sets.push('connected_at = COALESCE(connected_at, CURRENT_TIMESTAMP)');
-          }
-          if (['ended', 'rejected', 'busy'].includes(patch.status)) {
-            sets.push('ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP)');
-          }
-        }
-        if (patch.sdpOffer !== undefined) {
-          params.push(patch.sdpOffer ? JSON.stringify(patch.sdpOffer) : null);
-          sets.push(`sdp_offer_json = $${params.length}::jsonb`);
-        }
-        if (patch.sdpAnswer !== undefined) {
-          params.push(patch.sdpAnswer ? JSON.stringify(patch.sdpAnswer) : null);
-          sets.push(`sdp_answer_json = $${params.length}::jsonb`);
-        }
-        if (patch.appendCallerCandidate) {
-          const list = parseJson(row.caller_candidates_json, []);
-          list.push(patch.appendCallerCandidate);
-          params.push(JSON.stringify(list));
-          sets.push(`caller_candidates_json = $${params.length}::jsonb`);
-        }
-        if (patch.appendReceiverCandidate) {
-          const list = parseJson(row.receiver_candidates_json, []);
-          list.push(patch.appendReceiverCandidate);
-          params.push(JSON.stringify(list));
-          sets.push(`receiver_candidates_json = $${params.length}::jsonb`);
-        }
-        if (sets.length > 0) {
-          params.push(callId);
-          await tx.query(
-            `UPDATE calls SET ${sets.join(', ')} WHERE call_id = $${params.length}`,
-            params,
-          );
-        }
-        const updated = await tx.query(
-          'SELECT * FROM calls WHERE call_id = $1 LIMIT 1',
-          [callId],
-        );
-        return mapCallRow(updated[0]);
-      });
+      }
+      return calls.getById(callId);
     },
-
     async listIncoming(receiverUid) {
       const rows = await db.query(
-        `SELECT * FROM calls
-         WHERE receiver_uid = $1 AND status = 'ringing'
-         ORDER BY created_at DESC`,
+        `${CALL_SELECT} WHERE c.receiver_uid = $1 AND c.status = 'ringing'
+         ORDER BY c.created_at DESC`,
         [receiverUid],
       );
       return rows.map(mapCallRow);
     },
-
     async listOutgoing(callerUid) {
       const rows = await db.query(
-        `SELECT * FROM calls
-         WHERE caller_uid = $1 AND status NOT IN ('ended', 'rejected', 'busy')
-         ORDER BY created_at DESC`,
+        `${CALL_SELECT} WHERE c.caller_uid = $1
+           AND c.status NOT IN ('ended', 'rejected', 'busy', 'missed')
+         ORDER BY c.created_at DESC`,
         [callerUid],
       );
       return rows.map(mapCallRow);
     },
-
     async delete(callId) {
-      await db.query('DELETE FROM calls WHERE call_id = $1', [callId]);
+      await db.query('DELETE FROM family_calls WHERE call_id = $1', [callId]);
     },
   };
 
   const devices = {
     async upsertDevice(data) {
-      await ensureEvidenceSchema();
       await ensureUserExists(db, data.uid);
-      const raspFlags =
-        data.raspFlags && typeof data.raspFlags === 'object' ? data.raspFlags : {};
-      const isRooted = Boolean(data.isRooted || raspFlags.rooted);
+      const raspFlags = data.raspFlags && typeof data.raspFlags === 'object' ? data.raspFlags : {};
       const rows = await db.query(
         `INSERT INTO user_devices
-           (device_id, uid, device_name, platform, app_version, public_key_fingerprint,
-            is_rooted, rasp_flags_json, status, last_ip,
-            signing_public_key_spki, signing_key_fingerprint, last_seen_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, NOW())
+           (device_id, uid, device_name, platform, app_version,
+            public_key_fingerprint, signing_public_key_spki, signing_key_fingerprint,
+            is_rooted, rasp_flags_json, status, last_ip, last_seen_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,CURRENT_TIMESTAMP)
          ON CONFLICT (device_id) DO UPDATE SET
            uid = EXCLUDED.uid,
            device_name = COALESCE(EXCLUDED.device_name, user_devices.device_name),
@@ -2253,857 +1309,404 @@ export function createPostgresRepositories(db) {
            signing_key_fingerprint = COALESCE(EXCLUDED.signing_key_fingerprint, user_devices.signing_key_fingerprint),
            is_rooted = EXCLUDED.is_rooted,
            rasp_flags_json = EXCLUDED.rasp_flags_json,
-           status = CASE
-             WHEN user_devices.status IN ('wipe_pending', 'revoked') THEN user_devices.status
-             ELSE EXCLUDED.status
-           END,
+           status = CASE WHEN user_devices.status IN ('wipe_pending', 'revoked')
+                         THEN user_devices.status ELSE EXCLUDED.status END,
            last_ip = COALESCE(EXCLUDED.last_ip, user_devices.last_ip),
-           last_seen_at = NOW()
+           last_seen_at = CURRENT_TIMESTAMP
          RETURNING *`,
         [
-          data.deviceId,
-          data.uid,
-          data.deviceName ?? null,
-          data.platform ?? 'android',
-          data.appVersion ?? null,
-          data.publicKeyFingerprint ?? null,
-          isRooted,
-          JSON.stringify(raspFlags),
-          data.status ?? 'active',
-          data.lastIp ?? null,
-          data.signingPublicKeySpki ?? null,
-          data.signingKeyFingerprint ?? null,
+          data.deviceId, data.uid, data.deviceName ?? null,
+          ['android', 'ios', 'web'].includes(data.platform) ? data.platform : 'android',
+          data.appVersion ?? null, data.publicKeyFingerprint ?? null,
+          data.signingPublicKeySpki ?? null, data.signingKeyFingerprint ?? null,
+          Boolean(data.isRooted || raspFlags.rooted), JSON.stringify(raspFlags),
+          data.status ?? 'active', data.lastIp ?? null,
         ],
       );
       return mapDeviceRow(rows[0]);
     },
-
     async getById(deviceId) {
       const rows = await db.query(
-        'SELECT * FROM user_devices WHERE device_id = $1 LIMIT 1',
-        [deviceId],
+        'SELECT * FROM user_devices WHERE device_id = $1 LIMIT 1', [deviceId],
       );
       return rows.length ? mapDeviceRow(rows[0]) : null;
     },
-
     async listByUid(uid) {
       const rows = await db.query(
-        `SELECT * FROM user_devices
-         WHERE uid = $1
-         ORDER BY last_seen_at DESC`,
-        [uid],
+        'SELECT * FROM user_devices WHERE uid = $1 ORDER BY last_seen_at DESC', [uid],
       );
       return rows.map(mapDeviceRow);
     },
-
     async listAll({ limit = 200 } = {}) {
       const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
       const rows = await db.query(
-        `SELECT d.*,
-                u.email AS owner_email,
-                u.display_name AS owner_display_name,
-                u.account_status AS owner_account_status,
-                lc.command_id AS last_cmd_id,
-                lc.command_type AS last_cmd_type,
-                lc.status AS last_cmd_status,
-                lc.reason AS last_cmd_reason,
-                lc.created_at AS last_cmd_created_at,
-                lc.acknowledged_at AS last_cmd_ack_at
-         FROM user_devices d
-         LEFT JOIN users u ON u.uid = d.uid
-         LEFT JOIN LATERAL (
-           SELECT command_id, command_type, status, reason, created_at, acknowledged_at
-           FROM remote_commands rc
-           WHERE rc.target_uid = d.uid
-             AND (rc.target_device_id IS NULL OR rc.target_device_id = d.device_id)
-           ORDER BY rc.created_at DESC
-           LIMIT 1
-         ) lc ON TRUE
-         ORDER BY d.last_seen_at DESC
-         LIMIT $1`,
+        `SELECT d.*, u.email AS owner_email, u.display_name AS owner_display_name,
+           u.account_status AS owner_account_status
+         FROM user_devices d INNER JOIN users u ON u.uid = d.uid
+         ORDER BY d.last_seen_at DESC LIMIT $1`,
         [safeLimit],
       );
-      return rows.map((r) => ({
-        ...mapDeviceRow(r),
-        ownerEmail: r.owner_email ?? null,
-        ownerDisplayName: r.owner_display_name ?? null,
-        ownerAccountStatus: r.owner_account_status ?? 'active',
-        lastCommand: r.last_cmd_id
-          ? {
-              commandId: r.last_cmd_id,
-              commandType: r.last_cmd_type,
-              status: r.last_cmd_status,
-              reason: r.last_cmd_reason ?? null,
-              createdAt: toIso(r.last_cmd_created_at),
-              acknowledgedAt: toIso(r.last_cmd_ack_at),
-            }
-          : null,
-      }));
+      const out = [];
+      for (const r of rows) {
+        const cmds = await db.query(
+          `SELECT * FROM remote_commands
+           WHERE target_uid = $1 AND (target_device_id IS NULL OR target_device_id = $2)
+           ORDER BY created_at DESC LIMIT 1`,
+          [r.uid, r.device_id],
+        );
+        out.push({
+          ...mapDeviceRow(r),
+          ownerEmail: r.owner_email ?? null,
+          ownerDisplayName: r.owner_display_name ?? null,
+          ownerAccountStatus: r.owner_account_status ?? 'active',
+          lastCommand: cmds.length ? mapRemoteCommandRow(cmds[0]) : null,
+        });
+      }
+      return out;
     },
-
     async updateStatus(deviceId, status) {
       const rows = await db.query(
-        `UPDATE user_devices
-         SET status = $1, last_seen_at = NOW()
-         WHERE device_id = $2
-         RETURNING *`,
-        [status, deviceId],
+        `UPDATE user_devices SET status = $2, last_seen_at = CURRENT_TIMESTAMP
+         WHERE device_id = $1 RETURNING *`,
+        [deviceId, status],
       );
       return rows.length ? mapDeviceRow(rows[0]) : null;
     },
-
     async markUserDevicesStatus(uid, status, targetDeviceId = null) {
-      if (targetDeviceId) {
-        const rows = await db.query(
-          `UPDATE user_devices
-           SET status = $1, last_seen_at = NOW()
-           WHERE uid = $2 AND device_id = $3
-           RETURNING *`,
-          [status, uid, targetDeviceId],
-        );
-        return rows.map(mapDeviceRow);
-      }
       const rows = await db.query(
-        `UPDATE user_devices
-         SET status = $1, last_seen_at = NOW()
-         WHERE uid = $2
-         RETURNING *`,
-        [status, uid],
+        `UPDATE user_devices SET status = $2, last_seen_at = CURRENT_TIMESTAMP
+         WHERE uid = $1 AND ($3::text IS NULL OR device_id = $3) RETURNING *`,
+        [uid, status, targetDeviceId],
       );
       return rows.map(mapDeviceRow);
     },
-
     async getStats() {
       const rows = await db.query(
-        `SELECT
-           COUNT(*)::int AS total_devices,
-           COUNT(*) FILTER (
-             WHERE is_rooted = TRUE
-                OR COALESCE((rasp_flags_json->>'rooted')::boolean, FALSE) = TRUE
-                OR COALESCE((rasp_flags_json->>'frida')::boolean, FALSE) = TRUE
-                OR COALESCE((rasp_flags_json->>'debugger')::boolean, FALSE) = TRUE
-                OR COALESCE((rasp_flags_json->>'tampered')::boolean, FALSE) = TRUE
-                OR COALESCE((rasp_flags_json->>'emulator')::boolean, FALSE) = TRUE
-           )::int AS flagged_devices
+        `SELECT COUNT(*)::int AS total,
+           COUNT(*) FILTER (WHERE is_rooted = TRUE OR status <> 'active')::int AS flagged
          FROM user_devices`,
       );
       return {
-        totalDevices: Number(rows[0]?.total_devices ?? 0),
-        rootedOrFlaggedDevices: Number(rows[0]?.flagged_devices ?? 0),
+        totalDevices: Number(rows[0]?.total ?? 0),
+        rootedOrFlaggedDevices: Number(rows[0]?.flagged ?? 0),
       };
     },
   };
 
+  function mapSecurityEventRow(r) {
+    return {
+      eventId: r.event_id,
+      familyId: r.family_id ?? null,
+      uid: r.uid ?? null,
+      deviceId: r.device_id ?? null,
+      eventType: r.event_type,
+      severity: r.severity,
+      ipAddress: r.ip_address ?? null,
+      metadata: parseJson(r.metadata_json, {}),
+      createdAt: toIso(r.created_at),
+    };
+  }
   const securityEvents = {
     async create(evt) {
+      if (evt.uid) await ensureUserExists(db, evt.uid).catch(() => null);
+      const familyId = evt.familyId
+        ?? (evt.uid ? await families.resolveFamilyId(evt.uid, null).catch(() => null) : null);
       const rows = await db.query(
         `INSERT INTO security_events
-           (event_id, uid, device_id, event_type, severity, ip_address, metadata_json)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-         RETURNING *`,
+           (event_id, family_id, uid, device_id, event_type, severity, ip_address, metadata_json)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb) RETURNING *`,
         [
-          evt.eventId,
-          evt.uid ?? null,
-          evt.deviceId ?? null,
-          evt.eventType,
-          evt.severity,
-          evt.ipAddress ?? null,
-          JSON.stringify(
-            evt.metadata && typeof evt.metadata === 'object' ? evt.metadata : {},
-          ),
+          evt.eventId, familyId, evt.uid ?? null, evt.deviceId ?? null,
+          evt.eventType, evt.severity, evt.ipAddress ?? null,
+          JSON.stringify(evt.metadata ?? {}),
         ],
       );
       return mapSecurityEventRow(rows[0]);
     },
-
     async list({ severity = null, eventType = null, limit = 50 } = {}) {
       const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
-      const conds = [];
-      const params = [];
-      if (severity) {
-        params.push(severity);
-        conds.push(`severity = $${params.length}`);
-      }
-      if (eventType) {
-        params.push(eventType);
-        conds.push(`event_type = $${params.length}`);
-      }
-      const whereClause = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-      params.push(safeLimit);
       const rows = await db.query(
         `SELECT * FROM security_events
-         ${whereClause}
-         ORDER BY created_at DESC
-         LIMIT $${params.length}`,
-        params,
+         WHERE ($1::text IS NULL OR severity = $1)
+           AND ($2::text IS NULL OR event_type = $2)
+         ORDER BY created_at DESC LIMIT $3`,
+        [severity, eventType, safeLimit],
       );
       return rows.map(mapSecurityEventRow);
     },
-
     async getOverviewLast24h() {
-      const sevRows = await db.query(
-        `SELECT severity, COUNT(*)::int AS cnt
-         FROM security_events
-         WHERE created_at >= NOW() - INTERVAL '24 hours'
-         GROUP BY severity`,
-      );
-      const typeRows = await db.query(
-        `SELECT event_type, COUNT(*)::int AS cnt
-         FROM security_events
-         WHERE created_at >= NOW() - INTERVAL '24 hours'
-         GROUP BY event_type`,
+      const rows = await db.query(
+        `SELECT severity, event_type, COUNT(*)::int AS n FROM security_events
+         WHERE created_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
+         GROUP BY severity, event_type`,
       );
       const bySeverity = { LOW: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 };
-      let total = 0;
-      for (const r of sevRows) {
-        const cnt = Number(r.cnt ?? 0);
-        bySeverity[r.severity] = cnt;
-        total += cnt;
-      }
       const byType = {};
-      for (const r of typeRows) {
-        byType[r.event_type] = Number(r.cnt ?? 0);
+      let total = 0;
+      for (const r of rows) {
+        total += Number(r.n);
+        bySeverity[r.severity] = (bySeverity[r.severity] ?? 0) + Number(r.n);
+        byType[r.event_type] = (byType[r.event_type] ?? 0) + Number(r.n);
       }
       return { total, bySeverity, byType };
     },
   };
 
+  function mapRemoteCommandRow(r) {
+    return {
+      commandId: r.command_id,
+      targetUid: r.target_uid,
+      targetDeviceId: r.target_device_id ?? null,
+      issuedByUid: r.issued_by_uid,
+      commandType: r.command_type,
+      status: r.status,
+      reason: r.reason ?? null,
+      createdAt: toIso(r.created_at),
+      acknowledgedAt: toIso(r.acknowledged_at),
+    };
+  }
   const remoteCommands = {
     async create(cmd) {
       await ensureUserExists(db, cmd.targetUid);
+      await ensureUserExists(db, cmd.issuedByUid);
+      let targetDeviceId = cmd.targetDeviceId ?? null;
+      if (targetDeviceId) {
+        const dev = await db.query(
+          'SELECT device_id FROM user_devices WHERE device_id = $1', [targetDeviceId],
+        );
+        if (!dev.length) targetDeviceId = null;
+      }
       const rows = await db.query(
         `INSERT INTO remote_commands
            (command_id, target_uid, target_device_id, issued_by_uid, command_type, status, reason)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING *`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
         [
-          cmd.commandId,
-          cmd.targetUid,
-          cmd.targetDeviceId ?? null,
-          cmd.issuedByUid,
-          cmd.commandType,
-          cmd.status ?? 'pending',
-          cmd.reason ?? null,
+          cmd.commandId, cmd.targetUid, targetDeviceId, cmd.issuedByUid,
+          cmd.commandType, cmd.status ?? 'pending', cmd.reason ?? null,
         ],
       );
       return mapRemoteCommandRow(rows[0]);
     },
-
     async getById(commandId) {
       const rows = await db.query(
-        'SELECT * FROM remote_commands WHERE command_id = $1 LIMIT 1',
-        [commandId],
+        'SELECT * FROM remote_commands WHERE command_id = $1 LIMIT 1', [commandId],
       );
       return rows.length ? mapRemoteCommandRow(rows[0]) : null;
     },
-
     async listPendingForUser(targetUid, { deviceId = null } = {}) {
-      if (deviceId) {
-        const rows = await db.query(
-          `SELECT * FROM remote_commands
-           WHERE target_uid = $1
-             AND status IN ('pending', 'delivered')
-             AND (target_device_id IS NULL OR target_device_id = $2)
-           ORDER BY created_at ASC`,
-          [targetUid, deviceId],
-        );
-        return rows.map(mapRemoteCommandRow);
-      }
       const rows = await db.query(
         `SELECT * FROM remote_commands
-         WHERE target_uid = $1
-           AND status IN ('pending', 'delivered')
+         WHERE target_uid = $1 AND status IN ('pending', 'delivered')
+           AND ($2::text IS NULL OR target_device_id IS NULL OR target_device_id = $2)
          ORDER BY created_at ASC`,
-        [targetUid],
+        [targetUid, deviceId],
       );
       return rows.map(mapRemoteCommandRow);
     },
-
     async acknowledge(commandId, actorUid) {
-      const existing = await remoteCommands.getById(commandId);
-      if (!existing) return null;
-      if (existing.targetUid !== actorUid) return { forbidden: true };
+      const current = await remoteCommands.getById(commandId);
+      if (!current) return null;
+      if (current.targetUid !== actorUid) return { forbidden: true };
       const rows = await db.query(
-        `UPDATE remote_commands
-         SET status = 'acknowledged',
-             acknowledged_at = NOW()
-         WHERE command_id = $1
-         RETURNING *`,
+        `UPDATE remote_commands SET status = 'acknowledged',
+           acknowledged_at = CURRENT_TIMESTAMP
+         WHERE command_id = $1 RETURNING *`,
         [commandId],
       );
-      return rows.length ? mapRemoteCommandRow(rows[0]) : null;
+      return mapRemoteCommandRow(rows[0]);
     },
-  };
-
-  function mapDeadManSwitchRow(row) {
-    if (!row) return null;
-    return {
-      id: row.id,
-      userId: row.user_id,
-      status: row.status,
-      durationSec: Number(row.duration_sec),
-      gracePeriodSec: Number(row.grace_period_sec ?? 60),
-      expiresAt: toIso(row.expires_at),
-      encryptedLocation: row.encrypted_location ?? null,
-      encryptedNote: row.encrypted_note ?? null,
-      recipientKeys: parseJson(row.recipient_keys_json, {}),
-      triggeredSosId: row.triggered_sos_id ?? null,
-      createdAt: toIso(row.created_at),
-      updatedAt: toIso(row.updated_at),
-      resolvedAt: toIso(row.resolved_at),
-    };
-  }
-
-  let dmsSchemaPromise = null;
-  const ensureDeadManSchema = () => {
-    if (!dmsSchemaPromise) {
-      dmsSchemaPromise = (async () => {
-        await db.query(
-          `ALTER TABLE sos_events ADD COLUMN IF NOT EXISTS trigger_source TEXT NOT NULL DEFAULT 'manual'`,
-        );
-        await db.query(
-          `CREATE TABLE IF NOT EXISTS dead_man_switches (
-             id TEXT PRIMARY KEY,
-             user_id TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
-             status TEXT NOT NULL DEFAULT 'armed',
-             duration_sec INTEGER NOT NULL,
-             grace_period_sec INTEGER NOT NULL DEFAULT 60,
-             expires_at TIMESTAMPTZ NOT NULL,
-             encrypted_location TEXT NULL,
-             encrypted_note TEXT NULL,
-             recipient_keys_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-             triggered_sos_id TEXT NULL,
-             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-             resolved_at TIMESTAMPTZ NULL
-           )`,
-        );
-      })().catch((err) => {
-        dmsSchemaPromise = null;
-        throw err;
-      });
-    }
-    return dmsSchemaPromise;
   };
 
   const deadManSwitches = {
-    async ensureSchema() {
-      return ensureDeadManSchema();
-    },
-
+    async ensureSchema() { return true; },
     async create(input) {
-      await ensureDeadManSchema();
-      await db.withTransaction(async (tx) => {
-        await ensureUserExists(tx, input.userId);
-        await tx.query(
-          `UPDATE dead_man_switches
-           SET status = 'cancelled', resolved_at = NOW(), updated_at = NOW()
-           WHERE user_id = $1 AND status = 'armed'`,
-          [input.userId],
-        );
-        await tx.query(
-          `INSERT INTO dead_man_switches
-             (id, user_id, status, duration_sec, grace_period_sec, expires_at,
-              encrypted_location, encrypted_note, recipient_keys_json)
-           VALUES ($1, $2, 'armed', $3, $4, $5, $6, $7, $8::jsonb)`,
-          [
-            input.id,
-            input.userId,
-            Number(input.durationSec),
-            Number(input.gracePeriodSec ?? 60),
-            toPgTimestamp(input.expiresAt),
-            input.encryptedLocation ?? null,
-            input.encryptedNote ?? null,
-            JSON.stringify(input.recipientKeys ?? {}),
-          ],
-        );
-      });
-      return deadManSwitches.getById(input.id);
-    },
-
-    async getById(id) {
-      await ensureDeadManSchema();
-      const rows = await db.query(
-        'SELECT * FROM dead_man_switches WHERE id = $1 LIMIT 1',
-        [id],
+      await ensureUserExists(db, input.userId);
+      const familyId = input.familyId
+        ?? await families.resolveFamilyId(input.userId, null);
+      if (!familyId) throw familyRequiredError();
+      await db.query(
+        `UPDATE dead_man_switches SET status = 'cancelled',
+           resolved_at = CURRENT_TIMESTAMP
+         WHERE user_id = $1 AND status = 'armed'`,
+        [input.userId],
       );
-      return rows.length ? mapDeadManSwitchRow(rows[0]) : null;
-    },
-
-    async getActiveByUserId(userId) {
-      await ensureDeadManSchema();
       const rows = await db.query(
-        `SELECT * FROM dead_man_switches
-         WHERE user_id = $1 AND status = 'armed'
-         ORDER BY created_at DESC
-         LIMIT 1`,
+        `INSERT INTO dead_man_switches
+           (id, family_id, user_id, status, duration_sec, grace_period_sec,
+            expires_at, encrypted_location, encrypted_note, recipient_keys_json)
+         VALUES ($1,$2,$3,'armed',$4,$5,$6,$7,$8,$9::jsonb) RETURNING *`,
+        [
+          input.id, familyId, input.userId, Number(input.durationSec),
+          Number(input.gracePeriodSec ?? 60), toIso(input.expiresAt),
+          input.encryptedLocation ?? null, input.encryptedNote ?? null,
+          JSON.stringify(input.recipientKeys ?? {}),
+        ],
+      );
+      return mapDmsRow(rows[0]);
+    },
+    async getById(id) {
+      const rows = await db.query(
+        'SELECT * FROM dead_man_switches WHERE id = $1 LIMIT 1', [id],
+      );
+      return rows.length ? mapDmsRow(rows[0]) : null;
+    },
+    async getActiveByUserId(userId) {
+      const rows = await db.query(
+        `SELECT * FROM dead_man_switches WHERE user_id = $1 AND status = 'armed'
+         ORDER BY created_at DESC LIMIT 1`,
         [userId],
       );
-      return rows.length ? mapDeadManSwitchRow(rows[0]) : null;
+      return rows.length ? mapDmsRow(rows[0]) : null;
     },
-
     async updateHeartbeat(id, userId, { encryptedLocation, encryptedNote, recipientKeys }) {
-      await ensureDeadManSchema();
-      const existing = await deadManSwitches.getById(id);
-      if (!existing) return null;
-      if (existing.userId !== userId) return { forbidden: true };
-      if (existing.status !== 'armed') return { notArmed: true, record: existing };
-
-      const sets = ['updated_at = NOW()'];
-      const params = [];
-      if (encryptedLocation !== undefined) {
-        params.push(encryptedLocation);
-        sets.push(`encrypted_location = $${params.length}`);
-      }
-      if (encryptedNote !== undefined) {
-        params.push(encryptedNote);
-        sets.push(`encrypted_note = $${params.length}`);
-      }
-      if (recipientKeys !== undefined && recipientKeys !== null) {
-        params.push(JSON.stringify(recipientKeys));
-        sets.push(`recipient_keys_json = $${params.length}::jsonb`);
-      }
-      params.push(id, userId);
+      const current = await deadManSwitches.getById(id);
+      if (!current) return null;
+      if (current.userId !== userId) return { forbidden: true };
+      if (current.status !== 'armed') return { notArmed: true, record: current };
       const rows = await db.query(
-        `UPDATE dead_man_switches
-         SET ${sets.join(', ')}
-         WHERE id = $${params.length - 1} AND user_id = $${params.length} AND status = 'armed'
-         RETURNING *`,
-        params,
+        `UPDATE dead_man_switches SET
+           encrypted_location = COALESCE($2, encrypted_location),
+           encrypted_note = COALESCE($3, encrypted_note),
+           recipient_keys_json = COALESCE($4::jsonb, recipient_keys_json)
+         WHERE id = $1 RETURNING *`,
+        [
+          id, encryptedLocation ?? null, encryptedNote ?? null,
+          recipientKeys ? JSON.stringify(recipientKeys) : null,
+        ],
       );
-      return rows.length ? mapDeadManSwitchRow(rows[0]) : null;
+      return mapDmsRow(rows[0]);
     },
-
     async extend(id, userId, addSeconds) {
-      await ensureDeadManSchema();
-      const existing = await deadManSwitches.getById(id);
-      if (!existing) return null;
-      if (existing.userId !== userId) return { forbidden: true };
-      if (existing.status !== 'armed') return { notArmed: true, record: existing };
-
+      const current = await deadManSwitches.getById(id);
+      if (!current) return null;
+      if (current.userId !== userId) return { forbidden: true };
+      if (current.status !== 'armed') return { notArmed: true, record: current };
+      const baseMs = Math.max(Date.now(), new Date(current.expiresAt).getTime());
       const rows = await db.query(
         `UPDATE dead_man_switches
-         SET expires_at = GREATEST(NOW(), expires_at) + ($1 * INTERVAL '1 second'),
-             duration_sec = duration_sec + $1,
-             updated_at = NOW()
-         WHERE id = $2 AND user_id = $3 AND status = 'armed'
-         RETURNING *`,
-        [Number(addSeconds), id, userId],
+         SET expires_at = $2, duration_sec = duration_sec + $3
+         WHERE id = $1 RETURNING *`,
+        [id, new Date(baseMs + Number(addSeconds) * 1000).toISOString(), Number(addSeconds)],
       );
-      return rows.length ? mapDeadManSwitchRow(rows[0]) : null;
+      return mapDmsRow(rows[0]);
     },
-
     async markCheckedIn(id, userId) {
-      await ensureDeadManSchema();
-      const existing = await deadManSwitches.getById(id);
-      if (!existing) return null;
-      if (existing.userId !== userId) return { forbidden: true };
-      if (existing.status !== 'armed') return { notArmed: true, record: existing };
-
-      const rows = await db.query(
-        `UPDATE dead_man_switches
-         SET status = 'checked_in', resolved_at = NOW(), updated_at = NOW()
-         WHERE id = $1 AND user_id = $2 AND status = 'armed'
-         RETURNING *`,
-        [id, userId],
-      );
-      return rows.length ? mapDeadManSwitchRow(rows[0]) : null;
+      return deadManSwitches.transition(id, userId, 'checked_in');
     },
-
     async markCancelled(id, userId) {
-      await ensureDeadManSchema();
-      const existing = await deadManSwitches.getById(id);
-      if (!existing) return null;
-      if (existing.userId !== userId) return { forbidden: true };
-      if (existing.status !== 'armed') return { notArmed: true, record: existing };
-
+      return deadManSwitches.transition(id, userId, 'cancelled');
+    },
+    async transition(id, userId, status) {
+      const current = await deadManSwitches.getById(id);
+      if (!current) return null;
+      if (current.userId !== userId) return { forbidden: true };
+      if (current.status !== 'armed') return { notArmed: true, record: current };
+      const rows = await db.query(
+        `UPDATE dead_man_switches SET status = $2, resolved_at = CURRENT_TIMESTAMP
+         WHERE id = $1 RETURNING *`,
+        [id, status],
+      );
+      return mapDmsRow(rows[0]);
+    },
+    // triggered_sos_id là FK tới sos_events: chỉ gắn sau khi SOS đã tạo
+    // (linkTriggeredSos), claim chỉ đổi trạng thái để chống kích hoạt trùng.
+    async claimAndTrigger(id, _sosId = null) {
       const rows = await db.query(
         `UPDATE dead_man_switches
-         SET status = 'cancelled', resolved_at = NOW(), updated_at = NOW()
-         WHERE id = $1 AND user_id = $2 AND status = 'armed'
-         RETURNING *`,
-        [id, userId],
+         SET status = 'triggered', resolved_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND status = 'armed' RETURNING *`,
+        [id],
       );
-      return rows.length ? mapDeadManSwitchRow(rows[0]) : null;
+      return rows.length ? mapDmsRow(rows[0]) : null;
     },
-
-    async claimAndTrigger(id, sosId) {
-      await ensureDeadManSchema();
+    async linkTriggeredSos(id, sosId) {
       const rows = await db.query(
-        `UPDATE dead_man_switches
-         SET status = 'triggered',
-             triggered_sos_id = $1,
-             resolved_at = NOW(),
-             updated_at = NOW()
-         WHERE id = $2 AND status = 'armed'
-         RETURNING *`,
-        [sosId, id],
+        `UPDATE dead_man_switches SET triggered_sos_id = $2
+         WHERE id = $1 RETURNING *`,
+        [id, sosId],
       );
-      return rows.length ? mapDeadManSwitchRow(rows[0]) : null;
+      return rows.length ? mapDmsRow(rows[0]) : null;
     },
-
     async listExpiredArmed({ now = new Date(), limit = 100 } = {}) {
-      await ensureDeadManSchema();
       const rows = await db.query(
         `SELECT * FROM dead_man_switches
          WHERE status = 'armed' AND expires_at <= $1
-         ORDER BY expires_at ASC
-         LIMIT $2`,
-        [toPgTimestamp(now), Number(limit)],
+         ORDER BY expires_at ASC LIMIT $2`,
+        [toIso(now), Math.max(1, Math.min(500, Number(limit) || 100))],
       );
-      return rows.map(mapDeadManSwitchRow);
+      return rows.map(mapDmsRow);
     },
   };
 
-  let evidenceSchemaPromise = null;
-  const ensureEvidenceSchema = () => {
-    if (!evidenceSchemaPromise) {
-      evidenceSchemaPromise = (async () => {
-        await db.query(
-          `ALTER TABLE user_devices
-           ADD COLUMN IF NOT EXISTS signing_public_key_spki TEXT,
-           ADD COLUMN IF NOT EXISTS signing_key_fingerprint TEXT`,
-        );
-        await db.query(
-          `CREATE TABLE IF NOT EXISTS sos_evidence_ledger (
-             id TEXT PRIMARY KEY,
-             sos_id VARCHAR(128) NOT NULL REFERENCES sos_events(sos_id) ON DELETE CASCADE,
-             seq INTEGER NOT NULL CHECK (seq >= 0),
-             event_type TEXT NOT NULL CHECK (
-               event_type IN (
-                 'SOS_CREATED',
-                 'LOCATION_UPDATED',
-                 'AUDIO_ATTACHED',
-                 'DURESS_ESCALATED',
-                 'DEAD_MAN_TRIGGERED',
-                 'SOS_RESOLVED'
-               )
-             ),
-             sender_uid TEXT NOT NULL,
-             device_id TEXT NOT NULL,
-             captured_at TIMESTAMPTZ NOT NULL,
-             payload_hash TEXT NOT NULL,
-             prev_hash TEXT NOT NULL,
-             entry_hash TEXT NOT NULL,
-             signature TEXT NOT NULL,
-             signer_type TEXT NOT NULL DEFAULT 'device_keystore' CHECK (
-               signer_type IN ('device_keystore', 'server_watchdog')
-             ),
-             signing_public_key_spki TEXT NULL,
-             signing_key_fingerprint TEXT NULL,
-             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-             UNIQUE (sos_id, seq)
-           )`,
-        );
-        await db.query(
-          `CREATE INDEX IF NOT EXISTS idx_sos_evidence_ledger_sos_seq
-           ON sos_evidence_ledger (sos_id, seq ASC)`,
-        );
-      })().catch((err) => {
-        evidenceSchemaPromise = null;
-        throw err;
-      });
-    }
-    return evidenceSchemaPromise;
-  };
-
-  // Append-Only SOS Evidence Ledger (KHÔNG cung cấp update hay delete)
   const evidenceLedger = {
-    async ensureSchema() {
-      return ensureEvidenceSchema();
-    },
-
+    async ensureSchema() { return true; },
     async append(entry) {
-      await ensureEvidenceSchema();
+      await ensureUserExists(db, entry.senderUid);
       const rows = await db.query(
         `INSERT INTO sos_evidence_ledger
            (id, sos_id, seq, event_type, sender_uid, device_id, captured_at,
             payload_hash, prev_hash, entry_hash, signature, signer_type,
             signing_public_key_spki, signing_key_fingerprint)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          RETURNING *`,
         [
-          entry.id,
-          entry.sosId,
-          Number(entry.seq),
-          entry.eventType,
-          entry.senderUid,
-          entry.deviceId,
-          toPgTimestamp(entry.capturedAt),
-          entry.payloadHash,
-          entry.prevHash,
-          entry.entryHash,
-          entry.signature,
-          entry.signerType ?? 'device_keystore',
-          entry.signingPublicKeySpki ?? null,
-          entry.signingKeyFingerprint ?? null,
+          entry.id, entry.sosId, Number(entry.seq), entry.eventType, entry.senderUid,
+          entry.deviceId, toIso(entry.capturedAt), entry.payloadHash, entry.prevHash,
+          entry.entryHash, entry.signature, entry.signerType ?? 'device_keystore',
+          entry.signingPublicKeySpki ?? null, entry.signingKeyFingerprint ?? null,
         ],
       );
-      return mapEvidenceLedgerRow(rows[0]);
+      return mapEvidenceRow(rows[0]);
     },
-
     async listBySosId(sosId) {
-      await ensureEvidenceSchema();
       const rows = await db.query(
-        `SELECT * FROM sos_evidence_ledger
-         WHERE sos_id = $1
-         ORDER BY seq ASC`,
+        'SELECT * FROM sos_evidence_ledger WHERE sos_id = $1 ORDER BY seq ASC',
         [sosId],
       );
-      return rows.map(mapEvidenceLedgerRow);
+      return rows.map(mapEvidenceRow);
     },
-
     async getLatestBySosId(sosId) {
-      await ensureEvidenceSchema();
       const rows = await db.query(
-        `SELECT * FROM sos_evidence_ledger
-         WHERE sos_id = $1
-         ORDER BY seq DESC
-         LIMIT 1`,
+        'SELECT * FROM sos_evidence_ledger WHERE sos_id = $1 ORDER BY seq DESC LIMIT 1',
         [sosId],
       );
-      return rows.length ? mapEvidenceLedgerRow(rows[0]) : null;
+      return rows.length ? mapEvidenceRow(rows[0]) : null;
     },
-
     async getSummaryBySosIds(sosIds = []) {
-      await ensureEvidenceSchema();
-      const cleanIds = Array.from(new Set((sosIds ?? []).filter(Boolean)));
       const out = {};
-      for (const id of cleanIds) {
-        out[id] = { evidenceCount: 0, evidenceChainStatus: 'unsigned' };
-      }
-      if (cleanIds.length === 0) return out;
+      if (!sosIds.length) return out;
       const rows = await db.query(
-        `SELECT sos_id, COUNT(*)::int AS cnt
-         FROM sos_evidence_ledger
-         WHERE sos_id = ANY($1::varchar[])
-         GROUP BY sos_id`,
-        [cleanIds],
+        `SELECT sos_id, COUNT(*)::int AS n FROM sos_evidence_ledger
+         WHERE sos_id = ANY($1) GROUP BY sos_id`,
+        [sosIds],
       );
-      for (const r of rows) {
-        const cnt = Number(r.cnt ?? 0);
-        out[r.sos_id] = {
-          evidenceCount: cnt,
-          evidenceChainStatus: cnt > 0 ? 'signed' : 'unsigned',
+      for (const sosId of sosIds) {
+        const hit = rows.find((r) => r.sos_id === sosId);
+        const count = Number(hit?.n ?? 0);
+        out[sosId] = {
+          evidenceCount: count,
+          evidenceChainStatus: count > 0 ? 'signed' : 'unsigned',
         };
       }
       return out;
     },
   };
-
-  let communityRiskSchemaPromise = null;
-  const ensureCommunityRiskSchema = () => {
-    if (!communityRiskSchemaPromise) {
-      communityRiskSchemaPromise = (async () => {
-        await db.query(
-          `CREATE TABLE IF NOT EXISTS community_risk_reports (
-             id TEXT PRIMARY KEY,
-             reporter_uid TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
-             category TEXT NOT NULL CHECK (
-               category IN ('flood', 'poor_lighting', 'accident', 'theft_robbery', 'roadblock', 'other')
-             ),
-             severity TEXT NOT NULL DEFAULT 'MEDIUM' CHECK (
-               severity IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')
-             ),
-             title TEXT NOT NULL,
-             description TEXT NOT NULL DEFAULT '',
-             lat DOUBLE PRECISION NOT NULL CHECK (lat >= -90 AND lat <= 90),
-             lng DOUBLE PRECISION NOT NULL CHECK (lng >= -180 AND lng <= 180),
-             radius_meters INTEGER NOT NULL DEFAULT 250 CHECK (radius_meters >= 50 AND radius_meters <= 2000),
-             status TEXT NOT NULL DEFAULT 'pending' CHECK (
-               status IN ('pending', 'approved', 'rejected', 'revoked', 'expired')
-             ),
-             reviewed_by TEXT NULL,
-             review_note TEXT NULL,
-             reviewed_at TIMESTAMPTZ NULL,
-             expires_at TIMESTAMPTZ NOT NULL,
-             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-           )`,
-        );
-        await db.query(
-          `CREATE INDEX IF NOT EXISTS idx_community_risks_status_expires
-           ON community_risk_reports (status, expires_at)`,
-        );
-        await db.query(
-          `CREATE INDEX IF NOT EXISTS idx_community_risks_status_lat_lng
-           ON community_risk_reports (status, lat, lng)`,
-        );
-      })().catch((err) => {
-        communityRiskSchemaPromise = null;
-        throw err;
-      });
-    }
-    return communityRiskSchemaPromise;
-  };
-
-  const communityRisks = {
-    async ensureSchema() {
-      return ensureCommunityRiskSchema();
-    },
-
-    async create(input) {
-      await ensureCommunityRiskSchema();
-      await ensureUserExists(db, input.reporterUid);
-      const rows = await db.query(
-        `INSERT INTO community_risk_reports
-           (id, reporter_uid, category, severity, title, description,
-            lat, lng, radius_meters, status, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10)
-         RETURNING *`,
-        [
-          input.id,
-          input.reporterUid,
-          input.category,
-          input.severity ?? 'MEDIUM',
-          input.title,
-          input.description ?? '',
-          Number(input.lat),
-          Number(input.lng),
-          Number(input.radiusMeters ?? 250),
-          toPgTimestamp(input.expiresAt),
-        ],
-      );
-      return mapCommunityRiskRow(rows[0]);
-    },
-
-    async getById(id) {
-      await ensureCommunityRiskSchema();
-      const rows = await db.query(
-        'SELECT * FROM community_risk_reports WHERE id = $1 LIMIT 1',
-        [id],
-      );
-      return rows.length ? mapCommunityRiskRow(rows[0]) : null;
-    },
-
-    async listApprovedActive({
-      minLat = null,
-      maxLat = null,
-      minLng = null,
-      maxLng = null,
-      limit = 200,
-    } = {}) {
-      await ensureCommunityRiskSchema();
-      const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-      const conds = [`status = 'approved'`, `expires_at > NOW()`];
-      const params = [];
-      if (minLat !== null && minLat !== undefined) {
-        params.push(Number(minLat));
-        conds.push(`lat >= $${params.length}`);
-      }
-      if (maxLat !== null && maxLat !== undefined) {
-        params.push(Number(maxLat));
-        conds.push(`lat <= $${params.length}`);
-      }
-      if (minLng !== null && minLng !== undefined) {
-        params.push(Number(minLng));
-        conds.push(`lng >= $${params.length}`);
-      }
-      if (maxLng !== null && maxLng !== undefined) {
-        params.push(Number(maxLng));
-        conds.push(`lng <= $${params.length}`);
-      }
-      params.push(safeLimit);
-      const rows = await db.query(
-        `SELECT id, category, severity, title, description,
-                lat, lng, radius_meters, expires_at, created_at
-         FROM community_risk_reports
-         WHERE ${conds.join(' AND ')}
-         ORDER BY created_at DESC
-         LIMIT $${params.length}`,
-        params,
-      );
-      return rows.map(mapPublicCommunityRiskRow);
-    },
-
-    async listByReporter(uid, { limit = 100 } = {}) {
-      await ensureCommunityRiskSchema();
-      const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
-      const rows = await db.query(
-        `SELECT * FROM community_risk_reports
-         WHERE reporter_uid = $1
-         ORDER BY created_at DESC
-         LIMIT $2`,
-        [uid, safeLimit],
-      );
-      return rows.map(mapCommunityRiskRow);
-    },
-
-    async listForAdmin({ status = null, category = null, limit = 200 } = {}) {
-      await ensureCommunityRiskSchema();
-      const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-      const conds = [];
-      const params = [];
-      if (status && status !== 'all') {
-        params.push(status);
-        conds.push(`status = $${params.length}`);
-      }
-      if (category && category !== 'all') {
-        params.push(category);
-        conds.push(`category = $${params.length}`);
-      }
-      const whereClause = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
-      params.push(safeLimit);
-      const rows = await db.query(
-        `SELECT * FROM community_risk_reports
-         ${whereClause}
-         ORDER BY (CASE WHEN status = 'pending' THEN 0 ELSE 1 END) ASC, created_at DESC
-         LIMIT $${params.length}`,
-        params,
-      );
-      return rows.map(mapCommunityRiskRow);
-    },
-
-    async reviewReport({ id, status, reviewedBy, reviewNote = null }) {
-      await ensureCommunityRiskSchema();
-      const rows = await db.query(
-        `UPDATE community_risk_reports
-         SET status = $1,
-             reviewed_by = $2,
-             review_note = $3,
-             reviewed_at = NOW(),
-             updated_at = NOW()
-         WHERE id = $4
-         RETURNING *`,
-        [status, reviewedBy, reviewNote ?? null, id],
-      );
-      return rows.length ? mapCommunityRiskRow(rows[0]) : null;
-    },
-  };
-
-  const buzzes = {
-    async create(buzz) {
-      await ensureBumpSchema();
-      const rows = await db.query(
-        `INSERT INTO buzzes (buzz_id, sender_uid, sender_name, recipient_uid, message)
-         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-        [buzz.buzzId, buzz.senderUid, buzz.senderName ?? null, buzz.recipientUid, buzz.message ?? null],
-      );
-      const r = rows[0];
-      return {
-        buzzId: r.buzz_id, senderUid: r.sender_uid, senderName: r.sender_name ?? null,
-        recipientUid: r.recipient_uid, message: r.message ?? null, createdAt: toIso(r.created_at),
-      };
-    },
-    async listForRecipient(recipientUid, limit = 20) {
-      await ensureBumpSchema();
-      const rows = await db.query(
-        'SELECT * FROM buzzes WHERE recipient_uid = $1 ORDER BY created_at DESC LIMIT $2',
-        [recipientUid, Math.max(1, Math.min(100, Number(limit) || 20))],
-      );
-      return rows.map((r) => ({
-        buzzId: r.buzz_id, senderUid: r.sender_uid, senderName: r.sender_name ?? null,
-        recipientUid: r.recipient_uid, message: r.message ?? null, createdAt: toIso(r.created_at),
-      }));
-    },
-  };
+  function mapEvidenceRow(r) {
+    return {
+      id: r.id, sosId: r.sos_id, seq: Number(r.seq), eventType: r.event_type,
+      senderUid: r.sender_uid, deviceId: r.device_id, capturedAt: toIso(r.captured_at),
+      payloadHash: r.payload_hash, prevHash: r.prev_hash, entryHash: r.entry_hash,
+      signature: r.signature, signerType: r.signer_type ?? 'device_keystore',
+      signingPublicKeySpki: r.signing_public_key_spki ?? null,
+      signingKeyFingerprint: r.signing_key_fingerprint ?? null,
+      createdAt: toIso(r.created_at),
+    };
+  }
 
   return {
     users,
-    buzzes,
+    families,
     keyBackups,
-    pairingCodes,
-    invitations,
     locations,
     geofenceEvents,
     safeZones,
@@ -3116,6 +1719,5 @@ export function createPostgresRepositories(db) {
     remoteCommands,
     deadManSwitches,
     evidenceLedger,
-    communityRisks,
   };
 }

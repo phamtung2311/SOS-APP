@@ -698,10 +698,10 @@ void main() {
       appState.dispose();
     });
 
-    test('F8-01: Cấu trúc 4 tab điều hướng chính (Tin nhắn, Danh bạ, Bản đồ, Cá nhân) được định nghĩa đầy đủ', () {
+    test('F8-01: Cấu trúc 4 tab điều hướng chính (Tin nhắn, Gia đình, Bản đồ, Cá nhân) được định nghĩa đầy đủ', () {
       expect(AppConstants.navTabs.length, equals(4));
       expect(AppConstants.navTabs[0], equals('Tin nhắn'));
-      expect(AppConstants.navTabs[1], equals('Danh bạ'));
+      expect(AppConstants.navTabs[1], equals('Gia đình'));
       expect(AppConstants.navTabs[2], equals('Bản đồ'));
       expect(AppConstants.navTabs[3], equals('Cá nhân'));
     });

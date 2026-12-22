@@ -95,20 +95,22 @@ void main() {
 
         alice.addFamilyMember(
           name: 'Bạn Nhận',
-          relation: 'Bạn bè',
+          relation: 'Người thân',
           email: emailB,
           uid: uidB,
           status: MemberConnectionStatus.accepted,
         );
         bob.addFamilyMember(
           name: 'Tùng Gửi',
-          relation: 'Bạn bè',
+          relation: 'Người thân',
           email: emailA,
           uid: uidA,
           status: MemberConnectionStatus.accepted,
         );
-        await apiA.post('/api/users/me/members', {'memberUid': uidB});
-        await apiB.post('/api/users/me/members', {'memberUid': uidA});
+        // Cùng một gia đình (backend V2 không còn vòng tròn bạn bè).
+        await alice.createFamily('Gia đình');
+        await alice.addMemberToFamily(uid: uidB, role: 'child');
+        await bob.refreshFamilyData();
 
         // 1. Bob resolve khóa lần đầu -> cache Public Key CŨ của Alice.
         final oldSharedKey = await bob.resolveSosSessionKey(targetUid: uidA);

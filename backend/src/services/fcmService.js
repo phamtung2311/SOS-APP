@@ -191,7 +191,7 @@ export function createFcmService({ messagingFactory } = {}) {
     }
   }
 
-  async function sendBuzzNotification({ tokens, title, body, data = {} } = {}) {
+  async function sendFamilyAlertNotification({ tokens, title, body, data = {} } = {}) {
     const uniqueTokens = [...new Set((Array.isArray(tokens) ? tokens : [])
       .filter((t) => typeof t === 'string').map((t) => t.trim()).filter(Boolean))];
     if (uniqueTokens.length === 0) return { sent: 0, skipped: true, reason: 'no_tokens' };
@@ -206,7 +206,7 @@ export function createFcmService({ messagingFactory } = {}) {
       }
       const payload = {
         tokens: uniqueTokens,
-        notification: { title: String(title ?? 'Buzz'), body: String(body ?? '') },
+        notification: { title: String(title ?? 'Cảnh báo gia đình'), body: String(body ?? '') },
         data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
         android: { priority: 'high' },
       };
@@ -217,5 +217,9 @@ export function createFcmService({ messagingFactory } = {}) {
     }
   }
 
-  return { sendSosNotification, sendGeofenceExitNotification, sendBuzzNotification };
+  return {
+    sendSosNotification,
+    sendGeofenceExitNotification,
+    sendFamilyAlertNotification,
+  };
 }

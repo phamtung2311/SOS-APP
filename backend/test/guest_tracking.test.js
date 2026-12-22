@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
 import { createRealtimeHub } from '../src/realtime/socket.js';
 import { createSecurityTelemetryService } from '../src/services/securityTelemetryService.js';
@@ -27,6 +28,7 @@ function makeFakeVerifier() {
 
 test('POST /api/public/journeys/lookup returns Zero-Knowledge ciphertext + metadata without shareCodeHash or PII', async () => {
   const repos = createMemoryRepositories();
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
   const app = createApp({
     repos,
     tokenVerifier: makeFakeVerifier(),
@@ -161,6 +163,7 @@ test('POST /api/public/journeys/lookup enforces strict rate limit and emits SOC 
 
 test('Guest Socket.IO isolates guest from soc:monitor, joins journey room via guest:join_journey, and receives encrypted journey:update & journey:ended', async () => {
   const repos = createMemoryRepositories();
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
   const server = http.createServer();
   const realtime = createRealtimeHub({
     server,

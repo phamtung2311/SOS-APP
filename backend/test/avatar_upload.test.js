@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 
 const TOKENS = {
   'token-alice': { uid: 'alice', email: 'alice@example.com', name: 'Alice' },
@@ -39,7 +40,7 @@ const WEBP_B64 = 'UklGRjYAAABXRUJQVlA4ICoAAACwAQCdASoIAAgAAUAmJaACdLoABKoAAJv18A
 
 test('Đợt B1: tải avatar PNG/JPEG/WebP hợp lệ, GET công khai trả đúng bytes', async () => {
   const { app, repos } = setupApp();
-  await repos.users.addCircleMember('alice', 'bob', { bidirectional: true });
+  await makeFamily(repos, 'alice', ['bob']);
 
   for (const [b64, type] of [
     [PNG_B64, 'image/png'],

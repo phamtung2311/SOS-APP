@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
 
-export function createLocationsRouter({ repos, realtime }) {
+export function createLocationsRouter({ repos, realtime, familyWatchdog = null }) {
   const router = Router();
 
   router.get('/', async (req, res, next) => {
@@ -33,6 +33,10 @@ export function createLocationsRouter({ repos, realtime }) {
         recipientKeys: (body.recipientKeys && typeof body.recipientKeys === 'object')
           ? body.recipientKeys
           : null,
+        familyId: body.familyId ? String(body.familyId).trim() : null,
+        gpsEnabled: body.gpsEnabled !== undefined ? Boolean(body.gpsEnabled) : undefined,
+        networkStatus: body.networkStatus ?? undefined,
+        signalStatus: body.signalStatus ?? undefined,
       });
 
       const { allowed, blocked } = await repos.locations.listAuthorizedViewerUids(req.uid, { isSharing });
@@ -40,6 +44,10 @@ export function createLocationsRouter({ repos, realtime }) {
         ...location,
         isSharing: isSharing || allowed.length > 0,
       });
+      // Vị trí vừa cập nhật: nếu đang có cảnh báo mất tín hiệu thì khôi phục ngay.
+      if (isSharing) {
+        await familyWatchdog?.onLocationUpdated?.(req.uid).catch(() => null);
+      }
       if (blocked.length > 0) {
         realtime?.emitToUsers(blocked, 'location:updated', {
           ...location,
@@ -58,7 +66,7 @@ export function createLocationsRouter({ repos, realtime }) {
       const targetUid = String(req.params.uid ?? '').trim();
       const allowed = await repos.users.isCircleMember(targetUid, req.uid);
       if (!allowed) {
-        return next(httpError(403, 'FORBIDDEN', 'Not in target user family circle'));
+        return next(httpError(403, 'FORBIDDEN', 'Not in the same family as target user'));
       }
       const location = await repos.locations.getByUid(targetUid, req.uid);
       if (!location) {

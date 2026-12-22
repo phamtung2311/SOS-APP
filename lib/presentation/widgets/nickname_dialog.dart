@@ -56,7 +56,8 @@ class _NicknameDialogWidgetState extends State<_NicknameDialogWidget> {
   @override
   void initState() {
     super.initState();
-    _hasNickname = widget.initialNickname != null &&
+    _hasNickname =
+        widget.initialNickname != null &&
         widget.initialNickname!.trim().isNotEmpty;
     _controller = TextEditingController(
       text: (widget.initialNickname ?? '').trim(),
@@ -109,7 +110,7 @@ class _NicknameDialogWidgetState extends State<_NicknameDialogWidget> {
             maxLength: 32,
             decoration: const InputDecoration(
               labelText: 'Biệt danh / tên gợi nhớ (chỉ bạn nhìn thấy)',
-              hintText: 'Ví dụ: Anh Tu, Ba, Bạn thân...',
+              hintText: 'Ví dụ: Anh Hai, Ba, Mẹ...',
             ),
           ),
         ],
@@ -168,8 +169,8 @@ Future<void> showMemberNicknameDialog(
     originalName: member.name,
     initialNickname:
         (member.nickname != null && member.nickname!.trim().isNotEmpty)
-            ? member.nickname!.trim()
-            : null,
+        ? member.nickname!.trim()
+        : null,
     relation: member.relation,
   );
 }

@@ -1,0 +1,1090 @@
+import crypto from 'node:crypto';
+import {
+  alertSeverityForDbType,
+  alertTypeFromDb,
+  alertTypeToDb,
+  apiRoleFromDb,
+  circleRelationFor,
+  dbRoleFromApi,
+  defaultRelationForRole,
+  isGhostUntilActive,
+  relationCodeForLabel,
+  relationLabelFor,
+  taskStatusFromDb,
+  taskStatusToDb,
+  toIsoOrNull,
+} from './familyShared.js';
+
+function parseJson(value, fallback) {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === 'object') return value;
+  try { return JSON.parse(String(value)); } catch { return fallback; }
+}
+
+const sha256Hex = (text) => crypto.createHash('sha256').update(String(text)).digest('hex');
+
+const mapMemberRow = (r) => ({
+  uid: r.user_uid,
+  displayName: r.display_name ?? 'Người dùng',
+  email: r.email ?? '',
+  photoUrl: r.photo_url ?? null,
+  role: apiRoleFromDb(r.family_role),
+  dbRole: r.family_role,
+  relation: relationLabelFor(r.family_relation, r.relation_label),
+  relationCode: r.family_relation,
+  nickname: r.nickname ?? null,
+  guardianUid: r.guardian_uid ?? null,
+  guardianStatus: r.guardian_status ?? 'none',
+  guardianLocked: Boolean(r.guardian_locked),
+  canViewLocation: r.can_view_location !== false,
+  alertEnabled: r.alert_enabled !== false,
+  isGhost: isGhostUntilActive(r.ghost_until),
+  ghostUntil: isGhostUntilActive(r.ghost_until) ? toIsoOrNull(r.ghost_until) : null,
+  joinedAt: toIsoOrNull(r.joined_at),
+  signalThresholdMinutes: Number(r.signal_timeout_minutes ?? 30),
+  signalLostSince: toIsoOrNull(r.signal_lost_since),
+});
+
+const mapAlertRow = (r) => ({
+  id: r.alert_id,
+  familyId: r.family_id,
+  childUid: r.subject_uid ?? null,
+  subjectUid: r.subject_uid ?? null,
+  type: alertTypeFromDb(r.alert_type),
+  dbType: r.alert_type,
+  severity: r.severity,
+  notifyScope: r.notify_scope,
+  title: r.title,
+  body: r.body ?? '',
+  metadata: parseJson(r.metadata_json, {}),
+  readBy: parseJson(r.read_by_json, []),
+  status: r.status,
+  zoneId: r.zone_id ?? null,
+  sosId: r.sos_id ?? null,
+  taskId: r.task_id ?? null,
+  createdAt: toIsoOrNull(r.created_at),
+});
+
+const mapInviteRow = (r, code = null) => ({
+  code,
+  invitationId: r.invitation_id,
+  familyId: r.family_id,
+  role: apiRoleFromDb(r.assigned_role),
+  relation: relationLabelFor(r.assigned_relation, r.relation_label),
+  createdBy: r.invited_by_uid,
+  status: r.status === 'pending' ? 'active' : r.status === 'accepted' ? 'used' : r.status,
+  usedByUid: r.used_by_uid ?? null,
+  usedAt: toIsoOrNull(r.used_at),
+  createdAt: toIsoOrNull(r.created_at),
+  expiresAt: toIsoOrNull(r.expires_at),
+});
+
+// Hàng việc nhà API = một task_occurrence gắn với family_tasks (định nghĩa).
+const mapTaskRow = (r) => ({
+  id: r.occurrence_id,
+  occurrenceId: r.occurrence_id,
+  taskId: r.task_id,
+  familyId: r.family_id,
+  createdBy: r.created_by_uid,
+  assigneeUid: r.assignee_uid,
+  title: r.title,
+  description: r.description ?? '',
+  category: r.category,
+  remindAt: toIsoOrNull(r.remind_at),
+  dueAt: toIsoOrNull(r.due_at),
+  repeat: r.recurrence_type === 'once' ? 'none' : r.recurrence_type,
+  status: taskStatusFromDb(r.occ_status),
+  doneAt: toIsoOrNull(r.completed_at),
+  confirmedAt: toIsoOrNull(r.verified_at),
+  confirmedBy: r.verified_by_uid ?? null,
+  remindedAt: toIsoOrNull(r.reminded_at),
+  overdueAlertedAt: toIsoOrNull(r.overdue_alerted_at),
+  nextTaskId: r.next_occurrence_id ?? null,
+  createdAt: toIsoOrNull(r.occ_created_at),
+  updatedAt: toIsoOrNull(r.occ_updated_at),
+});
+
+const TASK_SELECT = `
+  SELECT occ.occurrence_id, occ.task_id, occ.family_id, occ.assignee_uid,
+         occ.scheduled_date, occ.due_at, occ.status AS occ_status,
+         occ.completed_at, occ.verified_by_uid, occ.verified_at,
+         occ.created_at AS occ_created_at, occ.updated_at AS occ_updated_at,
+         ft.created_by_uid, ft.title, ft.description, ft.category,
+         ft.recurrence_type,
+         (SELECT MIN(rem.remind_at) FROM task_reminders rem
+           WHERE rem.occurrence_id = occ.occurrence_id
+             AND rem.reminder_kind IN ('before_due', 'at_time')
+             AND rem.status IN ('scheduled', 'snoozed', 'sent')) AS remind_at,
+         (SELECT MAX(rem.sent_at) FROM task_reminders rem
+           WHERE rem.occurrence_id = occ.occurrence_id
+             AND rem.reminder_kind IN ('before_due', 'at_time')
+             AND rem.status = 'sent') AS reminded_at,
+         (SELECT MAX(rem.sent_at) FROM task_reminders rem
+           WHERE rem.occurrence_id = occ.occurrence_id
+             AND rem.reminder_kind = 'overdue_to_parent'
+             AND rem.status = 'sent') AS overdue_alerted_at,
+         (SELECT nxt.occurrence_id FROM task_occurrences nxt
+           WHERE nxt.task_id = occ.task_id
+             AND nxt.scheduled_date > occ.scheduled_date
+           ORDER BY nxt.scheduled_date ASC LIMIT 1) AS next_occurrence_id
+  FROM task_occurrences occ
+  INNER JOIN family_tasks ft ON ft.task_id = occ.task_id`;
+
+/**
+ * Repository gia đình PostgreSQL theo Schema V2 (backend/sql/schema.sql là
+ * bản chính thức; không tự tạo bảng nữa). Mọi truy cập đều qua family_members
+ * trạng thái active, FK composite ở CSDL chặn ghi chéo gia đình.
+ */
+export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
+  const MEMBER_SELECT = `SELECT fm.*, u.display_name, u.email, u.photo_url,
+      l.signal_timeout_minutes, l.signal_lost_since
+    FROM family_members fm
+    INNER JOIN users u ON u.uid = fm.user_uid
+    LEFT JOIN locations l ON l.uid = fm.user_uid`;
+
+  async function listMembersRaw(executor, familyId) {
+    const rows = await executor.query(
+      `${MEMBER_SELECT} WHERE fm.family_id = $1 AND fm.status = 'active'
+       ORDER BY fm.joined_at ASC, fm.user_uid ASC`,
+      [familyId],
+    );
+    return rows.map(mapMemberRow);
+  }
+
+  async function getFamilyWith(executor, familyId, viewerUid = null) {
+    const rows = await executor.query(
+      `SELECT f.*, fc.chat_id FROM families f
+       LEFT JOIN family_chats fc ON fc.family_id = f.family_id
+       WHERE f.family_id = $1 AND f.is_active = TRUE LIMIT 1`,
+      [familyId],
+    );
+    if (!rows.length) return null;
+    const members = await listMembersRaw(executor, familyId);
+    const mine = viewerUid ? members.find((m) => m.uid === viewerUid) : null;
+    return {
+      id: rows[0].family_id,
+      name: rows[0].family_name,
+      description: rows[0].description ?? '',
+      createdBy: rows[0].created_by_uid,
+      chatId: rows[0].chat_id ?? `chat_${familyId}`,
+      signalLostThresholdMinutes: Number(rows[0].signal_lost_threshold_minutes ?? 10),
+      defaultAlertScope: rows[0].default_alert_scope,
+      createdAt: toIsoOrNull(rows[0].created_at),
+      updatedAt: toIsoOrNull(rows[0].updated_at),
+      myRole: mine?.role ?? null,
+      members,
+    };
+  }
+
+  async function memberRow(executor, familyId, uid) {
+    const rows = await executor.query(
+      `${MEMBER_SELECT} WHERE fm.family_id = $1 AND fm.user_uid = $2 AND fm.status = 'active' LIMIT 1`,
+      [familyId, uid],
+    );
+    return rows.length ? mapMemberRow(rows[0]) : null;
+  }
+
+  async function sharedFamilyRows(executor, uidA, uidB) {
+    return executor.query(
+      `SELECT a.family_id, a.family_role AS a_role, b.family_role AS b_role
+       FROM family_members a
+       INNER JOIN family_members b ON b.family_id = a.family_id AND b.status = 'active'
+       WHERE a.user_uid = $1 AND b.user_uid = $2 AND a.status = 'active'
+       ORDER BY a.joined_at ASC`,
+      [uidA, uidB],
+    );
+  }
+
+  const repo = {
+    // Schema V2 nạp từ backend/sql/schema.sql; không migrate tự động nữa.
+    async ensureSchema() { return true; },
+
+    async createFamily({ id, name, createdBy, relation = null }) {
+      return db.withTransaction(async (tx) => {
+        await ensureUserExists(tx, createdBy);
+        // Trigger trg_families_bootstrap tự tạo chủ hộ (head) + nhóm chat.
+        await tx.query(
+          'INSERT INTO families (family_id, family_name, created_by_uid) VALUES ($1, $2, $3)',
+          [id, name, createdBy],
+        );
+        const label = relation || defaultRelationForRole('parent');
+        await tx.query(
+          `UPDATE family_members SET relation_label = $3, family_relation = $4
+           WHERE family_id = $1 AND user_uid = $2`,
+          [id, createdBy, label, relationCodeForLabel(label, 'parent')],
+        );
+        return getFamilyWith(tx, id, createdBy);
+      });
+    },
+
+    async getFamily(familyId, viewerUid = null) {
+      return getFamilyWith(db, familyId, viewerUid);
+    },
+
+    async listForUser(uid) {
+      const rows = await db.query(
+        `SELECT f.family_id FROM families f
+         INNER JOIN family_members fm ON fm.family_id = f.family_id
+           AND fm.user_uid = $1 AND fm.status = 'active'
+         WHERE f.is_active = TRUE ORDER BY f.created_at ASC`,
+        [uid],
+      );
+      const out = [];
+      for (const r of rows) out.push(await getFamilyWith(db, r.family_id, uid));
+      return out;
+    },
+
+    async getMember(familyId, uid) {
+      return memberRow(db, familyId, uid);
+    },
+
+    async listMembers(familyId) {
+      return listMembersRaw(db, familyId);
+    },
+
+    async addMember({ familyId, uid, role, relation = null }) {
+      return db.withTransaction(async (tx) => {
+        const fam = await tx.query(
+          'SELECT family_id FROM families WHERE family_id = $1 AND is_active = TRUE LIMIT 1',
+          [familyId],
+        );
+        if (!fam.length) return null;
+        const existing = await tx.query(
+          'SELECT status FROM family_members WHERE family_id = $1 AND user_uid = $2 LIMIT 1',
+          [familyId, uid],
+        );
+        if (existing.length && existing[0].status === 'active') return { conflict: true };
+        await ensureUserExists(tx, uid);
+        const label = relation || defaultRelationForRole(role);
+        const dbRole = dbRoleFromApi(role);
+        if (existing.length) {
+          // Từng bị xóa mềm (status=removed): kích hoạt lại cùng một dòng.
+          await tx.query(
+            `UPDATE family_members
+             SET status = 'active', family_role = $3, family_relation = $4,
+                 relation_label = $5, ghost_until = NULL, joined_at = CURRENT_TIMESTAMP
+             WHERE family_id = $1 AND user_uid = $2`,
+            [familyId, uid, dbRole, relationCodeForLabel(label, role), label],
+          );
+        } else {
+          await tx.query(
+            `INSERT INTO family_members
+               (family_id, user_uid, family_role, family_relation, relation_label)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [familyId, uid, dbRole, relationCodeForLabel(label, role), label],
+          );
+        }
+        return memberRow(tx, familyId, uid);
+      });
+    },
+
+    async updateMember(familyId, uid, { role, relation } = {}) {
+      const current = await memberRow(db, familyId, uid);
+      if (!current) return null;
+      const nextRole = role ?? current.role;
+      // Chủ hộ giữ 'head' khi vẫn là phụ huynh; hạ xuống con thì thành child
+      // và mất quyền ghost ngay (trigger CSDL cũng chặn).
+      const dbRole = nextRole === 'parent'
+        ? (current.dbRole === 'head' ? 'head' : 'parent')
+        : 'child';
+      const label = relation ?? current.relation;
+      await db.query(
+        `UPDATE family_members
+         SET family_role = $3, family_relation = $4, relation_label = $5,
+             ghost_until = CASE WHEN $3 = 'child' THEN NULL ELSE ghost_until END
+         WHERE family_id = $1 AND user_uid = $2 AND status = 'active'`,
+        [familyId, uid, dbRole, relationCodeForLabel(label, nextRole), label],
+      );
+      return memberRow(db, familyId, uid);
+    },
+
+    async removeMember(familyId, uid) {
+      return db.withTransaction(async (tx) => {
+        const target = await memberRow(tx, familyId, uid);
+        if (!target) return null;
+        if (target.guardianLocked) {
+          return { forbidden: true, reason: 'GUARDIAN_LOCKED', member: target };
+        }
+        await tx.query(
+          `UPDATE family_members SET status = 'removed', ghost_until = NULL
+           WHERE family_id = $1 AND user_uid = $2`,
+          [familyId, uid],
+        );
+        const remaining = await tx.query(
+          `SELECT COUNT(*)::int AS n FROM family_members
+           WHERE family_id = $1 AND status = 'active'`,
+          [familyId],
+        );
+        let familyDeleted = false;
+        if (Number(remaining[0]?.n ?? 0) === 0) {
+          try {
+            await tx.query('DELETE FROM families WHERE family_id = $1', [familyId]);
+            familyDeleted = true;
+          } catch {
+            // SOS/bằng chứng tham chiếu RESTRICT: giữ lại, chỉ vô hiệu hóa nhà.
+            await tx.query('UPDATE families SET is_active = FALSE WHERE family_id = $1', [familyId]);
+          }
+        }
+        return { member: target, familyDeleted };
+      });
+    },
+
+    // Mã mời 6 số: CSDL chỉ lưu SHA-256 của mã (family_invitations.join_code_hash).
+    async createInviteCode(invite) {
+      const label = invite.relation ?? null;
+      const rows = await db.query(
+        `INSERT INTO family_invitations
+           (invitation_id, family_id, invited_by_uid, invite_method, join_code_hash,
+            assigned_role, assigned_relation, relation_label, expires_at)
+         VALUES ($1, $2, $3, 'code', $4, $5, $6, $7, $8)
+         ON CONFLICT (join_code_hash) DO NOTHING
+         RETURNING *`,
+        [
+          `finv_${crypto.randomUUID()}`, invite.familyId, invite.createdBy,
+          sha256Hex(invite.code), dbRoleFromApi(invite.role),
+          relationCodeForLabel(label, invite.role), label, toIsoOrNull(invite.expiresAt),
+        ],
+      );
+      return rows.length ? mapInviteRow(rows[0], invite.code) : null;
+    },
+
+    async getInviteCode(code) {
+      const rows = await db.query(
+        'SELECT * FROM family_invitations WHERE join_code_hash = $1 LIMIT 1',
+        [sha256Hex(code)],
+      );
+      return rows.length ? mapInviteRow(rows[0], code) : null;
+    },
+
+    async consumeInviteCode(code, uid) {
+      await ensureUserExists(db, uid);
+      const rows = await db.query(
+        `UPDATE family_invitations
+         SET status = 'accepted', used_by_uid = $2, used_at = CURRENT_TIMESTAMP
+         WHERE join_code_hash = $1 AND status = 'pending' AND expires_at > CURRENT_TIMESTAMP
+         RETURNING *`,
+        [sha256Hex(code), uid],
+      );
+      return rows.length ? mapInviteRow(rows[0], code) : null;
+    },
+
+    async membershipsForUser(uid) {
+      const rows = await db.query(
+        `SELECT family_id, user_uid, family_role, family_relation, relation_label
+         FROM family_members WHERE user_uid = $1 AND status = 'active'
+         ORDER BY joined_at ASC`,
+        [uid],
+      );
+      return rows.map((r) => ({
+        familyId: r.family_id,
+        uid: r.user_uid,
+        role: apiRoleFromDb(r.family_role),
+        dbRole: r.family_role,
+        relation: relationLabelFor(r.family_relation, r.relation_label),
+      }));
+    },
+
+    async isChild(uid) {
+      const rows = await db.query(
+        `SELECT 1 AS ok FROM family_members
+         WHERE user_uid = $1 AND status = 'active'
+           AND family_role IN ('child', 'elder', 'member') LIMIT 1`,
+        [uid],
+      );
+      return rows.length > 0;
+    },
+
+    async isParent(uid) {
+      const rows = await db.query(
+        `SELECT 1 AS ok FROM family_members
+         WHERE user_uid = $1 AND status = 'active'
+           AND family_role IN ('head', 'parent', 'guardian') LIMIT 1`,
+        [uid],
+      );
+      return rows.length > 0;
+    },
+
+    async sharedMemberships(uidA, uidB) {
+      const rows = await sharedFamilyRows(db, uidA, uidB);
+      return rows.map((r) => ({
+        familyId: r.family_id,
+        myRole: apiRoleFromDb(r.a_role),
+        peerRole: apiRoleFromDb(r.b_role),
+      }));
+    },
+
+    // Gia đình đích cho SOS/hành trình/dead-man/vùng an toàn: ưu tiên
+    // familyId client gửi (phải là thành viên), không thì nhà đầu tiên.
+    async resolveFamilyId(uid, preferredFamilyId = null) {
+      if (preferredFamilyId) {
+        const rows = await db.query(
+          `SELECT family_id FROM family_members
+           WHERE family_id = $1 AND user_uid = $2 AND status = 'active' LIMIT 1`,
+          [preferredFamilyId, uid],
+        );
+        return rows.length ? rows[0].family_id : null;
+      }
+      const rows = await db.query(
+        `SELECT family_id FROM family_members
+         WHERE user_uid = $1 AND status = 'active' ORDER BY joined_at ASC LIMIT 1`,
+        [uid],
+      );
+      return rows.length ? rows[0].family_id : null;
+    },
+
+    async resolveSharedFamilyId(uidA, uidB, preferredFamilyId = null) {
+      const rows = await sharedFamilyRows(db, uidA, uidB);
+      if (!rows.length) return null;
+      if (preferredFamilyId) {
+        const hit = rows.find((r) => r.family_id === preferredFamilyId);
+        return hit ? hit.family_id : null;
+      }
+      return rows[0].family_id;
+    },
+
+    // --- Ghost phụ huynh (family_members.ghost_until) ---
+    async setGhost(uid, ghostUntil) {
+      await ensureUserExists(db, uid);
+      if (ghostUntil) {
+        const rows = await db.query(
+          `UPDATE family_members SET ghost_until = $2
+           WHERE user_uid = $1 AND status = 'active'
+             AND family_role IN ('head', 'parent', 'guardian')
+             AND guardian_locked = FALSE
+           RETURNING ghost_until`,
+          [uid, toIsoOrNull(ghostUntil)],
+        );
+        if (!rows.length) return null;
+      } else {
+        await db.query(
+          'UPDATE family_members SET ghost_until = NULL WHERE user_uid = $1',
+          [uid],
+        );
+      }
+      return repo.getGhost(uid);
+    },
+
+    async getGhost(uid) {
+      const rows = await db.query(
+        `SELECT MAX(ghost_until) AS ghost_until FROM family_members
+         WHERE user_uid = $1 AND status = 'active'`,
+        [uid],
+      );
+      const until = rows[0]?.ghost_until ?? null;
+      const active = isGhostUntilActive(until);
+      return { uid, isGhost: active, ghostUntil: active ? toIsoOrNull(until) : null };
+    },
+
+    // --- Thành viên cùng gia đình (thay circle_members V1) ---
+    async listCoMemberUids(uid) {
+      const rows = await db.query(
+        `SELECT DISTINCT b.user_uid FROM family_members a
+         INNER JOIN family_members b ON b.family_id = a.family_id AND b.status = 'active'
+         WHERE a.user_uid = $1 AND a.status = 'active' AND b.user_uid <> $1`,
+        [uid],
+      );
+      return rows.map((r) => r.user_uid);
+    },
+
+    async isCoMember(ownerUid, candidateUid) {
+      if (ownerUid === candidateUid) return true;
+      const rows = await sharedFamilyRows(db, ownerUid, candidateUid);
+      return rows.length > 0;
+    },
+
+    async listCoMembers(uid) {
+      const familyIds = (await repo.membershipsForUser(uid)).map((m) => m.familyId);
+      const byUid = new Map();
+      for (const familyId of familyIds) {
+        const members = await listMembersRaw(db, familyId);
+        const me = members.find((m) => m.uid === uid);
+        for (const other of members) {
+          if (other.uid === uid || byUid.has(other.uid)) continue;
+          const userRows = await db.query('SELECT * FROM users WHERE uid = $1 LIMIT 1', [other.uid]);
+          const u = userRows[0] ?? {};
+          byUid.set(other.uid, {
+            uid: other.uid,
+            email: u.email ?? '',
+            displayName: u.display_name ?? other.displayName,
+            photoUrl: u.photo_url ?? null,
+            publicKey: u.public_key ?? null,
+            fingerprint: u.public_key_fingerprint ?? null,
+            publicKeyFingerprint: u.public_key_fingerprint ?? null,
+            keystoreProtected: Boolean(u.keystore_protected),
+            role: u.role ?? 'user',
+            accountStatus: u.account_status ?? 'active',
+            familyId,
+            familyRole: other.role,
+            relation: circleRelationFor(me, other),
+            isGuardian: (me.role === 'parent' && other.role === 'child')
+              || other.guardianUid === uid,
+            alertEnabled: me.alertEnabled,
+            canViewLocation: other.canViewLocation,
+            isGuardedByMember: Boolean(me.guardianLocked && me.guardianUid === other.uid),
+            guardianStatus: me.guardianUid === other.uid ? me.guardianStatus : 'none',
+            guardianRequestedBy: null,
+            peerCanShareWithMe: other.canViewLocation || Boolean(other.guardianLocked),
+            isGhost: other.isGhost,
+            ghostUntil: other.ghostUntil,
+            outgoingGuardianStatus: other.guardianUid === uid ? other.guardianStatus : 'none',
+            outgoingGuardianLocked: Boolean(other.guardianLocked && other.guardianUid === uid),
+            createdAt: toIsoOrNull(u.created_at),
+            updatedAt: toIsoOrNull(u.updated_at),
+          });
+        }
+      }
+      return [...byUid.values()];
+    },
+
+    async getCoMemberSettings(viewerUid, targetUid) {
+      const familyId = await repo.resolveSharedFamilyId(viewerUid, targetUid);
+      if (!familyId) return null;
+      const viewer = await memberRow(db, familyId, viewerUid);
+      const target = await memberRow(db, familyId, targetUid);
+      if (!viewer || !target) return null;
+      return {
+        userUid: viewerUid,
+        memberUid: targetUid,
+        familyId,
+        relation: circleRelationFor(viewer, target),
+        isGuardian: (viewer.role === 'parent' && target.role === 'child')
+          || target.guardianUid === viewerUid,
+        alertEnabled: viewer.alertEnabled,
+        canViewLocation: target.canViewLocation,
+        guardianLocked: Boolean(viewer.guardianLocked && viewer.guardianUid === targetUid),
+        guardianStatus: viewer.guardianUid === targetUid ? viewer.guardianStatus : 'none',
+        guardianRequestedBy: null,
+        outgoingGuardianStatus: target.guardianUid === viewerUid ? target.guardianStatus : 'none',
+        outgoingGuardianLocked: Boolean(target.guardianLocked && target.guardianUid === viewerUid),
+      };
+    },
+
+    async updateCoMemberSettings(viewerUid, targetUid, settings = {}) {
+      const familyId = await repo.resolveSharedFamilyId(viewerUid, targetUid);
+      if (!familyId) return null;
+      if (settings.relation) {
+        const target = await memberRow(db, familyId, targetUid);
+        await db.query(
+          `UPDATE family_members SET relation_label = $3, family_relation = $4
+           WHERE family_id = $1 AND user_uid = $2`,
+          [familyId, targetUid, settings.relation,
+            relationCodeForLabel(settings.relation, target?.role)],
+        );
+      }
+      if (settings.alertEnabled !== undefined) {
+        await db.query(
+          'UPDATE family_members SET alert_enabled = $3 WHERE family_id = $1 AND user_uid = $2',
+          [familyId, viewerUid, Boolean(settings.alertEnabled)],
+        );
+      }
+      if (settings.isGuardian === false) {
+        await db.query(
+          `UPDATE family_members
+           SET guardian_uid = NULL, guardian_status = 'none',
+               guardian_requested_by = NULL, guardian_locked = FALSE
+           WHERE family_id = $1 AND user_uid = $2 AND guardian_uid = $3`,
+          [familyId, targetUid, viewerUid],
+        );
+        await db.query(
+          'DELETE FROM family_safe_zones WHERE family_id = $1 AND guardian_uid = $2 AND target_uid = $3',
+          [familyId, viewerUid, targetUid],
+        );
+      } else if (settings.isGuardian === true) {
+        await db.query(
+          `UPDATE family_members SET guardian_uid = $3
+           WHERE family_id = $1 AND user_uid = $2 AND guardian_uid IS NULL`,
+          [familyId, targetUid, viewerUid],
+        );
+      }
+      return repo.getCoMemberSettings(viewerUid, targetUid);
+    },
+
+    async updateMemberPrivacy(ownerUid, viewerUid, { canViewLocation }) {
+      const familyId = await repo.resolveSharedFamilyId(ownerUid, viewerUid);
+      if (!familyId) return { notFound: true };
+      const owner = await memberRow(db, familyId, ownerUid);
+      if (owner.guardianLocked && owner.guardianUid === viewerUid && !canViewLocation) {
+        return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
+      }
+      await db.query(
+        'UPDATE family_members SET can_view_location = $3 WHERE family_id = $1 AND user_uid = $2',
+        [familyId, ownerUid, Boolean(canViewLocation)],
+      );
+      return {
+        settings: {
+          userUid: ownerUid,
+          memberUid: viewerUid,
+          familyId,
+          canViewLocation: Boolean(canViewLocation),
+          guardianLocked: Boolean(owner.guardianLocked && owner.guardianUid === viewerUid),
+          guardianStatus: owner.guardianUid === viewerUid ? owner.guardianStatus : 'none',
+        },
+      };
+    },
+
+    async requestGuardian(guardianUid, targetUid) {
+      const familyId = await repo.resolveSharedFamilyId(guardianUid, targetUid);
+      if (!familyId) return null;
+      const guardian = await memberRow(db, familyId, guardianUid);
+      const target = await memberRow(db, familyId, targetUid);
+      if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
+        return { forbidden: true, reason: 'GUARDIAN_CONFLICT' };
+      }
+      const alreadyLocked = Boolean(target.guardianLocked && target.guardianUid === guardianUid);
+      await db.query(
+        `UPDATE family_members
+         SET guardian_uid = $3, guardian_requested_by = $3,
+             guardian_status = CASE WHEN guardian_locked AND guardian_uid = $3::varchar
+                                    THEN 'accepted' ELSE 'pending' END
+         WHERE family_id = $1 AND user_uid = $2`,
+        [familyId, targetUid, guardianUid],
+      );
+      return {
+        guardianUid, targetUid, familyId,
+        guardianStatus: alreadyLocked ? 'active' : 'pending',
+        guardianLocked: alreadyLocked,
+      };
+    },
+
+    async respondGuardian(targetUid, guardianUid, accept) {
+      const familyId = await repo.resolveSharedFamilyId(targetUid, guardianUid);
+      if (!familyId) return null;
+      const target = await memberRow(db, familyId, targetUid);
+      if (accept) {
+        await db.query(
+          `UPDATE family_members
+           SET guardian_uid = $3, guardian_status = 'accepted',
+               guardian_locked = TRUE, can_view_location = TRUE, ghost_until = NULL,
+               guardian_requested_by = $3
+           WHERE family_id = $1 AND user_uid = $2`,
+          [familyId, targetUid, guardianUid],
+        );
+        return {
+          guardianUid, targetUid, familyId,
+          guardianStatus: 'active', guardianLocked: true, canViewLocation: true,
+        };
+      }
+      if (target.guardianLocked) return { forbidden: true };
+      await db.query(
+        `UPDATE family_members
+         SET guardian_uid = NULL, guardian_status = 'none',
+             guardian_requested_by = NULL, guardian_locked = FALSE
+         WHERE family_id = $1 AND user_uid = $2`,
+        [familyId, targetUid],
+      );
+      return { guardianUid, targetUid, familyId, guardianStatus: 'none', guardianLocked: false };
+    },
+
+    async revokeGuardian(guardianUid, targetUid) {
+      const familyId = await repo.resolveSharedFamilyId(guardianUid, targetUid);
+      if (!familyId) return null;
+      const guardian = await memberRow(db, familyId, guardianUid);
+      const target = await memberRow(db, familyId, targetUid);
+      const callerIsGuardian = (target.guardianUid === guardianUid
+          && ['pending', 'accepted'].includes(target.guardianStatus))
+        || (guardian.role === 'parent' && target.role === 'child');
+      if (!callerIsGuardian) {
+        if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
+          return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
+        }
+        return { forbidden: true, reason: 'NOT_GUARDIAN' };
+      }
+      await db.query(
+        `UPDATE family_members
+         SET guardian_uid = NULL, guardian_status = 'none',
+             guardian_requested_by = NULL, guardian_locked = FALSE
+         WHERE family_id = $1 AND user_uid = $2`,
+        [familyId, targetUid],
+      );
+      const deleted = await db.query(
+        `DELETE FROM family_safe_zones
+         WHERE family_id = $1 AND guardian_uid = $2 AND target_uid = $3 RETURNING zone_id`,
+        [familyId, guardianUid, targetUid],
+      );
+      return {
+        guardianUid, targetUid, familyId,
+        guardianStatus: 'none', guardianLocked: false, isGuardian: false,
+        revokedByGuardian: true,
+        deletedZoneIds: deleted.map((r) => r.zone_id),
+      };
+    },
+
+    // --- Cảnh báo gia đình ---
+    async createAlert(alert) {
+      const dbType = alertTypeToDb(alert.type);
+      const metadata = alert.metadata ?? {};
+      const subjectUid = alert.childUid ?? alert.subjectUid ?? null;
+      let zoneId = metadata.zoneId ?? alert.zoneId ?? null;
+      let sosId = metadata.sosId ?? alert.sosId ?? null;
+      let taskId = metadata.taskId ?? alert.taskId ?? null;
+      // Chỉ gắn FK khi bản ghi đích thật sự tồn tại (zoneId client tự đặt...).
+      if (zoneId) {
+        const z = await db.query('SELECT zone_id FROM family_safe_zones WHERE zone_id = $1', [zoneId]);
+        if (!z.length) zoneId = null;
+      }
+      if (sosId) {
+        const s = await db.query('SELECT sos_id FROM sos_events WHERE sos_id = $1', [sosId]);
+        if (!s.length) sosId = null;
+      }
+      if (taskId) {
+        const t = await db.query(
+          'SELECT task_id FROM family_tasks WHERE task_id = $1 UNION SELECT task_id FROM task_occurrences WHERE occurrence_id = $1 LIMIT 1',
+          [taskId],
+        );
+        taskId = t.length ? t[0].task_id : null;
+      }
+      const rows = await db.query(
+        `INSERT INTO family_alerts
+           (alert_id, family_id, subject_uid, alert_type, severity, notify_scope,
+            title, body, metadata_json, dedupe_key, zone_id, sos_id, task_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, 'both', $6, $7, $8::jsonb, $9, $10, $11, $12,
+                 COALESCE($13::timestamptz, CURRENT_TIMESTAMP))
+         RETURNING *`,
+        [
+          alert.id, alert.familyId, subjectUid, dbType, alertSeverityForDbType(dbType),
+          alert.title, alert.body ?? '', JSON.stringify(metadata),
+          alert.dedupeKey ?? null, zoneId, sosId, taskId, toIsoOrNull(alert.createdAt),
+        ],
+      );
+      const { dedupeKey, ...pub } = { ...mapAlertRow(rows[0]), dedupeKey: rows[0].dedupe_key };
+      return pub;
+    },
+
+    async listAlerts(familyId, { limit = 50 } = {}) {
+      const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+      const rows = await db.query(
+        'SELECT * FROM family_alerts WHERE family_id = $1 ORDER BY created_at DESC LIMIT $2',
+        [familyId, safeLimit],
+      );
+      return rows.map(mapAlertRow);
+    },
+
+    async getAlert(familyId, alertId) {
+      const rows = await db.query(
+        'SELECT * FROM family_alerts WHERE family_id = $1 AND alert_id = $2 LIMIT 1',
+        [familyId, alertId],
+      );
+      return rows.length ? mapAlertRow(rows[0]) : null;
+    },
+
+    async markAlertRead(familyId, alertId, uid) {
+      const rows = await db.query(
+        `UPDATE family_alerts
+         SET read_by_json = CASE
+               WHEN read_by_json @> to_jsonb($3::text) THEN read_by_json
+               ELSE read_by_json || to_jsonb($3::text) END,
+             acknowledged_by_uid = COALESCE(acknowledged_by_uid, $3),
+             acknowledged_at = COALESCE(acknowledged_at, CURRENT_TIMESTAMP),
+             status = CASE WHEN status = 'active' THEN 'acknowledged' ELSE status END
+         WHERE family_id = $1 AND alert_id = $2
+         RETURNING *`,
+        [familyId, alertId, uid],
+      );
+      return rows.length ? mapAlertRow(rows[0]) : null;
+    },
+
+    async findRecentAlert({ dedupeKey, sinceIso }) {
+      if (!dedupeKey) return null;
+      const rows = await db.query(
+        `SELECT * FROM family_alerts
+         WHERE dedupe_key = $1 AND created_at >= $2::timestamptz
+         ORDER BY created_at DESC LIMIT 1`,
+        [dedupeKey, sinceIso],
+      );
+      return rows.length ? mapAlertRow(rows[0]) : null;
+    },
+
+    // --- Mất tín hiệu: ngưỡng theo con lưu ở locations.signal_timeout_minutes ---
+    async setSignalSettings(familyId, uid, thresholdMinutes) {
+      await ensureUserExists(db, uid);
+      await db.query(
+        `INSERT INTO locations (uid, family_id, signal_timeout_minutes)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (uid) DO UPDATE
+           SET family_id = EXCLUDED.family_id,
+               signal_timeout_minutes = EXCLUDED.signal_timeout_minutes`,
+        [uid, familyId, thresholdMinutes],
+      );
+      return memberRow(db, familyId, uid);
+    },
+
+    async listSignalMembers() {
+      const rows = await db.query(
+        `SELECT fm.family_id, fm.user_uid AS child_uid, u.display_name,
+                COALESCE(l.signal_timeout_minutes, 30) AS threshold_minutes,
+                l.signal_lost_since, l.is_sharing, l.last_heartbeat_at,
+                (SELECT fa.alert_id FROM family_alerts fa
+                  WHERE fa.family_id = fm.family_id AND fa.subject_uid = fm.user_uid
+                    AND fa.alert_type = 'location_signal_lost' AND fa.status = 'active'
+                  ORDER BY fa.created_at DESC LIMIT 1) AS signal_alert_id
+         FROM family_members fm
+         INNER JOIN users u ON u.uid = fm.user_uid
+         LEFT JOIN locations l ON l.uid = fm.user_uid
+         WHERE fm.status = 'active' AND fm.family_role IN ('child', 'elder')`,
+      );
+      return rows.map((r) => ({
+        familyId: r.family_id,
+        childUid: r.child_uid,
+        displayName: r.display_name ?? 'Con',
+        thresholdMinutes: Number(r.threshold_minutes ?? 30),
+        signalLostSince: toIsoOrNull(r.signal_lost_since),
+        signalAlertId: r.signal_alert_id ?? null,
+        isSharing: Boolean(r.is_sharing),
+        locationUpdatedAt: toIsoOrNull(r.last_heartbeat_at),
+      }));
+    },
+
+    async setSignalState(familyId, uid, { signalLostSince, signalAlertId }) {
+      await ensureUserExists(db, uid);
+      await db.query(
+        `INSERT INTO locations (uid, family_id, signal_lost_since, last_signal_alert_at, signal_status)
+         VALUES ($1, $2, $3, CASE WHEN $4::text IS NULL THEN NULL ELSE CURRENT_TIMESTAMP END,
+                 CASE WHEN $3::timestamptz IS NULL THEN 'ok' ELSE 'lost' END)
+         ON CONFLICT (uid) DO UPDATE
+           SET signal_lost_since = EXCLUDED.signal_lost_since,
+               last_signal_alert_at = COALESCE(EXCLUDED.last_signal_alert_at, locations.last_signal_alert_at),
+               signal_status = EXCLUDED.signal_status`,
+        [uid, familyId, toIsoOrNull(signalLostSince), signalAlertId ?? null],
+      );
+      if (!signalLostSince) {
+        await db.query(
+          `UPDATE family_alerts SET status = 'resolved', resolved_at = CURRENT_TIMESTAMP
+           WHERE family_id = $1 AND subject_uid = $2
+             AND alert_type = 'location_signal_lost' AND status = 'active'`,
+          [familyId, uid],
+        );
+      }
+      return memberRow(db, familyId, uid);
+    },
+
+    // --- Việc nhà: family_tasks (định nghĩa) + task_occurrences + task_reminders ---
+    async createTask(task) {
+      const dueAt = toIsoOrNull(task.dueAt) ?? toIsoOrNull(task.remindAt)
+        ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const remindAt = toIsoOrNull(task.remindAt);
+      const repeat = task.repeat ?? 'none';
+      const recurrence = repeat === 'none' ? 'once' : repeat;
+      const remindBefore = remindAt
+        ? Math.max(0, Math.min(1440, Math.round((new Date(dueAt) - new Date(remindAt)) / 60000)))
+        : 10;
+      const scheduleTime = recurrence === 'once'
+        ? null
+        : new Date(dueAt).toISOString().slice(11, 19);
+      return db.withTransaction(async (tx) => {
+        await tx.query(
+          `INSERT INTO family_tasks
+             (task_id, family_id, created_by_uid, assignee_uid, title, description,
+              category, due_at, recurrence_type, schedule_time,
+              remind_before_minutes, require_parent_verify)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE)`,
+          [
+            task.id, task.familyId, task.createdBy, task.assigneeUid, task.title,
+            task.description ?? '', task.category ?? 'chore',
+            recurrence === 'once' ? dueAt : null, recurrence, scheduleTime, remindBefore,
+          ],
+        );
+        const occurrenceId = task.occurrenceId ?? task.id;
+        await tx.query(
+          `INSERT INTO task_occurrences
+             (occurrence_id, task_id, family_id, assignee_uid, scheduled_date, due_at)
+           VALUES ($1, $2, $3, $4, $5::date, $5)`,
+          [occurrenceId, task.id, task.familyId, task.assigneeUid, dueAt],
+        );
+        if (remindAt) {
+          await tx.query(
+            `INSERT INTO task_reminders
+               (reminder_id, occurrence_id, task_id, family_id, target_uid, remind_at, reminder_kind)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [
+              `trem_${crypto.randomUUID()}`, occurrenceId, task.id, task.familyId,
+              task.assigneeUid, remindAt, remindAt < dueAt ? 'before_due' : 'at_time',
+            ],
+          );
+        }
+        const rows = await tx.query(`${TASK_SELECT} WHERE occ.occurrence_id = $1`, [occurrenceId]);
+        return mapTaskRow(rows[0]);
+      });
+    },
+
+    async getTask(familyId, taskId) {
+      const rows = await db.query(
+        `${TASK_SELECT} WHERE occ.family_id = $1 AND occ.occurrence_id = $2 LIMIT 1`,
+        [familyId, taskId],
+      );
+      return rows.length ? mapTaskRow(rows[0]) : null;
+    },
+
+    async listTasks(familyId) {
+      const rows = await db.query(
+        `${TASK_SELECT} WHERE occ.family_id = $1 ORDER BY occ.created_at ASC, occ.due_at ASC`,
+        [familyId],
+      );
+      return rows.map(mapTaskRow);
+    },
+
+    async updateTask(familyId, taskId, patch = {}) {
+      const current = await repo.getTask(familyId, taskId);
+      if (!current) return null;
+      return db.withTransaction(async (tx) => {
+        const defSets = [];
+        const defVals = [];
+        const defCols = {
+          title: 'title', description: 'description', assigneeUid: 'assignee_uid',
+        };
+        for (const [key, col] of Object.entries(defCols)) {
+          if (key in patch) { defVals.push(patch[key]); defSets.push(`${col} = $${defVals.length}`); }
+        }
+        if ('repeat' in patch) {
+          const recurrence = patch.repeat === 'none' ? 'once' : patch.repeat;
+          defVals.push(recurrence);
+          defSets.push(`recurrence_type = $${defVals.length}`);
+          if (recurrence !== 'once') {
+            defVals.push(new Date(patch.dueAt ?? current.dueAt).toISOString().slice(11, 19));
+            defSets.push(`schedule_time = $${defVals.length}`);
+          }
+        }
+        if (defSets.length) {
+          defVals.push(current.taskId);
+          await tx.query(
+            `UPDATE family_tasks SET ${defSets.join(', ')} WHERE task_id = $${defVals.length}`,
+            defVals,
+          );
+        }
+        const occSets = [];
+        const occVals = [];
+        if ('assigneeUid' in patch) { occVals.push(patch.assigneeUid); occSets.push(`assignee_uid = $${occVals.length}`); }
+        if ('dueAt' in patch && patch.dueAt) {
+          occVals.push(toIsoOrNull(patch.dueAt));
+          occSets.push(`due_at = $${occVals.length}`, `scheduled_date = $${occVals.length}::date`);
+        }
+        if ('status' in patch) { occVals.push(taskStatusToDb(patch.status)); occSets.push(`status = $${occVals.length}`); }
+        if ('doneAt' in patch) { occVals.push(toIsoOrNull(patch.doneAt)); occSets.push(`completed_at = $${occVals.length}`); }
+        if ('confirmedAt' in patch) { occVals.push(toIsoOrNull(patch.confirmedAt)); occSets.push(`verified_at = $${occVals.length}`); }
+        if ('confirmedBy' in patch) { occVals.push(patch.confirmedBy ?? null); occSets.push(`verified_by_uid = $${occVals.length}`); }
+        if (occSets.length) {
+          occVals.push(taskId);
+          await tx.query(
+            `UPDATE task_occurrences SET ${occSets.join(', ')} WHERE occurrence_id = $${occVals.length}`,
+            occVals,
+          );
+        }
+        if ('remindAt' in patch) {
+          await tx.query(
+            `DELETE FROM task_reminders WHERE occurrence_id = $1
+               AND reminder_kind IN ('before_due', 'at_time') AND status = 'scheduled'`,
+            [taskId],
+          );
+          const remindAt = toIsoOrNull(patch.remindAt);
+          if (remindAt) {
+            const dueAt = toIsoOrNull(patch.dueAt) ?? current.dueAt;
+            await tx.query(
+              `INSERT INTO task_reminders
+                 (reminder_id, occurrence_id, task_id, family_id, target_uid, remind_at, reminder_kind)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+              [
+                `trem_${crypto.randomUUID()}`, taskId, current.taskId, familyId,
+                patch.assigneeUid ?? current.assigneeUid, remindAt,
+                dueAt && remindAt < dueAt ? 'before_due' : 'at_time',
+              ],
+            );
+          }
+        }
+        if ('remindedAt' in patch) {
+          if (patch.remindedAt) {
+            await tx.query(
+              `UPDATE task_reminders SET status = 'sent', sent_at = $2
+               WHERE occurrence_id = $1 AND reminder_kind IN ('before_due', 'at_time')
+                 AND status IN ('scheduled', 'snoozed')`,
+              [taskId, toIsoOrNull(patch.remindedAt)],
+            );
+          } else {
+            await tx.query(
+              `UPDATE task_reminders SET status = 'scheduled', sent_at = NULL
+               WHERE occurrence_id = $1 AND reminder_kind IN ('before_due', 'at_time')
+                 AND status = 'sent'`,
+              [taskId],
+            );
+          }
+        }
+        if ('overdueAlertedAt' in patch) {
+          if (patch.overdueAlertedAt) {
+            await tx.query(
+              `INSERT INTO task_reminders
+                 (reminder_id, occurrence_id, task_id, family_id, target_uid,
+                  remind_at, reminder_kind, status, sent_at)
+               VALUES ($1, $2, $3, $4, $5, $6, 'overdue_to_parent', 'sent', $6)`,
+              [
+                `trem_${crypto.randomUUID()}`, taskId, current.taskId, familyId,
+                current.createdBy, toIsoOrNull(patch.overdueAlertedAt),
+              ],
+            );
+          } else {
+            await tx.query(
+              `DELETE FROM task_reminders WHERE occurrence_id = $1
+                 AND reminder_kind = 'overdue_to_parent'`,
+              [taskId],
+            );
+          }
+        }
+        const rows = await tx.query(`${TASK_SELECT} WHERE occ.occurrence_id = $1`, [taskId]);
+        return mapTaskRow(rows[0]);
+      });
+    },
+
+    async deleteTask(familyId, taskId) {
+      const current = await repo.getTask(familyId, taskId);
+      if (!current) return false;
+      await db.query('DELETE FROM task_occurrences WHERE occurrence_id = $1', [taskId]);
+      const left = await db.query(
+        'SELECT COUNT(*)::int AS n FROM task_occurrences WHERE task_id = $1',
+        [current.taskId],
+      );
+      if (Number(left[0]?.n ?? 0) === 0) {
+        await db.query('DELETE FROM family_tasks WHERE task_id = $1', [current.taskId]);
+      }
+      return true;
+    },
+
+    async listWatchdogTasks() {
+      const rows = await db.query(
+        `${TASK_SELECT} WHERE occ.status = 'pending' ORDER BY occ.due_at ASC LIMIT 500`,
+      );
+      return rows.map(mapTaskRow);
+    },
+
+    // Kỳ tiếp theo của việc lặp: occurrence mới cùng định nghĩa (+1/+7 ngày).
+    // Đã có kỳ đó rồi thì trả null (done sinh kỳ, confirm không sinh trùng).
+    async spawnNextOccurrence(task) {
+      if (!task || task.repeat === 'none') return null;
+      const stepMs = (task.repeat === 'daily' ? 1 : 7) * 24 * 60 * 60 * 1000;
+      const shift = (iso) => (iso ? new Date(new Date(iso).getTime() + stepMs).toISOString() : null);
+      const nextDue = shift(task.dueAt) ?? new Date(Date.now() + stepMs).toISOString();
+      const nextRemind = shift(task.remindAt);
+      const occurrenceId = `ftask_${crypto.randomUUID()}`;
+      const inserted = await db.query(
+        `INSERT INTO task_occurrences
+           (occurrence_id, task_id, family_id, assignee_uid, scheduled_date, due_at)
+         VALUES ($1, $2, $3, $4, $5::date, $5)
+         ON CONFLICT (task_id, scheduled_date) DO NOTHING
+         RETURNING occurrence_id`,
+        [occurrenceId, task.taskId ?? task.id, task.familyId, task.assigneeUid, nextDue],
+      );
+      if (!inserted.length) return null;
+      if (nextRemind) {
+        await db.query(
+          `INSERT INTO task_reminders
+             (reminder_id, occurrence_id, task_id, family_id, target_uid, remind_at, reminder_kind)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            `trem_${crypto.randomUUID()}`, occurrenceId, task.taskId ?? task.id,
+            task.familyId, task.assigneeUid, nextRemind,
+            nextRemind < nextDue ? 'before_due' : 'at_time',
+          ],
+        );
+      }
+      return repo.getTask(task.familyId, occurrenceId);
+    },
+  };
+
+  return repo;
+}

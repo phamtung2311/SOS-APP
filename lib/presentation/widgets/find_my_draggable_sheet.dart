@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:sos_safe_family/core/backend_config.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -16,6 +18,10 @@ import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
 import 'package:sos_safe_family/presentation/widgets/journey_tracker_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
+import 'package:sos_safe_family/data/models/family.dart';
+import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/member_zenly_card.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 
@@ -494,6 +500,12 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       statusLabel = 'Cảnh báo SOS';
       statusColor = const Color(0xFFDC2626);
       statusIcon = Icons.sos_rounded;
+    } else if (appState.isFamilyParentAccount &&
+        appState.latestFamilyAlert != null &&
+        !appState.latestFamilyAlert!.isReadBy(appState.currentUserUid)) {
+      statusLabel = 'Cảnh báo';
+      statusColor = const Color(0xFFDC2626);
+      statusIcon = Icons.warning_amber_rounded;
     } else if (hasGeofenceExitAlert) {
       statusLabel = 'Rời vùng an toàn';
       statusColor = const Color(0xFFDC2626);
@@ -519,13 +531,13 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
         Row(
           children: [
             const Flexible(
-              flex: 3,
+              flex: 4,
               fit: FlexFit.loose,
               child: Text(
-                'Bạn bè của bạn',
+                'Gia đình của bạn',
                 style: TextStyle(
                   fontWeight: FontWeight.w800,
-                  fontSize: 17,
+                  fontSize: 16,
                   letterSpacing: -0.3,
                   color: BumpStyle.ink,
                 ),
@@ -542,10 +554,9 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                 color: BumpStyle.inkSoft,
               ),
             ),
-            const Expanded(child: SizedBox()),
             const SizedBox(width: 8),
             Flexible(
-              flex: 2,
+              flex: 3,
               fit: FlexFit.loose,
               child: StatusPill(
                 label: statusLabel,
@@ -564,7 +575,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
             ),
             const SizedBox(width: 6),
             Tooltip(
-              message: 'Hướng dẫn sử dụng Bản đồ bạn bè',
+              message: 'Hướng dẫn sử dụng Bản đồ gia đình',
               child: Material(
                 color: BumpStyle.ink.withValues(alpha: 0.06),
                 shape: const CircleBorder(),
@@ -587,8 +598,6 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        _buildGhostToggle(appState),
         if (members.isNotEmpty)
           ValueListenableBuilder<bool>(
             valueListenable: _showTabsNotifier,
@@ -605,7 +614,141 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               );
             },
           ),
+        const SizedBox(height: 8),
+        // Tạm ẩn vị trí chỉ dành cho phụ huynh; con không thấy nút này.
+        if (appState.isFamilyParentAccount) _buildGhostToggle(appState),
+        _buildFamilySummary(appState),
       ],
+    );
+  }
+
+  /// Cảnh báo gần nhất (phụ huynh) + việc nhà hôm nay + lối vào gia đình,
+  /// hiện gọn ngay trên thẻ gia đình ở màn hình chính.
+  Widget _buildFamilySummary(AppState appState) {
+    final alert =
+        appState.lastFamilyAlertBanner ??
+        (appState.isFamilyParentAccount &&
+                appState.latestFamilyAlert != null &&
+                !appState.latestFamilyAlert!.isReadBy(appState.currentUserUid)
+            ? appState.latestFamilyAlert
+            : null);
+    final upcoming = appState.upcomingTodayFamilyTasks;
+    final children = <Widget>[];
+
+    if (!appState.hasFamily) {
+      children.add(
+        _familySummaryRow(
+          key: const Key('family_setup_entry'),
+          icon: Icons.family_restroom_rounded,
+          color: AppColors.accentBlue,
+          title: 'Tạo gia đình hoặc nhập mã mời',
+          subtitle: 'Thêm con/phụ huynh để nhận cảnh báo và giao việc nhà',
+          onTap: () => appState.setSelectedNavIndex(1),
+        ),
+      );
+    }
+    if (alert != null) {
+      children.add(
+        _familySummaryRow(
+          key: const Key('family_alert_summary'),
+          icon: alert.isSignalLost
+              ? Icons.signal_cellular_off_rounded
+              : Icons.warning_amber_rounded,
+          color: AppColors.danger,
+          title: alert.title,
+          subtitle: alert.body.isNotEmpty ? alert.body : alert.typeLabel,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const FamilyAlertsScreen()),
+          ),
+        ),
+      );
+    }
+    if (upcoming.isNotEmpty) {
+      final first = upcoming.first;
+      children.add(
+        _familySummaryRow(
+          key: const Key('family_tasks_summary'),
+          icon: Icons.checklist_rounded,
+          color: const Color(0xFF059669),
+          title:
+              'Việc nhà hôm nay: ${first.title}'
+              '${first.remindAt != null ? ' ${familyTimeLabel(first.remindAt)}' : ''}'
+              '${upcoming.length > 1 ? ' · +${upcoming.length - 1} việc' : ''}',
+          subtitle: appState.isFamilyParentAccount
+              ? 'Chạm để xem việc đã giao cho con'
+              : 'Chạm để xem việc bố mẹ giao cho bạn',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const FamilyTasksScreen()),
+          ),
+        ),
+      );
+    }
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final child in children) ...[const SizedBox(height: 8), child],
+      ],
+    );
+  }
+
+  Widget _familySummaryRow({
+    required Key key,
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: color.withValues(alpha: 0.09),
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              Icon(icon, size: 19, color: color),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: BumpStyle.ink,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: BumpStyle.inkSoft,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: BumpStyle.inkSoft,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -614,7 +757,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
     final remaining = appState.ghostRemaining;
     final label = ghost
         ? 'Đang ẩn vị trí${remaining != null ? ' · còn ${remaining.inHours > 0 ? '${remaining.inHours} giờ ${remaining.inMinutes % 60} phút' : '${remaining.inMinutes} phút'}' : ''}'
-        : 'Ghost mode: ẩn vị trí tạm thời';
+        : 'Tạm ẩn vị trí';
     return Material(
       color: ghost
           ? const Color(0xFF7C3AED).withValues(alpha: 0.14)
@@ -637,7 +780,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   const ListTile(
                     title: Text('Ẩn vị trí trong bao lâu?'),
                     subtitle: Text(
-                      'Bạn bè sẽ thấy bạn đang ẩn. SOS vẫn gửi bình thường.',
+                      'Người thân sẽ thấy bạn đang ẩn vị trí. SOS vẫn gửi bình thường.',
                     ),
                   ),
                   for (final d in const [
@@ -666,9 +809,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           child: Row(
             children: [
               Icon(
-                ghost
-                    ? Icons.visibility_off_rounded
-                    : Icons.visibility_rounded,
+                ghost ? Icons.visibility_off_rounded : Icons.visibility_rounded,
                 size: 18,
                 color: ghost ? const Color(0xFF7C3AED) : BumpStyle.inkSoft,
               ),
@@ -688,14 +829,14 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               Transform.scale(
                 scale: 0.82,
                 child: Switch.adaptive(
-                value: ghost,
-                onChanged: (_) async {
-                  if (ghost) {
-                    await appState.setGhostMode(null);
-                  } else {
-                    await appState.setGhostMode(const Duration(hours: 1));
-                  }
-                },
+                  value: ghost,
+                  onChanged: (_) async {
+                    if (ghost) {
+                      await appState.setGhostMode(null);
+                    } else {
+                      await appState.setGhostMode(const Duration(hours: 1));
+                    }
+                  },
                 ),
               ),
             ],
@@ -1142,7 +1283,9 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                     backgroundColor: member.avatarColor,
                     backgroundImage:
                         (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                        ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
+                        ? NetworkImage(
+                            BackendConfig.resolvePhotoUrl(member.photoUrl!),
+                          )
                         : null,
                     child:
                         (member.photoUrl != null && member.photoUrl!.isNotEmpty)

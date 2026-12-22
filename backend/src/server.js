@@ -7,18 +7,15 @@ import { createPostgresRepositories } from './repositories/index.js';
 import { createRealtimeHub } from './realtime/socket.js';
 import { createSecurityTelemetryService } from './services/securityTelemetryService.js';
 import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
+import { createFamilyWatchdogService } from './services/familyWatchdogService.js';
 import { createApp } from './app.js';
 
 const db = createPostgresDb();
 const repos = createPostgresRepositories(db);
-await repos.journeys.ensureSchema().catch((err) => {
-  console.warn('[SOS Backend] Failed to run startup journeys schema migration:', err?.message ?? err);
-});
-await repos.evidenceLedger.ensureSchema().catch((err) => {
-  console.warn('[SOS Backend] Failed to run startup evidence ledger schema migration:', err?.message ?? err);
-});
-await repos.communityRisks.ensureSchema().catch((err) => {
-  console.warn('[SOS Backend] Failed to run startup community risks schema migration:', err?.message ?? err);
+// Schema Gia đình V2 nạp từ backend/sql/schema.sql (bản chính thức);
+// server không tự migrate nữa, chỉ kiểm tra kết nối database lúc khởi động.
+await repos.users.ping().catch((err) => {
+  console.warn('[SOS Backend] PostgreSQL ping failed at startup:', err?.message ?? err);
 });
 
 const useTls =
@@ -50,7 +47,9 @@ const deadManWatchdog = createDeadManWatchdogService({
   telemetry: telemetryService,
 });
 deadManWatchdog.startWatchdog({ intervalMs: 15000 });
-const app = createApp({ repos, realtime, telemetryService, deadManWatchdog });
+const familyWatchdog = createFamilyWatchdogService({ repos, realtime });
+familyWatchdog.startWatchdog({ intervalMs: 30000 });
+const app = createApp({ repos, realtime, telemetryService, deadManWatchdog, familyWatchdog });
 
 server.on('request', app);
 

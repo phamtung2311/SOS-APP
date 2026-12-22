@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
+import { createFamilyAlert } from '../services/familyAlerts.js';
+
+const EXIT_ACTIONS = new Set(['exit', 'exit_distance', 'left', 'exit_zone']);
+const ENTER_ACTIONS = new Set(['enter', 'entered', 'enter_zone']);
+const ALERT_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 
 export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
   const router = Router();
@@ -23,7 +28,26 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
           httpError(400, 'BAD_REQUEST', 'encryptedEvent, fenceName, and action are required'),
         );
       }
+      const validActions = new Set([
+        'enter', 'exit', 'exit_distance', 'outside_too_long',
+        'left', 'exit_zone', 'entered', 'enter_zone',
+      ]);
+      if (!validActions.has(String(body.action))) {
+        return next(httpError(400, 'BAD_REQUEST', 'Invalid geofence action'));
+      }
+      const memberships = await repos.families.membershipsForUser(req.uid);
+      const ownMembership = memberships.find((m) => m.role === 'child') ?? memberships[0];
+      if (!ownMembership) {
+        return next(httpError(409, 'FAMILY_REQUIRED',
+          'Join or create a family before sending geofence events'));
+      }
+      if (body.guardianUid
+        && !(await repos.families.getMember(ownMembership.familyId, String(body.guardianUid).trim()))) {
+        return next(httpError(403, 'NOT_SAME_FAMILY',
+          'guardianUid is not a member of your family'));
+      }
       const event = await repos.geofenceEvents.create({
+        familyId: ownMembership.familyId,
         eventId: String(body.eventId ?? `geo_${crypto.randomUUID()}`).trim(),
         uid: req.uid,
         senderUid: req.uid,
@@ -92,7 +116,61 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
         }
       }
 
-      res.status(201).json({ event });
+      // Con ra/vào vùng an toàn -> cảnh báo gia đình cho phụ huynh.
+      // Chống spam: cùng con + vùng + loại trong 10 phút chỉ một cảnh báo,
+      // lần sau trả lại cảnh báo cũ với deduped=true, không phát realtime/FCM lại.
+      const familyAlerts = [];
+      const action = String(body.action);
+      const alertType = EXIT_ACTIONS.has(action)
+        ? 'safe_zone_exit'
+        : ENTER_ACTIONS.has(action)
+          ? 'safe_zone_enter'
+          : null;
+      if (alertType && repos.families?.membershipsForUser) {
+        const memberships = await repos.families.membershipsForUser(req.uid);
+        for (const m of memberships.filter((x) => x.role === 'child')) {
+          const zoneKey = event.zoneId || event.fenceName;
+          const dedupeKey = `${m.familyId}:${req.uid}:${alertType}:${zoneKey}`;
+          const recent = await repos.families.findRecentAlert({
+            dedupeKey,
+            sinceIso: new Date(Date.now() - ALERT_DEDUPE_WINDOW_MS).toISOString(),
+          });
+          if (recent) {
+            familyAlerts.push({ ...recent, deduped: true });
+            continue;
+          }
+          const members = await repos.families.listMembers(m.familyId);
+          const child = members.find((x) => x.uid === req.uid);
+          const childName = child?.displayName || event.senderName || 'Con';
+          const alert = await createFamilyAlert({
+            repos,
+            realtime,
+            fcmService,
+            familyId: m.familyId,
+            childUid: req.uid,
+            type: alertType,
+            title:
+              alertType === 'safe_zone_exit'
+                ? 'Con đã rời vùng an toàn'
+                : 'Con đã vào vùng an toàn',
+            body:
+              alertType === 'safe_zone_exit'
+                ? `${childName} đã rời khỏi vùng an toàn "${event.fenceName}".`
+                : `${childName} đã vào vùng an toàn "${event.fenceName}".`,
+            metadata: {
+              zoneId: event.zoneId ?? null,
+              fenceName: event.fenceName,
+              action,
+              eventId: event.eventId,
+            },
+            dedupeKey,
+            recipientUids: members.filter((x) => x.role === 'parent').map((x) => x.uid),
+          });
+          familyAlerts.push({ ...alert, deduped: false });
+        }
+      }
+
+      res.status(201).json({ event, familyAlerts });
     } catch (err) {
       next(err);
     }

@@ -11,7 +11,7 @@ const String kUid = 'IsJZEdvlR4Wp4dTXxEbd6Oeqcuy2';
 FamilyMemberItem _member({String? nickname}) => FamilyMemberItem(
       id: kUid,
       name: 'Phạm Nguyên Vũ',
-      relation: 'Bạn bè',
+      relation: 'Người thân',
       avatarColor: const Color(0xFF1E88E5),
       location: const LatLng(21.0, 105.0),
       nickname: nickname,
@@ -75,7 +75,7 @@ void main() {
     /// đầu tiên sau khi đã add thành viên, làm test sai kết quả.
     Future<AppState> newStateWithMember({
       String name = 'Phạm Nguyên Vũ',
-      String relation = 'Bạn bè',
+      String relation = 'Người thân',
     }) async {
       final state = AppState();
       for (var i = 0; i < 5; i++) {

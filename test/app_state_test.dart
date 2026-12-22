@@ -37,7 +37,7 @@ class _FakeMemoryStorage extends SecureStorageService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('AppState Pairing Code & SessionKeyMode Security Tests', () {
+  group('AppState Mã mời gia đình & SessionKeyMode Security Tests', () {
     late FakeBackendStore store;
     late FakeBackendApiClient apiA;
     late FakeBackendApiClient apiB;
@@ -107,7 +107,7 @@ void main() {
       expect(numVal >= 100000 && numVal <= 999999, isTrue);
       expect(appStateUserA.myPairingCode, equals(code));
 
-      final data = store.pairingCodes[code];
+      final data = store.familyInviteCodes[code];
       expect(data, isNotNull);
       expect(data!['code'], equals(code));
       expect(data['uid'], equals(uidA));
@@ -136,74 +136,101 @@ void main() {
       );
       expect(success, isTrue);
 
-      final foundInBob = appStateUserB.familyMembers
-          .any((m) => m.id == uidA || m.email == emailA);
+      final foundInBob = appStateUserB.familyMembers.any(
+        (m) => m.id == uidA || m.email == emailA,
+      );
       expect(foundInBob, isTrue);
 
-      final updated = store.pairingCodes[code]!;
+      final updated = store.familyInviteCodes[code]!;
       expect(updated['status'], equals('used'));
       expect(updated['usedByUid'], equals(uidB));
     });
 
-    test('4. connectWithPairingCode từ chối mã đã hết hạn (> 10 phút)', () async {
-      const expiredCode = '123456';
-      store.pairingCodes[expiredCode] = <String, dynamic>{
-        'code': expiredCode,
-        'uid': uidA,
-        'name': 'Alice Test',
-        'email': emailA,
-        'status': 'active',
-        'createdAt': DateTime.now().toIso8601String(),
-        'expiresAt': DateTime.now()
-            .subtract(const Duration(seconds: 10))
-            .toIso8601String(),
-      };
+    test(
+      '4. connectWithPairingCode từ chối mã đã hết hạn (> 10 phút)',
+      () async {
+        const expiredCode = '123456';
+        await appStateUserA.createFamily('Gia đình Alice');
+        store.familyInviteCodes[expiredCode] = <String, dynamic>{
+          'familyId': appStateUserA.myFamily!.id,
+          'role': 'child',
+          'code': expiredCode,
+          'uid': uidA,
+          'name': 'Alice Test',
+          'email': emailA,
+          'status': 'active',
+          'createdAt': DateTime.now().toIso8601String(),
+          'expiresAt': DateTime.now()
+              .subtract(const Duration(seconds: 10))
+              .toIso8601String(),
+        };
 
-      final initialCount = appStateUserB.familyMembers.length;
-      final success =
-          await appStateUserB.connectWithPairingCode(code: expiredCode);
+        final initialCount = appStateUserB.familyMembers.length;
+        final success = await appStateUserB.connectWithPairingCode(
+          code: expiredCode,
+        );
 
-      expect(success, isFalse);
-      expect(appStateUserB.familyMembers.length, equals(initialCount));
-    });
+        expect(success, isFalse);
+        expect(appStateUserB.familyMembers.length, equals(initialCount));
+      },
+    );
 
-    test('5. connectWithPairingCode từ chối mã thiếu trường expiresAt', () async {
-      const corruptCode = '654321';
-      store.pairingCodes[corruptCode] = <String, dynamic>{
-        'code': corruptCode,
-        'uid': uidA,
-        'name': 'Alice Test',
-        'email': emailA,
-        'status': 'active',
-      };
+    test(
+      '5. connectWithPairingCode từ chối mã thiếu trường expiresAt',
+      () async {
+        const corruptCode = '654321';
+        await appStateUserA.createFamily('Gia đình Alice');
+        store.familyInviteCodes[corruptCode] = <String, dynamic>{
+          'familyId': appStateUserA.myFamily!.id,
+          'role': 'child',
+          'code': corruptCode,
+          'uid': uidA,
+          'name': 'Alice Test',
+          'email': emailA,
+          'status': 'active',
+        };
 
-      final success =
-          await appStateUserB.connectWithPairingCode(code: corruptCode);
-      expect(success, isFalse);
-    });
+        final success = await appStateUserB.connectWithPairingCode(
+          code: corruptCode,
+        );
+        expect(success, isFalse);
+      },
+    );
 
-    test('6. connectWithPairingCode từ chối mã đã được sử dụng (status == used)', () async {
-      const usedCode = '777888';
-      store.pairingCodes[usedCode] = <String, dynamic>{
-        'code': usedCode,
-        'uid': uidA,
-        'name': 'Alice Test',
-        'email': emailA,
-        'status': 'used',
-        'expiresAt':
-            DateTime.now().add(const Duration(minutes: 5)).toIso8601String(),
-      };
+    test(
+      '6. connectWithPairingCode từ chối mã đã được sử dụng (status == used)',
+      () async {
+        const usedCode = '777888';
+        await appStateUserA.createFamily('Gia đình Alice');
+        store.familyInviteCodes[usedCode] = <String, dynamic>{
+          'familyId': appStateUserA.myFamily!.id,
+          'role': 'child',
+          'code': usedCode,
+          'uid': uidA,
+          'name': 'Alice Test',
+          'email': emailA,
+          'status': 'used',
+          'usedByUid': 'someone_else_uid_123456',
+          'expiresAt': DateTime.now()
+              .add(const Duration(minutes: 5))
+              .toIso8601String(),
+        };
 
-      final success =
-          await appStateUserB.connectWithPairingCode(code: usedCode);
-      expect(success, isFalse);
-    });
+        final success = await appStateUserB.connectWithPairingCode(
+          code: usedCode,
+        );
+        expect(success, isFalse);
+      },
+    );
 
-    test('7. connectWithPairingCode từ chối tự kết nối với chính mình (self-pairing)', () async {
-      final code = await appStateUserA.generatePairingCode();
-      final success = await appStateUserA.connectWithPairingCode(code: code);
-      expect(success, isFalse);
-    });
+    test(
+      '7. connectWithPairingCode từ chối tự vào gia đình của chính mình',
+      () async {
+        final code = await appStateUserA.generatePairingCode();
+        final success = await appStateUserA.connectWithPairingCode(code: code);
+        expect(success, isFalse);
+      },
+    );
 
     test('8. connectWithPairingCode từ chối mã sai độ dài', () async {
       expect(await appStateUserB.connectWithPairingCode(code: '123'), isFalse);
@@ -223,27 +250,30 @@ void main() {
       );
     });
 
-    test('10. SessionKeyMode: trả về e2eeX25519 khi có đủ cặp khóa ECDH', () async {
-      final keyPairAlice = await crypto.generateKeyPairX25519();
-      final privB64Alice = await crypto.exportPrivateKey(keyPairAlice);
-      final pubB64Alice = await crypto.exportPublicKey(keyPairAlice);
-      await fakeStorage.saveUserPrivateKey(uidA, privB64Alice);
-      await fakeStorage.saveUserPublicKey(uidA, pubB64Alice);
+    test(
+      '10. SessionKeyMode: trả về e2eeX25519 khi có đủ cặp khóa ECDH',
+      () async {
+        final keyPairAlice = await crypto.generateKeyPairX25519();
+        final privB64Alice = await crypto.exportPrivateKey(keyPairAlice);
+        final pubB64Alice = await crypto.exportPublicKey(keyPairAlice);
+        await fakeStorage.saveUserPrivateKey(uidA, privB64Alice);
+        await fakeStorage.saveUserPublicKey(uidA, pubB64Alice);
 
-      final keyPairBob = await crypto.generateKeyPairX25519();
-      final pubB64Bob = await crypto.exportPublicKey(keyPairBob);
-      store.users[uidB] = <String, dynamic>{
-        'uid': uidB,
-        'publicKey': pubB64Bob,
-        'email': emailB,
-      };
+        final keyPairBob = await crypto.generateKeyPairX25519();
+        final pubB64Bob = await crypto.exportPublicKey(keyPairBob);
+        store.users[uidB] = <String, dynamic>{
+          'uid': uidB,
+          'publicKey': pubB64Bob,
+          'email': emailB,
+        };
 
-      final resolved = await appStateUserA.resolveSosSessionKeyWithMode(
-        targetUid: uidB,
-      );
-      expect(resolved.mode, equals(SessionKeyMode.e2eeX25519));
-      expect(resolved.keyBytes.length, equals(32));
-    });
+        final resolved = await appStateUserA.resolveSosSessionKeyWithMode(
+          targetUid: uidB,
+        );
+        expect(resolved.mode, equals(SessionKeyMode.e2eeX25519));
+        expect(resolved.keyBytes.length, equals(32));
+      },
+    );
 
     test('11. startJourney và updateJourneyLocation không rò rỉ tọa độ plaintext lên Backend', () async {
       await appStateUserA.startJourney(

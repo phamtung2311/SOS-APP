@@ -7,12 +7,6 @@ import {
   SEVERITY_LEVELS,
 } from '../services/securityTelemetryService.js';
 import { verifyEvidenceChain } from '../services/evidenceLedgerService.js';
-import {
-  VALID_RISK_CATEGORIES,
-  VALID_RISK_FILTER_STATUSES,
-  VALID_RISK_REVIEW_STATUSES,
-  sanitizeRiskText,
-} from './communityRisks.js';
 
 export function createAdminSocRouter({ repos, realtime = null, telemetry = null }) {
   const router = Router();
@@ -273,93 +267,6 @@ export function createAdminSocRouter({ repos, realtime = null, telemetry = null 
   // ---------------------------------------------------------------------------
   // Task 4.1: Kiểm duyệt điểm rủi ro cộng đồng (Chống spam / Map Poisoning)
   // ---------------------------------------------------------------------------
-
-  router.get('/community-risks', async (req, res, next) => {
-    try {
-      const rawStatus = req.query.status
-        ? String(req.query.status).trim().toLowerCase()
-        : 'all';
-      if (!VALID_RISK_FILTER_STATUSES.has(rawStatus)) {
-        return next(httpError(400, 'BAD_REQUEST', `Invalid status filter: ${rawStatus}`));
-      }
-      const rawCategory = req.query.category
-        ? String(req.query.category).trim().toLowerCase()
-        : 'all';
-      if (rawCategory !== 'all' && !VALID_RISK_CATEGORIES.has(rawCategory)) {
-        return next(httpError(400, 'BAD_REQUEST', `Invalid category filter: ${rawCategory}`));
-      }
-      const limit = Number(req.query.limit ?? 200);
-      const reports = await repos.communityRisks.listForAdmin({
-        status: rawStatus === 'all' ? null : rawStatus,
-        category: rawCategory === 'all' ? null : rawCategory,
-        limit,
-      });
-      res.json({ reports });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  router.patch('/community-risks/:id/review', async (req, res, next) => {
-    try {
-      const id = String(req.params.id ?? '').trim();
-      if (!id) {
-        return next(httpError(400, 'BAD_REQUEST', 'Report id is required'));
-      }
-      const status = String(req.body?.status ?? '').trim().toLowerCase();
-      if (!VALID_RISK_REVIEW_STATUSES.has(status)) {
-        return next(
-          httpError(400, 'BAD_REQUEST', 'status must be approved, rejected, or revoked'),
-        );
-      }
-      const reviewNote = sanitizeRiskText(req.body?.reviewNote ?? '', 250) || null;
-
-      const updated = await repos.communityRisks.reviewReport({
-        id,
-        status,
-        reviewedBy: req.uid,
-        reviewNote,
-      });
-      if (!updated) {
-        return next(httpError(404, 'NOT_FOUND', 'Community risk report not found'));
-      }
-
-      if (status === 'approved' || status === 'revoked') {
-        realtime?.emitCommunityRiskUpdate?.({
-          action: status,
-          risk: {
-            id: updated.id,
-            category: updated.category,
-            severity: updated.severity,
-            title: updated.title,
-            description: updated.description,
-            lat: updated.lat,
-            lng: updated.lng,
-            radiusMeters: updated.radiusMeters,
-            expiresAt: updated.expiresAt,
-            createdAt: updated.createdAt,
-          },
-        });
-      }
-
-      await telemetry?.recordEvent?.({
-        uid: updated.reporterUid,
-        eventType: 'COMMUNITY_RISK_REVIEWED',
-        severity: 'LOW',
-        ipAddress: req.ip ?? null,
-        metadata: {
-          reportId: updated.id,
-          category: updated.category,
-          decision: status,
-          reviewedBy: req.uid,
-        },
-      });
-
-      res.json({ report: updated });
-    } catch (err) {
-      next(err);
-    }
-  });
 
   return router;
 }

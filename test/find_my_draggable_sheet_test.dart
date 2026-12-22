@@ -66,7 +66,7 @@ void main() {
       expect(find.byKey(findMyHandleKey), findsOneWidget);
 
       // Tiêu đề peek và số lượng thành viên
-      expect(find.text('Bạn bè của bạn'), findsOneWidget);
+      expect(find.text('Gia đình của bạn'), findsOneWidget);
       expect(find.text('1 người'), findsOneWidget);
       expect(find.text('Tất cả an toàn'), findsOneWidget);
 
@@ -589,7 +589,7 @@ void main() {
       // Khẳng định 0 lỗi RenderFlex overflow
       expect(tester.takeException(), isNull);
       expect(find.text('Đang theo dõi lộ trình'), findsOneWidget);
-      expect(find.text('Bạn bè của bạn'), findsOneWidget);
+      expect(find.text('Gia đình của bạn'), findsOneWidget);
 
       appState.dispose();
     });
@@ -670,7 +670,7 @@ void main() {
       expect(controller.size, closeTo(0.23, 0.01));
 
       // Kéo chậm (dừng chuột trước khi thả -> velocity = 0) từ 0.23 lên ~90px (< nửa quãng đường tới 0.54)
-      final headerFinder = find.text('Bạn bè của bạn');
+      final headerFinder = find.text('Gia đình của bạn');
       final gesture1 = await tester.startGesture(tester.getCenter(headerFinder));
       for (int i = 0; i < 6; i++) {
         await gesture1.moveBy(const Offset(0, -15));

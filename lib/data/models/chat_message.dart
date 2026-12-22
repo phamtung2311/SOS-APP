@@ -5,6 +5,7 @@ enum MessageType { text, image }
 
 /// Trạng thái gửi của tin nhắn trong khung chat.
 enum MessageStatus { sending, sent, delivered, read, failed }
+
 typedef ChatMessageStatus = MessageStatus;
 
 /// Một tin nhắn trong khung chat E2EE.
@@ -37,6 +38,8 @@ class ChatMessage {
     this.isEphemeral = false,
     this.ephemeralDuration,
     this.ephemeralUntil,
+    this.recipientKeys,
+    this.senderUid,
   });
 
   /// UUID định danh tin nhắn.
@@ -96,6 +99,13 @@ class ChatMessage {
   /// Thời điểm hết hạn chính xác mà sau đó tin nhắn phải bị xóa khỏi RAM & bộ nhớ.
   final DateTime? ephemeralUntil;
 
+  /// Khóa nội dung đã bọc cho từng thành viên nhóm gia đình (E2EE nhóm).
+  /// Chỉ chứa bản mã khóa, không chứa nội dung gốc.
+  final Map<String, dynamic>? recipientKeys;
+
+  /// UID thật của người gửi (để chọn khóa pairwise khi giải mã nhóm).
+  final String? senderUid;
+
   bool get isMine => senderId == 'me';
 
   /// Kiểm tra tin nhắn tự hủy đã quá hạn chưa.
@@ -124,12 +134,12 @@ class ChatMessage {
     dynamic deliveredAtTimestamp,
     dynamic readAtTimestamp,
   }) {
-    final effectiveSenderId =
-        (senderUid != null && senderUid.isNotEmpty) ? senderUid : senderId;
-    final effectivePhoto =
-        (senderPhotoUrl != null && senderPhotoUrl.isNotEmpty)
-            ? senderPhotoUrl
-            : this.senderPhotoUrl;
+    final effectiveSenderId = (senderUid != null && senderUid.isNotEmpty)
+        ? senderUid
+        : senderId;
+    final effectivePhoto = (senderPhotoUrl != null && senderPhotoUrl.isNotEmpty)
+        ? senderPhotoUrl
+        : this.senderPhotoUrl;
     final map = <String, dynamic>{
       'senderId': effectiveSenderId,
       'senderName': senderName,
@@ -162,6 +172,9 @@ class ChatMessage {
     if (readBy != null && readBy!.isNotEmpty) {
       map['readBy'] = readBy;
     }
+    if (recipientKeys != null && recipientKeys!.isNotEmpty) {
+      map['recipientKeys'] = recipientKeys;
+    }
     if (isEphemeral) {
       map['ephemeral'] = true;
       if (ephemeralDuration != null) {
@@ -181,12 +194,11 @@ class ChatMessage {
     String? senderEmail,
     String? senderPhotoUrl,
     dynamic createdAt,
-  }) =>
-      toFirestoreMap(
-        senderEmail: senderEmail,
-        senderPhotoUrl: senderPhotoUrl,
-        createdAt: createdAt,
-      );
+  }) => toFirestoreMap(
+    senderEmail: senderEmail,
+    senderPhotoUrl: senderPhotoUrl,
+    createdAt: createdAt,
+  );
 
   /// Khởi tạo [ChatMessage] từ Map đọc từ Cloud Firestore.
   factory ChatMessage.fromFirestoreMap(
@@ -198,7 +210,9 @@ class ChatMessage {
     Uint8List? decryptedImageBytes,
     bool isEncrypted = true,
   }) {
-    final senderEmail = (data['senderEmail'] as String? ?? '').toLowerCase().trim();
+    final senderEmail = (data['senderEmail'] as String? ?? '')
+        .toLowerCase()
+        .trim();
     final senderUid = (data['senderUid'] as String? ?? '').trim();
     final senderId = (data['senderId'] as String? ?? '').trim();
     final myNormalizedEmail = (currentEmail ?? '').toLowerCase().trim();
@@ -206,9 +220,14 @@ class ChatMessage {
     final bool isMine;
     if (senderEmail.isNotEmpty && myNormalizedEmail.isNotEmpty) {
       isMine = senderEmail == myNormalizedEmail;
-    } else if (senderUid.isNotEmpty && currentUid != null && currentUid.isNotEmpty) {
+    } else if (senderUid.isNotEmpty &&
+        currentUid != null &&
+        currentUid.isNotEmpty) {
       isMine = senderUid == currentUid;
-    } else if (senderId.isNotEmpty && senderId != 'me' && currentUid != null && currentUid.isNotEmpty) {
+    } else if (senderId.isNotEmpty &&
+        senderId != 'me' &&
+        currentUid != null &&
+        currentUid.isNotEmpty) {
       isMine = senderId == currentUid;
     } else {
       isMine = senderId == 'me';
@@ -275,7 +294,9 @@ class ChatMessage {
       senderId: isMine ? 'me' : 'other',
       senderName: isMine ? 'Tôi' : (data['senderName'] as String? ?? ''),
       timestamp: timestamp,
-      type: (data['type'] as String?) == 'image' ? MessageType.image : MessageType.text,
+      type: (data['type'] as String?) == 'image'
+          ? MessageType.image
+          : MessageType.text,
       plaintext: plaintext,
       ciphertextBase64: data['ciphertextBase64'] as String?,
       nonceBase64: data['nonceBase64'] as String?,
@@ -290,6 +311,10 @@ class ChatMessage {
       isEphemeral: isEphemeral,
       ephemeralDuration: ephemeralDuration,
       ephemeralUntil: ephemeralUntil,
+      recipientKeys: data['recipientKeys'] is Map
+          ? Map<String, dynamic>.from(data['recipientKeys'] as Map)
+          : null,
+      senderUid: senderUid.isEmpty ? null : senderUid,
     );
   }
 
@@ -317,6 +342,8 @@ class ChatMessage {
       isEphemeral: isEphemeral,
       ephemeralDuration: ephemeralDuration,
       ephemeralUntil: ephemeralUntil,
+      recipientKeys: recipientKeys,
+      senderUid: senderUid,
     );
   }
 
@@ -341,6 +368,8 @@ class ChatMessage {
     bool? isEphemeral,
     int? ephemeralDuration,
     DateTime? ephemeralUntil,
+    Map<String, dynamic>? recipientKeys,
+    String? senderUid,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -363,6 +392,8 @@ class ChatMessage {
       isEphemeral: isEphemeral ?? this.isEphemeral,
       ephemeralDuration: ephemeralDuration ?? this.ephemeralDuration,
       ephemeralUntil: ephemeralUntil ?? this.ephemeralUntil,
+      recipientKeys: recipientKeys ?? this.recipientKeys,
+      senderUid: senderUid ?? this.senderUid,
     );
   }
 }

@@ -42,7 +42,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: dock, matching: find.text('Danh bạ')),
+      find.descendant(of: dock, matching: find.text('Gia đình')),
       findsOneWidget,
     );
     expect(

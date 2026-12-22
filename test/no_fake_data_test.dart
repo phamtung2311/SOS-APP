@@ -32,7 +32,7 @@ void main() {
       // Thêm thành viên trực tiếp với status accepted cũng không được tự sinh tọa độ/pin
       appState.addFamilyMember(
         name: 'Đỗ Văn Tuấn',
-        relation: 'Bạn bè',
+        relation: 'Người thân',
         status: MemberConnectionStatus.accepted,
       );
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:sos_safe_family/core/backend_config.dart';
 
 import 'package:flutter/cupertino.dart';
@@ -17,10 +18,7 @@ import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart
 
 /// Màn hình Chi tiết thành viên, thiết kế theo phong cách tối giản.
 class MemberDetailScreen extends StatelessWidget {
-  const MemberDetailScreen({
-    super.key,
-    required this.member,
-  });
+  const MemberDetailScreen({super.key, required this.member});
 
   final FamilyMemberItem member;
 
@@ -181,7 +179,9 @@ class _CupertinoMemberHeader extends StatelessWidget {
                 foregroundColor: Colors.white,
                 backgroundImage:
                     (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                    ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
+                    ? NetworkImage(
+                        BackendConfig.resolvePhotoUrl(member.photoUrl!),
+                      )
                     : null,
                 onBackgroundImageError:
                     (member.photoUrl != null && member.photoUrl!.isNotEmpty)
@@ -377,7 +377,10 @@ class _OutsideSafeZoneAlertBanner extends StatelessWidget {
                     icon: const Icon(Icons.map_rounded, size: 15),
                     label: const Text(
                       'Xem vị trí & Bắt đầu đi',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFFDC2626),
@@ -824,17 +827,19 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
     'Chị',
     'Anh/Chị',
     'Em',
-    'Bạn bè',
     'Khác',
   ];
 
   static bool _isNonGuardianRelation(String rel) =>
-      rel == 'Bạn bè' || rel == 'Khác';
+      rel == 'Người thân' || rel == 'Khác';
 
   static bool _isChildRelation(String rel) =>
       rel == 'Con' || rel == 'Con trai' || rel == 'Con gái';
 
-  late String _relation = widget.member.relation.isNotEmpty
+  late String _relation =
+      (widget.member.relation.isNotEmpty &&
+          widget.member.relation != 'Bạn bè' &&
+          widget.member.relation != 'Bạn thân')
       ? widget.member.relation
       : 'Người thân';
   late String _syncedMemberRelation = _relation;
@@ -852,7 +857,12 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
     super.initState();
     final live =
         widget.appState.findMemberById(widget.member.id) ?? widget.member;
-    _relation = live.relation.isNotEmpty ? live.relation : 'Người thân';
+    _relation =
+        (live.relation.isNotEmpty &&
+            live.relation != 'Bạn bè' &&
+            live.relation != 'Bạn thân')
+        ? live.relation
+        : 'Người thân';
     _syncedMemberRelation = _relation;
     _isGuardian = live.isGuardian;
     _alertEnabled = live.alertEnabled;
@@ -1116,10 +1126,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
           : 'Đã hủy tư cách người giám hộ cho ${liveMember.displayName}.';
       _showInlineSuccess(msg);
       _showSafeSnackBar(
-        SnackBar(
-          content: Text(msg),
-          backgroundColor: const Color(0xFF2E7D32),
-        ),
+        SnackBar(content: Text(msg), backgroundColor: const Color(0xFF2E7D32)),
       );
     } catch (e) {
       if (!mounted) return;
@@ -1143,14 +1150,17 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
       builder: (context, _) {
         final liveMember =
             widget.appState.findMemberById(widget.member.id) ?? widget.member;
-        final liveRel = liveMember.relation.isNotEmpty
+        final liveRel =
+            (liveMember.relation.isNotEmpty &&
+                liveMember.relation != 'Bạn bè' &&
+                liveMember.relation != 'Bạn thân')
             ? liveMember.relation
             : 'Người thân';
         if (liveRel != _syncedMemberRelation) {
           _syncedMemberRelation = liveRel;
           _relation = liveRel;
         }
-        final isFriendMode = _isNonGuardianRelation(_relation);
+        final isRelativeMode = _isNonGuardianRelation(_relation);
         final myUid = widget.appState.currentUserUid;
         final memberZones = widget.appState.safeZonesForMember(liveMember.id);
         final zonesForMeByThisParent = widget.appState.guardianSafeZones
@@ -1213,7 +1223,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                   const SizedBox(height: 10),
 
                   // Nếu thành viên này ĐANG giám hộ tôi -> luôn hiển thị thẻ khóa rõ ràng
-                  // (kể cả khi chưa tạo vùng an toàn hay chọn quan hệ Bạn bè).
+                  // (kể cả khi chưa tạo vùng an toàn hay chọn quan hệ người thân).
                   // Người được giám hộ KHÔNG có nút hủy tư cách của Người giám hộ.
                   if (liveMember.isGuardedByMember) ...[
                     Container(
@@ -1309,8 +1319,8 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                   ],
 
                   // Nếu TÔI đang là người giám hộ (hoặc đã gửi yêu cầu) cho thành viên này,
-                  // luôn hiện khung quản lý & nút "Hủy tư cách người giám hộ" kể cả khi vừa đổi dropdown sang Bạn bè.
-                  if (isFriendMode &&
+                  // luôn hiện khung quản lý & nút "Hủy tư cách người giám hộ" kể cả khi vừa đổi dropdown sang Người thân.
+                  if (isRelativeMode &&
                       (liveMember.outgoingGuardianLocked ||
                           liveMember.outgoingGuardianStatus == 'pending')) ...[
                     Container(
@@ -1379,7 +1389,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                     ),
                   ],
 
-                  if (isFriendMode) ...[
+                  if (isRelativeMode) ...[
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(10),
@@ -1398,7 +1408,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                           SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Quan hệ Bạn bè không cần kiểm soát vùng an toàn. Đôi bên có thể bật/tắt quyền xem vị trí ở mục phía trên.',
+                              'Quan hệ người thân không cần kiểm soát vùng an toàn. Đôi bên có thể bật/tắt quyền xem vị trí ở mục phía trên.',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: Color(0xFF475569),
@@ -1518,7 +1528,8 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  onPressed: (_requestingGuardian ||
+                                  onPressed:
+                                      (_requestingGuardian ||
                                           liveMember.isGuardedByMember)
                                       ? null
                                       : () => _sendGuardianRequest(liveMember),

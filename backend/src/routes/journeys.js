@@ -75,7 +75,7 @@ export function createJourneysRouter({ repos, realtime }) {
           ? Boolean(found.authorized)
           : await repos.users.isCircleMember(journey.userId, req.uid);
       if (!allowed) {
-        return next(httpError(403, 'FORBIDDEN', 'Not in user family circle'));
+        return next(httpError(403, 'FORBIDDEN', 'Not in the same family'));
       }
       if (isExpired) {
         return next(httpError(410, 'JOURNEY_EXPIRED', 'Journey share code has expired'));
@@ -91,7 +91,7 @@ export function createJourneysRouter({ repos, realtime }) {
       const journey = await repos.journeys.getById(req.params.journeyId);
       if (!journey) return next(httpError(404, 'NOT_FOUND', 'Journey not found'));
       const allowed = await repos.users.isCircleMember(journey.userId, req.uid);
-      if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in user family circle'));
+      if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in the same family'));
       res.json({ journey });
     } catch (err) {
       next(err);
@@ -111,8 +111,16 @@ export function createJourneysRouter({ repos, realtime }) {
       const expiresAt = parseOptionalExpiresAt(body.expiresAt) ?? null;
       const recipientKeys = parseOptionalRecipientKeys(body.recipientKeys) ?? null;
 
+      const familyId = await repos.families.resolveFamilyId(
+        req.uid, body.familyId ? String(body.familyId).trim() : null,
+      );
+      if (!familyId) {
+        return next(httpError(409, 'FAMILY_REQUIRED',
+          'Create or join a family before sharing a journey'));
+      }
       const journey = await repos.journeys.create({
         journeyId: String(body.id ?? body.journeyId ?? crypto.randomUUID()).trim(),
+        familyId,
         userId: req.uid,
         destinationName,
         encryptedDestination,

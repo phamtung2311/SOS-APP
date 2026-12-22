@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/data/models/call_session.dart';
+import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/backend_api_client.dart';
@@ -171,7 +172,7 @@ class _CountingBackendApi extends FakeBackendApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
-    if (failPairingPost && path == '/api/pairing-codes') {
+    if (failPairingPost && path.contains('/invite-codes')) {
       throw const BackendApiException(500, 'Server error');
     }
     return super.post(path, body);
@@ -179,7 +180,7 @@ class _CountingBackendApi extends FakeBackendApiClient {
 
   @override
   Future<void> delete(String path) async {
-    if (failDeleteMembers && path.startsWith('/api/users/me/members/')) {
+    if (failDeleteMembers && path.contains('/members/')) {
       throw const BackendApiException(
         403,
         'Không thể ngắt kết nối với Phụ huynh đang giám hộ',
@@ -258,7 +259,11 @@ void main() {
       final apiC = store.clientFor(uid: uidC, email: 'c@example.com');
 
       final alice = AppState(
-        authService: AuthService(apiClient: apiA, cryptoService: crypto, secureStorage: sA),
+        authService: AuthService(
+          apiClient: apiA,
+          cryptoService: crypto,
+          secureStorage: sA,
+        ),
         cryptoService: crypto,
         apiClient: apiA,
         realtimeService: store.realtime,
@@ -266,7 +271,11 @@ void main() {
         sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
       );
       final bob = AppState(
-        authService: AuthService(apiClient: apiB, cryptoService: crypto, secureStorage: sB),
+        authService: AuthService(
+          apiClient: apiB,
+          cryptoService: crypto,
+          secureStorage: sB,
+        ),
         cryptoService: crypto,
         apiClient: apiB,
         realtimeService: store.realtime,
@@ -274,7 +283,11 @@ void main() {
         sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
       );
       final carol = AppState(
-        authService: AuthService(apiClient: apiC, cryptoService: crypto, secureStorage: sC),
+        authService: AuthService(
+          apiClient: apiC,
+          cryptoService: crypto,
+          secureStorage: sC,
+        ),
         cryptoService: crypto,
         apiClient: apiC,
         realtimeService: store.realtime,
@@ -282,14 +295,50 @@ void main() {
         sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
       );
 
-      await alice.signInWithTestAccount(uid: uidA, email: 'a@example.com', displayName: 'Alice');
-      await bob.signInWithTestAccount(uid: uidB, email: 'b@example.com', displayName: 'Bob');
-      await carol.signInWithTestAccount(uid: uidC, email: 'c@example.com', displayName: 'Carol');
+      await alice.signInWithTestAccount(
+        uid: uidA,
+        email: 'a@example.com',
+        displayName: 'Alice',
+      );
+      await bob.signInWithTestAccount(
+        uid: uidB,
+        email: 'b@example.com',
+        displayName: 'Bob',
+      );
+      await carol.signInWithTestAccount(
+        uid: uidC,
+        email: 'c@example.com',
+        displayName: 'Carol',
+      );
 
-      alice.addFamilyMember(name: 'Bob', relation: 'Bạn bè', uid: uidB, email: 'b@example.com', status: MemberConnectionStatus.accepted);
-      alice.addFamilyMember(name: 'Carol', relation: 'Bạn bè', uid: uidC, email: 'c@example.com', status: MemberConnectionStatus.accepted);
-      bob.addFamilyMember(name: 'Alice', relation: 'Bạn bè', uid: uidA, email: 'a@example.com', status: MemberConnectionStatus.accepted);
-      carol.addFamilyMember(name: 'Alice', relation: 'Bạn bè', uid: uidA, email: 'a@example.com', status: MemberConnectionStatus.accepted);
+      alice.addFamilyMember(
+        name: 'Bob',
+        relation: 'Người thân',
+        uid: uidB,
+        email: 'b@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
+      alice.addFamilyMember(
+        name: 'Carol',
+        relation: 'Người thân',
+        uid: uidC,
+        email: 'c@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
+      bob.addFamilyMember(
+        name: 'Alice',
+        relation: 'Người thân',
+        uid: uidA,
+        email: 'a@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
+      carol.addFamilyMember(
+        name: 'Alice',
+        relation: 'Người thân',
+        uid: uidA,
+        email: 'a@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
 
       bob.initLocationListeners();
       carol.initLocationListeners();
@@ -315,10 +364,17 @@ void main() {
       final store = FakeBackendStore();
       const uid = 'ChildThrottleUid123456789012';
       const parentUid = 'ParentThrottleUid12345678901';
-      final api = _CountingBackendApi(store: store, actingUid: uid, actingEmail: 'c@example.com');
+      final api = _CountingBackendApi(
+        store: store,
+        actingUid: uid,
+        actingEmail: 'c@example.com',
+      );
       var batteryReads = 0;
       final state = AppState(
-        authService: AuthService(apiClient: api, secureStorage: _MemorySecureStorage()),
+        authService: AuthService(
+          apiClient: api,
+          secureStorage: _MemorySecureStorage(),
+        ),
         apiClient: api,
         realtimeService: store.realtime,
         secureStorage: _MemorySecureStorage(),
@@ -328,8 +384,18 @@ void main() {
           return 73;
         },
       );
-      await state.signInWithTestAccount(uid: uid, email: 'c@example.com', displayName: 'Child');
-      state.addFamilyMember(name: 'Bố', relation: 'Bố', uid: parentUid, email: 'p@example.com', status: MemberConnectionStatus.accepted);
+      await state.signInWithTestAccount(
+        uid: uid,
+        email: 'c@example.com',
+        displayName: 'Child',
+      );
+      state.addFamilyMember(
+        name: 'Bố',
+        relation: 'Bố',
+        uid: parentUid,
+        email: 'p@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
       state.markMemberGuardedForTest(parentUid, guarded: true);
 
       // Tắt chia sẻ vị trí (force: true) -> gọi pause 1 lần
@@ -352,362 +418,475 @@ void main() {
       state.dispose();
     });
 
-    testWidgets('AuditLogScreen tapping geofence log with coordinates jumps to map', (tester) async {
-      final state = AppState(
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      state.addAuditLog(
-        '10:15 - Đã rời vùng an toàn "Nhà riêng"',
-        location: const LatLng(21.0333, 105.8555),
-        memberId: 'childUid123456789012345678',
-      );
+    testWidgets(
+      'AuditLogScreen tapping geofence log with coordinates jumps to map',
+      (tester) async {
+        final state = AppState(
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        state.addAuditLog(
+          '10:15 - Đã rời vùng an toàn "Nhà riêng"',
+          location: const LatLng(21.0333, 105.8555),
+          memberId: 'childUid123456789012345678',
+        );
 
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: MaterialApp(
-            home: Scaffold(
-              body: Builder(
-                builder: (context) => ElevatedButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const AuditLogScreen()),
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => ElevatedButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AuditLogScreen(),
+                      ),
+                    ),
+                    child: const Text('Mở nhật ký'),
                   ),
-                  child: const Text('Mở nhật ký'),
                 ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      await tester.tap(find.text('Mở nhật ký'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Mở nhật ký'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Xem bản đồ'), findsOneWidget);
-      await tester.tap(find.text('Xem bản đồ'));
-      await tester.pumpAndSettle();
+        expect(find.text('Xem bản đồ'), findsOneWidget);
+        await tester.tap(find.text('Xem bản đồ'));
+        await tester.pumpAndSettle();
 
-      expect(state.selectedNavIndex, 2);
-      expect(state.focusedLocation?.latitude, closeTo(21.0333, 1e-5));
-      expect(find.text('Mở nhật ký'), findsOneWidget);
-      state.dispose();
-    });
+        expect(state.selectedNavIndex, 2);
+        expect(state.focusedLocation?.latitude, closeTo(21.0333, 1e-5));
+        expect(find.text('Mở nhật ký'), findsOneWidget);
+        state.dispose();
+      },
+    );
   });
 
-  group('Part 3 — Zero-Knowledge Journey, Partner Sync & 6-digit Trip Share Code', () {
-    test('startJourney omits plaintext destinationName, syncs via journey:updated, and TripShare hashes code', () async {
-      final store = FakeBackendStore();
-      final crypto = CryptoService();
-      const uidA = 'AliceJourneyUid123456789012A';
-      const uidB = 'BobJourneyUid09876543210987B';
-      final sA = _MemorySecureStorage();
-      final sB = _MemorySecureStorage();
-      final apiA = store.clientFor(uid: uidA, email: 'ja@example.com');
-      final apiB = store.clientFor(uid: uidB, email: 'jb@example.com');
+  group(
+    'Part 3 — Zero-Knowledge Journey, Partner Sync & 6-digit Trip Share Code',
+    () {
+      test('startJourney omits plaintext destinationName, syncs via journey:updated, and TripShare hashes code', () async {
+        final store = FakeBackendStore();
+        final crypto = CryptoService();
+        const uidA = 'AliceJourneyUid123456789012A';
+        const uidB = 'BobJourneyUid09876543210987B';
+        final sA = _MemorySecureStorage();
+        final sB = _MemorySecureStorage();
+        final apiA = store.clientFor(uid: uidA, email: 'ja@example.com');
+        final apiB = store.clientFor(uid: uidB, email: 'jb@example.com');
 
-      final alice = AppState(
-        authService: AuthService(apiClient: apiA, cryptoService: crypto, secureStorage: sA),
-        cryptoService: crypto,
-        apiClient: apiA,
-        realtimeService: store.realtime,
-        secureStorage: sA,
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      final bob = AppState(
-        authService: AuthService(apiClient: apiB, cryptoService: crypto, secureStorage: sB),
-        cryptoService: crypto,
-        apiClient: apiB,
-        realtimeService: store.realtime,
-        secureStorage: sB,
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-
-      await alice.signInWithTestAccount(uid: uidA, email: 'ja@example.com', displayName: 'Alice');
-      await bob.signInWithTestAccount(uid: uidB, email: 'jb@example.com', displayName: 'Bob');
-      alice.addFamilyMember(name: 'Bob', relation: 'Bạn bè', uid: uidB, email: 'jb@example.com', status: MemberConnectionStatus.accepted);
-      bob.addFamilyMember(name: 'Alice', relation: 'Bạn bè', uid: uidA, email: 'ja@example.com', status: MemberConnectionStatus.accepted);
-      store.addBidirectionalCircle(uidA, uidB);
-
-      final (code, share) = await TripShareService(cryptoService: crypto).createTripShare();
-      final publishedShare = await alice.publishTripShare(
-        share: share,
-        destinationName: 'Trường Bách Khoa',
-        destLatitude: 21.0050,
-        destLongitude: 105.8430,
-      );
-
-      final journeyId = publishedShare.tripId!;
-      final rawRecord = store.journeys[journeyId]!;
-      expect(rawRecord.containsKey('destinationName'), isFalse);
-      expect(rawRecord['encryptedDestination'], isA<String>());
-      expect(rawRecord['shareCodeHash'], share.codeHash);
-      expect(rawRecord.values.join(' '), isNot(contains(code)));
-      expect(rawRecord.values.join(' '), isNot(contains('Trường Bách Khoa')));
-
-      // Bob nhận sự kiện journey:updated / tra cứu bằng mã 6 số
-      final found = await bob.lookupSharedJourneyByCode(code);
-      expect(found, isNotNull);
-      expect(found!.destinationName, 'Trường Bách Khoa');
-      expect(bob.circleJourneys, isNotEmpty);
-
-      // Alice đi lệch tuyến -> Bob nhận journey:updated status deviated
-      alice.updatePosition(_pos(21.0200, 105.8430));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await alice.updateJourneyLocation(_pos(21.0200, 105.8700));
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-
-      expect(bob.activePartnerJourney?.status, JourneyStatus.deviated);
-      expect(bob.auditLogs.any((l) => l.contains('lệch tuyến đường')), isTrue);
-
-      alice.dispose();
-      bob.dispose();
-    });
-
-    testWidgets('FindMyDraggableSheet Journey tab allows starting E2EE journey & showing partner JourneyTrackerSheet', (tester) async {
-      final store = FakeBackendStore();
-      const uid = 'JourneyTabUserUid12345678901';
-      final api = store.clientFor(uid: uid, email: 'jtab@example.com');
-      final storage = _MemorySecureStorage();
-      final state = AppState(
-        authService: AuthService(apiClient: api, secureStorage: storage),
-        apiClient: api,
-        realtimeService: store.realtime,
-        secureStorage: storage,
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      await state.signInWithTestAccount(uid: uid, email: 'jtab@example.com', displayName: 'Journey User');
-
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: MaterialApp(
-            home: Scaffold(
-              body: Stack(
-                children: [
-                  FindMyDraggableSheet(
-                    appState: state,
-                    initialChildSize: 0.86,
-                    myLocation: const LatLng(21.0285, 105.8542),
-                  ),
-                ],
-              ),
-            ),
+        final alice = AppState(
+          authService: AuthService(
+            apiClient: apiA,
+            cryptoService: crypto,
+            secureStorage: sA,
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(findMyTabJourneyKey));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(findMyStartJourneyButtonKey), findsOneWidget);
-      await tester.ensureVisible(find.byKey(findMyStartJourneyButtonKey));
-      await tester.tap(find.byKey(findMyStartJourneyButtonKey));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Bắt đầu'));
-      await tester.pumpAndSettle();
-
-      expect(state.isJourneyActive, isTrue);
-      expect(find.byKey(journeyTrackerSheetKey), findsOneWidget);
-
-      state.dispose();
-    });
-
-    testWidgets('Nhập mã 6 số -> Xem hành trình runs lookup after pop with zero _dependents.isEmpty crash', (tester) async {
-      final store = FakeBackendStore();
-      final crypto = CryptoService();
-      const uidA = 'AliceLookupDialogUid12345678';
-      const uidB = 'BobLookupDialogUid0987654321';
-      final sA = _MemorySecureStorage();
-      final sB = _MemorySecureStorage();
-      final apiA = store.clientFor(uid: uidA, email: 'la@example.com');
-      final apiB = store.clientFor(uid: uidB, email: 'lb@example.com');
-
-      final alice = AppState(
-        authService: AuthService(apiClient: apiA, cryptoService: crypto, secureStorage: sA),
-        cryptoService: crypto,
-        apiClient: apiA,
-        realtimeService: store.realtime,
-        secureStorage: sA,
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      final bob = AppState(
-        authService: AuthService(apiClient: apiB, cryptoService: crypto, secureStorage: sB),
-        cryptoService: crypto,
-        apiClient: apiB,
-        realtimeService: store.realtime,
-        secureStorage: sB,
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-
-      await alice.signInWithTestAccount(uid: uidA, email: 'la@example.com', displayName: 'Alice');
-      await bob.signInWithTestAccount(uid: uidB, email: 'lb@example.com', displayName: 'Bob');
-      alice.addFamilyMember(name: 'Bob', relation: 'Bạn bè', uid: uidB, email: 'lb@example.com', status: MemberConnectionStatus.accepted);
-      bob.addFamilyMember(name: 'Alice', relation: 'Bạn bè', uid: uidA, email: 'la@example.com', status: MemberConnectionStatus.accepted);
-      store.addBidirectionalCircle(uidA, uidB);
-
-      final (code, share) = await TripShareService(cryptoService: crypto).createTripShare();
-      await alice.publishTripShare(
-        share: share,
-        destinationName: 'Bệnh viện Bạch Mai',
-        destLatitude: 21.0020,
-        destLongitude: 105.8400,
-      );
-
-      await tester.pumpWidget(
-        AppScope(
-          state: bob,
-          child: MaterialApp(
-            home: Scaffold(
-              body: Stack(
-                children: [
-                  FindMyDraggableSheet(
-                    appState: bob,
-                    initialChildSize: 0.86,
-                    myLocation: const LatLng(21.0285, 105.8542),
-                  ),
-                ],
-              ),
-            ),
+          cryptoService: crypto,
+          apiClient: apiA,
+          realtimeService: store.realtime,
+          secureStorage: sA,
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        final bob = AppState(
+          authService: AuthService(
+            apiClient: apiB,
+            cryptoService: crypto,
+            secureStorage: sB,
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+          cryptoService: crypto,
+          apiClient: apiB,
+          realtimeService: store.realtime,
+          secureStorage: sB,
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
 
-      await tester.tap(find.byKey(findMyTabJourneyKey));
-      await tester.pumpAndSettle();
+        await alice.signInWithTestAccount(
+          uid: uidA,
+          email: 'ja@example.com',
+          displayName: 'Alice',
+        );
+        await bob.signInWithTestAccount(
+          uid: uidB,
+          email: 'jb@example.com',
+          displayName: 'Bob',
+        );
+        alice.addFamilyMember(
+          name: 'Bob',
+          relation: 'Người thân',
+          uid: uidB,
+          email: 'jb@example.com',
+          status: MemberConnectionStatus.accepted,
+        );
+        bob.addFamilyMember(
+          name: 'Alice',
+          relation: 'Người thân',
+          uid: uidA,
+          email: 'ja@example.com',
+          status: MemberConnectionStatus.accepted,
+        );
+        store.addBidirectionalCircle(uidA, uidB);
 
-      await tester.ensureVisible(find.byKey(findMyLookupTripCodeButtonKey));
-      await tester.tap(find.byKey(findMyLookupTripCodeButtonKey));
-      await tester.pumpAndSettle();
+        final (code, share) = await TripShareService(cryptoService: crypto)
+            .createTripShare();
+        final publishedShare = await alice.publishTripShare(
+          share: share,
+          destinationName: 'Trường Bách Khoa',
+          destLatitude: 21.0050,
+          destLongitude: 105.8430,
+        );
 
-      expect(find.text('Theo dõi bằng mã 6 số'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), code);
-      await tester.tap(find.text('Xem hành trình'));
-      // Pump across route exit transition & async lookup + focusLocation/notifyListeners
-      for (var i = 0; i < 12; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      await tester.pumpAndSettle();
+        final journeyId = publishedShare.tripId!;
+        final rawRecord = store.journeys[journeyId]!;
+        expect(rawRecord.containsKey('destinationName'), isFalse);
+        expect(rawRecord['encryptedDestination'], isA<String>());
+        expect(rawRecord['shareCodeHash'], share.codeHash);
+        expect(rawRecord.values.join(' '), isNot(contains(code)));
+        expect(rawRecord.values.join(' '), isNot(contains('Trường Bách Khoa')));
 
-      expect(tester.takeException(), isNull);
-      expect(bob.circleJourneys, isNotEmpty);
-      expect(bob.circleJourneys.first.destinationName, 'Bệnh viện Bạch Mai');
-      expect(bob.selectedNavIndex, 2);
-      expect(bob.focusedLocation, isNotNull);
+        // Bob nhận sự kiện journey:updated / tra cứu bằng mã 6 số
+        final found = await bob.lookupSharedJourneyByCode(code);
+        expect(found, isNotNull);
+        expect(found!.destinationName, 'Trường Bách Khoa');
+        expect(bob.circleJourneys, isNotEmpty);
 
-      alice.dispose();
-      bob.dispose();
-    });
+        // Alice đi lệch tuyến -> Bob nhận journey:updated status deviated
+        alice.updatePosition(_pos(21.0200, 105.8430));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await alice.updateJourneyLocation(_pos(21.0200, 105.8700));
+        await Future<void>.delayed(const Duration(milliseconds: 80));
 
-    test('remote E2EE journey decryption uses recipientKeys and rejects AEAD failure without (0,0) fallback', () async {
-      final store = FakeBackendStore();
-      final crypto = CryptoService();
-      const uidA = 'AliceDecJourneyUid1234567890';
-      const uidB = 'BobDecJourneyUid098765432109';
-      final sA = _MemorySecureStorage();
-      final sB = _MemorySecureStorage();
-      final apiA = store.clientFor(uid: uidA, email: 'da@example.com');
-      final apiB = store.clientFor(uid: uidB, email: 'db@example.com');
+        expect(bob.activePartnerJourney?.status, JourneyStatus.deviated);
+        expect(
+          bob.auditLogs.any((l) => l.contains('lệch tuyến đường')),
+          isTrue,
+        );
 
-      final alice = AppState(
-        authService: AuthService(apiClient: apiA, cryptoService: crypto, secureStorage: sA),
-        cryptoService: crypto,
-        apiClient: apiA,
-        realtimeService: store.realtime,
-        secureStorage: sA,
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      final bob = AppState(
-        authService: AuthService(apiClient: apiB, cryptoService: crypto, secureStorage: sB),
-        cryptoService: crypto,
-        apiClient: apiB,
-        realtimeService: store.realtime,
-        secureStorage: sB,
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-
-      await alice.signInWithTestAccount(uid: uidA, email: 'da@example.com', displayName: 'Alice');
-      await bob.signInWithTestAccount(uid: uidB, email: 'db@example.com', displayName: 'Bob');
-      alice.addFamilyMember(name: 'Bob', relation: 'Bạn bè', uid: uidB, email: 'db@example.com', status: MemberConnectionStatus.accepted);
-      bob.addFamilyMember(name: 'Alice', relation: 'Bạn bè', uid: uidA, email: 'da@example.com', status: MemberConnectionStatus.accepted);
-      store.addBidirectionalCircle(uidA, uidB);
-
-      alice.updatePosition(_pos(21.0285, 105.8542));
-      final session = await alice.startJourney(
-        destinationName: 'Sân bay Nội Bài',
-        destLatitude: 21.2212,
-        destLongitude: 105.8072,
-      );
-
-      await bob.syncCircleJourneys();
-      expect(bob.circleJourneys.length, 1);
-      final decoded = bob.circleJourneys.first;
-      expect(decoded.id, session.id);
-      expect(decoded.destinationName, 'Sân bay Nội Bài');
-      expect(decoded.destLatitude, closeTo(21.2212, 1e-5));
-      expect(decoded.destLongitude, closeTo(105.8072, 1e-5));
-      expect(decoded.waypoints, isNotEmpty);
-
-      // Bản ghi bị can thiệp AEAD (không có plaintext destLatitude/destLongitude) -> phải bị bỏ qua, không tạo (0.0, 0.0)
-      store.realtime.emit('journey:updated', <String, dynamic>{
-        'id': 'tampered-journey-1',
-        'userId': uidA,
-        'encryptedDestination': 'invalid_aead_payload_base64',
-        'status': 'active',
-        'recipientKeys': store.journeys[session.id]!['recipientKeys'],
+        alice.dispose();
+        bob.dispose();
       });
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(
-        bob.circleJourneys.any((j) => j.id == 'tampered-journey-1'),
-        isFalse,
-      );
-      expect(
-        bob.circleJourneys.any((j) => j.destLatitude == 0.0 && j.destLongitude == 0.0),
-        isFalse,
+
+      testWidgets(
+        'FindMyDraggableSheet Journey tab allows starting E2EE journey & showing partner JourneyTrackerSheet',
+        (tester) async {
+          final store = FakeBackendStore();
+          const uid = 'JourneyTabUserUid12345678901';
+          final api = store.clientFor(uid: uid, email: 'jtab@example.com');
+          final storage = _MemorySecureStorage();
+          final state = AppState(
+            authService: AuthService(apiClient: api, secureStorage: storage),
+            apiClient: api,
+            realtimeService: store.realtime,
+            secureStorage: storage,
+            sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+          );
+          await state.signInWithTestAccount(
+            uid: uid,
+            email: 'jtab@example.com',
+            displayName: 'Journey User',
+          );
+
+          await tester.pumpWidget(
+            AppScope(
+              state: state,
+              child: MaterialApp(
+                home: Scaffold(
+                  body: Stack(
+                    children: [
+                      FindMyDraggableSheet(
+                        appState: state,
+                        initialChildSize: 0.86,
+                        myLocation: const LatLng(21.0285, 105.8542),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(findMyTabJourneyKey));
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(findMyStartJourneyButtonKey), findsOneWidget);
+          await tester.ensureVisible(find.byKey(findMyStartJourneyButtonKey));
+          await tester.tap(find.byKey(findMyStartJourneyButtonKey));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Bắt đầu'));
+          await tester.pumpAndSettle();
+
+          expect(state.isJourneyActive, isTrue);
+          expect(find.byKey(journeyTrackerSheetKey), findsOneWidget);
+
+          state.dispose();
+        },
       );
 
-      alice.dispose();
-      bob.dispose();
-    });
-  });
+      testWidgets(
+        'Nhập mã 6 số -> Xem hành trình runs lookup after pop with zero _dependents.isEmpty crash',
+        (tester) async {
+          final store = FakeBackendStore();
+          final crypto = CryptoService();
+          const uidA = 'AliceLookupDialogUid12345678';
+          const uidB = 'BobLookupDialogUid0987654321';
+          final sA = _MemorySecureStorage();
+          final sB = _MemorySecureStorage();
+          final apiA = store.clientFor(uid: uidA, email: 'la@example.com');
+          final apiB = store.clientFor(uid: uidB, email: 'lb@example.com');
+
+          final alice = AppState(
+            authService: AuthService(
+              apiClient: apiA,
+              cryptoService: crypto,
+              secureStorage: sA,
+            ),
+            cryptoService: crypto,
+            apiClient: apiA,
+            realtimeService: store.realtime,
+            secureStorage: sA,
+            sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+          );
+          final bob = AppState(
+            authService: AuthService(
+              apiClient: apiB,
+              cryptoService: crypto,
+              secureStorage: sB,
+            ),
+            cryptoService: crypto,
+            apiClient: apiB,
+            realtimeService: store.realtime,
+            secureStorage: sB,
+            sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+          );
+
+          await alice.signInWithTestAccount(
+            uid: uidA,
+            email: 'la@example.com',
+            displayName: 'Alice',
+          );
+          await bob.signInWithTestAccount(
+            uid: uidB,
+            email: 'lb@example.com',
+            displayName: 'Bob',
+          );
+          alice.addFamilyMember(
+            name: 'Bob',
+            relation: 'Người thân',
+            uid: uidB,
+            email: 'lb@example.com',
+            status: MemberConnectionStatus.accepted,
+          );
+          bob.addFamilyMember(
+            name: 'Alice',
+            relation: 'Người thân',
+            uid: uidA,
+            email: 'la@example.com',
+            status: MemberConnectionStatus.accepted,
+          );
+          store.addBidirectionalCircle(uidA, uidB);
+
+          final (code, share) = await TripShareService(cryptoService: crypto)
+              .createTripShare();
+          await alice.publishTripShare(
+            share: share,
+            destinationName: 'Bệnh viện Bạch Mai',
+            destLatitude: 21.0020,
+            destLongitude: 105.8400,
+          );
+
+          await tester.pumpWidget(
+            AppScope(
+              state: bob,
+              child: MaterialApp(
+                home: Scaffold(
+                  body: Stack(
+                    children: [
+                      FindMyDraggableSheet(
+                        appState: bob,
+                        initialChildSize: 0.86,
+                        myLocation: const LatLng(21.0285, 105.8542),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(findMyTabJourneyKey));
+          await tester.pumpAndSettle();
+
+          await tester.ensureVisible(find.byKey(findMyLookupTripCodeButtonKey));
+          await tester.tap(find.byKey(findMyLookupTripCodeButtonKey));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Theo dõi bằng mã 6 số'), findsOneWidget);
+          await tester.enterText(find.byType(TextField), code);
+          await tester.tap(find.text('Xem hành trình'));
+          // Pump across route exit transition & async lookup + focusLocation/notifyListeners
+          for (var i = 0; i < 12; i++) {
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          expect(bob.circleJourneys, isNotEmpty);
+          expect(
+            bob.circleJourneys.first.destinationName,
+            'Bệnh viện Bạch Mai',
+          );
+          expect(bob.selectedNavIndex, 2);
+          expect(bob.focusedLocation, isNotNull);
+
+          alice.dispose();
+          bob.dispose();
+        },
+      );
+
+      test('remote E2EE journey decryption uses recipientKeys and rejects AEAD failure without (0,0) fallback', () async {
+        final store = FakeBackendStore();
+        final crypto = CryptoService();
+        const uidA = 'AliceDecJourneyUid1234567890';
+        const uidB = 'BobDecJourneyUid098765432109';
+        final sA = _MemorySecureStorage();
+        final sB = _MemorySecureStorage();
+        final apiA = store.clientFor(uid: uidA, email: 'da@example.com');
+        final apiB = store.clientFor(uid: uidB, email: 'db@example.com');
+
+        final alice = AppState(
+          authService: AuthService(
+            apiClient: apiA,
+            cryptoService: crypto,
+            secureStorage: sA,
+          ),
+          cryptoService: crypto,
+          apiClient: apiA,
+          realtimeService: store.realtime,
+          secureStorage: sA,
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        final bob = AppState(
+          authService: AuthService(
+            apiClient: apiB,
+            cryptoService: crypto,
+            secureStorage: sB,
+          ),
+          cryptoService: crypto,
+          apiClient: apiB,
+          realtimeService: store.realtime,
+          secureStorage: sB,
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+
+        await alice.signInWithTestAccount(
+          uid: uidA,
+          email: 'da@example.com',
+          displayName: 'Alice',
+        );
+        await bob.signInWithTestAccount(
+          uid: uidB,
+          email: 'db@example.com',
+          displayName: 'Bob',
+        );
+        alice.addFamilyMember(
+          name: 'Bob',
+          relation: 'Người thân',
+          uid: uidB,
+          email: 'db@example.com',
+          status: MemberConnectionStatus.accepted,
+        );
+        bob.addFamilyMember(
+          name: 'Alice',
+          relation: 'Người thân',
+          uid: uidA,
+          email: 'da@example.com',
+          status: MemberConnectionStatus.accepted,
+        );
+        store.addBidirectionalCircle(uidA, uidB);
+
+        alice.updatePosition(_pos(21.0285, 105.8542));
+        final session = await alice.startJourney(
+          destinationName: 'Sân bay Nội Bài',
+          destLatitude: 21.2212,
+          destLongitude: 105.8072,
+        );
+
+        await bob.syncCircleJourneys();
+        expect(bob.circleJourneys.length, 1);
+        final decoded = bob.circleJourneys.first;
+        expect(decoded.id, session.id);
+        expect(decoded.destinationName, 'Sân bay Nội Bài');
+        expect(decoded.destLatitude, closeTo(21.2212, 1e-5));
+        expect(decoded.destLongitude, closeTo(105.8072, 1e-5));
+        expect(decoded.waypoints, isNotEmpty);
+
+        // Bản ghi bị can thiệp AEAD (không có plaintext destLatitude/destLongitude) -> phải bị bỏ qua, không tạo (0.0, 0.0)
+        store.realtime.emit('journey:updated', <String, dynamic>{
+          'id': 'tampered-journey-1',
+          'userId': uidA,
+          'encryptedDestination': 'invalid_aead_payload_base64',
+          'status': 'active',
+          'recipientKeys': store.journeys[session.id]!['recipientKeys'],
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          bob.circleJourneys.any((j) => j.id == 'tampered-journey-1'),
+          isFalse,
+        );
+        expect(
+          bob.circleJourneys.any(
+            (j) => j.destLatitude == 0.0 && j.destLongitude == 0.0,
+          ),
+          isFalse,
+        );
+
+        alice.dispose();
+        bob.dispose();
+      });
+    },
+  );
 
   group('Part 4 — AiRiskBadge mounted on SafetyMapScreen', () {
-    testWidgets('SafetyMapScreen renders AiRiskBadge and opens _AiRiskDetailSheet on tap', (tester) async {
-      final state = AppState(
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      state.evaluateRisk(isMockGps: true);
+    testWidgets(
+      'SafetyMapScreen renders AiRiskBadge and opens _AiRiskDetailSheet on tap',
+      (tester) async {
+        final state = AppState(
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        state.evaluateRisk(isMockGps: true);
 
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: const MaterialApp(
-            home: SafetyMapScreen(),
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: const MaterialApp(home: SafetyMapScreen()),
           ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.byKey(aiRiskBadgeKey), findsOneWidget);
-      await tester.tap(find.byKey(aiRiskBadgeKey));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+        expect(find.byKey(aiRiskBadgeKey), findsOneWidget);
+        await tester.tap(find.byKey(aiRiskBadgeKey));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
 
-      expect(find.byKey(aiRiskDetailSheetKey), findsOneWidget);
-      expect(find.text('Phân tích Nguy cơ Khẩn cấp (AI)'), findsOneWidget);
+        expect(find.byKey(aiRiskDetailSheetKey), findsOneWidget);
+        expect(find.text('Phân tích Nguy cơ Khẩn cấp (AI)'), findsOneWidget);
 
-      await tester.tap(find.text('Đã hiểu'));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.byKey(aiRiskDetailSheetKey), findsNothing);
+        await tester.tap(find.text('Đã hiểu'));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.byKey(aiRiskDetailSheetKey), findsNothing);
 
-      state.dispose();
-    });
+        state.dispose();
+      },
+    );
   });
 
   group('Part 5 — MemberDetailScreen no premature pop & removeFamilyMember/pairing guard', () {
@@ -722,18 +901,37 @@ void main() {
         failDeleteMembers: true,
       );
       final state = AppState(
-        authService: AuthService(apiClient: api, secureStorage: _MemorySecureStorage()),
+        authService: AuthService(
+          apiClient: api,
+          secureStorage: _MemorySecureStorage(),
+        ),
         apiClient: api,
         realtimeService: store.realtime,
         secureStorage: _MemorySecureStorage(),
         sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
       );
-      await state.signInWithTestAccount(uid: uid, email: 'child@example.com', displayName: 'Child');
-      state.addFamilyMember(name: 'Mẹ', relation: 'Mẹ', uid: parentUid, email: 'm@example.com', status: MemberConnectionStatus.accepted);
+      await state.signInWithTestAccount(
+        uid: uid,
+        email: 'child@example.com',
+        displayName: 'Child',
+      );
+      state.addFamilyMember(
+        name: 'Mẹ',
+        relation: 'Mẹ',
+        uid: parentUid,
+        email: 'm@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
+      await state.createFamily('Gia đình');
+      await state.addMemberToFamily(
+        uid: parentUid,
+        role: 'parent',
+        relation: 'Mẹ',
+      );
 
       await expectLater(
         state.removeFamilyMember(parentUid),
-        throwsA(isA<BackendApiException>()),
+        throwsA(isA<StateError>()),
       );
       expect(state.familyMembers.any((m) => m.id == parentUid), isTrue);
 
@@ -748,143 +946,159 @@ void main() {
       state.dispose();
     });
 
-    test('generatePairingCode does not set myPairingCode when backend POST fails', () async {
-      final store = FakeBackendStore();
-      const uid = 'PairFailUid123456789012345678';
-      final api = _CountingBackendApi(
-        store: store,
-        actingUid: uid,
-        actingEmail: 'p@example.com',
-        failPairingPost: true,
-      );
-      final state = AppState(
-        authService: AuthService(apiClient: api, secureStorage: _MemorySecureStorage()),
-        apiClient: api,
-        realtimeService: store.realtime,
-        secureStorage: _MemorySecureStorage(),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      await state.signInWithTestAccount(uid: uid, email: 'p@example.com', displayName: 'User');
+    test(
+      'generatePairingCode does not set myPairingCode when backend POST fails',
+      () async {
+        final store = FakeBackendStore();
+        const uid = 'PairFailUid123456789012345678';
+        final api = _CountingBackendApi(
+          store: store,
+          actingUid: uid,
+          actingEmail: 'p@example.com',
+          failPairingPost: true,
+        );
+        final state = AppState(
+          authService: AuthService(
+            apiClient: api,
+            secureStorage: _MemorySecureStorage(),
+          ),
+          apiClient: api,
+          realtimeService: store.realtime,
+          secureStorage: _MemorySecureStorage(),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        await state.signInWithTestAccount(
+          uid: uid,
+          email: 'p@example.com',
+          displayName: 'User',
+        );
 
-      await expectLater(
-        state.generatePairingCode(),
-        throwsA(isA<BackendApiException>()),
-      );
-      expect(state.myPairingCode, isNull);
-      state.dispose();
-    });
+        await expectLater(
+          state.generatePairingCode(),
+          throwsA(isA<StateError>()),
+        );
+        expect(state.myPairingCode, isNull);
+        state.dispose();
+      },
+    );
 
-    testWidgets('MemberDetailScreen opens device details and disconnect dialog without premature pop', (tester) async {
-      final state = AppState(
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      const memberUid = 'PeerMemberDetailUid1234567890';
-      state.addFamilyMember(
-        name: 'Minh Anh',
-        relation: 'Em',
-        uid: memberUid,
-        email: 'ma@example.com',
-        status: MemberConnectionStatus.accepted,
-      );
-      final member = state.findMemberById(memberUid)!;
+    testWidgets(
+      'MemberDetailScreen opens device details and disconnect dialog without premature pop',
+      (tester) async {
+        final state = AppState(
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        const memberUid = 'PeerMemberDetailUid1234567890';
+        state.addFamilyMember(
+          name: 'Minh Anh',
+          relation: 'Em',
+          uid: memberUid,
+          email: 'ma@example.com',
+          status: MemberConnectionStatus.accepted,
+        );
+        final member = state.findMemberById(memberUid)!;
 
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: MaterialApp(
-            home: Scaffold(
-              body: Builder(
-                builder: (context) => ElevatedButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => MemberDetailScreen(member: member),
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => ElevatedButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => MemberDetailScreen(member: member),
+                      ),
                     ),
+                    child: const Text('Chi tiết'),
                   ),
-                  child: const Text('Chi tiết'),
                 ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      await tester.tap(find.text('Chi tiết'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Chi tiết'));
+        await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Thông tin thiết bị'));
-      await tester.tap(find.text('Thông tin thiết bị'));
-      await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Thông tin thiết bị'));
+        await tester.tap(find.text('Thông tin thiết bị'));
+        await tester.pumpAndSettle();
 
-      expect(find.byType(CupertinoAlertDialog), findsOneWidget);
-      await tester.tap(find.text('Đóng'));
-      await tester.pumpAndSettle();
+        expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+        await tester.tap(find.text('Đóng'));
+        await tester.pumpAndSettle();
 
-      // Vẫn đang ở MemberDetailScreen (không bị pop sớm)
-      expect(find.text('Thông tin thành viên'), findsOneWidget);
+        // Vẫn đang ở MemberDetailScreen (không bị pop sớm)
+        expect(find.text('Thông tin thành viên'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Ngắt kết nối bảo mật'));
-      await tester.tap(find.text('Ngắt kết nối bảo mật'));
-      await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Ngắt kết nối bảo mật'));
+        await tester.tap(find.text('Ngắt kết nối bảo mật'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Ngắt kết nối thành viên'), findsOneWidget);
-      await tester.tap(find.text('Xác nhận xóa'));
-      await tester.pumpAndSettle();
+        expect(find.text('Ngắt kết nối thành viên'), findsOneWidget);
+        await tester.tap(find.text('Xác nhận xóa'));
+        await tester.pumpAndSettle();
 
-      // Chỉ pop sau khi xóa thành công
-      expect(find.text('Thông tin thành viên'), findsNothing);
-      expect(find.text('Chi tiết'), findsOneWidget);
+        // Chỉ pop sau khi xóa thành công
+        expect(find.text('Thông tin thành viên'), findsNothing);
+        expect(find.text('Chi tiết'), findsOneWidget);
 
-      state.dispose();
-    });
+        state.dispose();
+      },
+    );
   });
 
   group('Part 6 — CallScreen receiver display, Semantics & active chat preview update', () {
-    testWidgets('CallScreen shows receiverName for outgoing call and Semantics on controls', (tester) async {
-      final semHandle = tester.ensureSemantics();
-      final state = AppState(
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      final session = CallSession(
-        callId: 'call-r2-test-1',
-        callerUid: 'callerUid123456789012345',
-        callerName: 'Tôi (Người gọi)',
-        receiverUid: 'receiverUid1234567890123',
-        receiverName: 'Mẹ Yêu',
-        createdAt: DateTime.now(),
-      );
+    testWidgets(
+      'CallScreen shows receiverName for outgoing call and Semantics on controls',
+      (tester) async {
+        final semHandle = tester.ensureSemantics();
+        final state = AppState(
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        final session = CallSession(
+          callId: 'call-r2-test-1',
+          callerUid: 'callerUid123456789012345',
+          callerName: 'Tôi (Người gọi)',
+          receiverUid: 'receiverUid1234567890123',
+          receiverName: 'Mẹ Yêu',
+          createdAt: DateTime.now(),
+        );
 
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: MaterialApp(
-            home: CallScreen(session: session, isIncoming: false),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(find.text('Mẹ Yêu'), findsOneWidget);
-      expect(find.text('Tôi (Người gọi)'), findsNothing);
-      expect(find.bySemanticsLabel('Kết thúc'), findsOneWidget);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: IncomingCallBanner(
-              session: session,
-              onAccept: () {},
-              onReject: () {},
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              home: CallScreen(session: session, isIncoming: false),
             ),
           ),
-        ),
-      );
-      await tester.pump();
-      expect(find.bySemanticsLabel('Nhận cuộc gọi'), findsOneWidget);
-      expect(find.bySemanticsLabel('Từ chối'), findsOneWidget);
+        );
+        await tester.pump();
 
-      semHandle.dispose();
-      state.dispose();
-    });
+        expect(find.text('Mẹ Yêu'), findsOneWidget);
+        expect(find.text('Tôi (Người gọi)'), findsNothing);
+        expect(find.bySemanticsLabel('Kết thúc'), findsOneWidget);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: IncomingCallBanner(
+                session: session,
+                onAccept: () {},
+                onReject: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.bySemanticsLabel('Nhận cuộc gọi'), findsOneWidget);
+        expect(find.bySemanticsLabel('Từ chối'), findsOneWidget);
+
+        semHandle.dispose();
+        state.dispose();
+      },
+    );
 
     test('chat preview updates with createdAt even while activeChatPeerUid is open', () async {
       final store = FakeBackendStore();
@@ -897,7 +1111,11 @@ void main() {
       final apiB = store.clientFor(uid: uidB, email: 'cb@example.com');
 
       final alice = AppState(
-        authService: AuthService(apiClient: apiA, cryptoService: crypto, secureStorage: sA),
+        authService: AuthService(
+          apiClient: apiA,
+          cryptoService: crypto,
+          secureStorage: sA,
+        ),
         cryptoService: crypto,
         apiClient: apiA,
         realtimeService: store.realtime,
@@ -905,7 +1123,11 @@ void main() {
         sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
       );
       final bob = AppState(
-        authService: AuthService(apiClient: apiB, cryptoService: crypto, secureStorage: sB),
+        authService: AuthService(
+          apiClient: apiB,
+          cryptoService: crypto,
+          secureStorage: sB,
+        ),
         cryptoService: crypto,
         apiClient: apiB,
         realtimeService: store.realtime,
@@ -913,16 +1135,44 @@ void main() {
         sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
       );
 
-      await alice.signInWithTestAccount(uid: uidA, email: 'ca@example.com', displayName: 'Alice');
-      await bob.signInWithTestAccount(uid: uidB, email: 'cb@example.com', displayName: 'Bob');
-      alice.addFamilyMember(name: 'Bob', relation: 'Bạn bè', uid: uidB, email: 'cb@example.com', status: MemberConnectionStatus.accepted);
-      bob.addFamilyMember(name: 'Alice', relation: 'Bạn bè', uid: uidA, email: 'ca@example.com', status: MemberConnectionStatus.accepted);
+      await alice.signInWithTestAccount(
+        uid: uidA,
+        email: 'ca@example.com',
+        displayName: 'Alice',
+      );
+      await bob.signInWithTestAccount(
+        uid: uidB,
+        email: 'cb@example.com',
+        displayName: 'Bob',
+      );
+      alice.addFamilyMember(
+        name: 'Bob',
+        relation: 'Người thân',
+        uid: uidB,
+        email: 'cb@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
+      bob.addFamilyMember(
+        name: 'Alice',
+        relation: 'Người thân',
+        uid: uidA,
+        email: 'ca@example.com',
+        status: MemberConnectionStatus.accepted,
+      );
 
       // Bob đang mở phòng chat với Alice
       bob.setActiveChatPeerUid(uidA);
 
-      final chatId = AppState.buildChatRoomId(myUid: uidA, peerUid: uidB, myEmail: 'ca@example.com', peerEmail: 'cb@example.com');
-      final key = await alice.resolveChatKeyForPeer(peerUid: uidB, chatId: chatId);
+      final chatId = AppState.buildChatRoomId(
+        myUid: uidA,
+        peerUid: uidB,
+        myEmail: 'ca@example.com',
+        peerEmail: 'cb@example.com',
+      );
+      final key = await alice.resolveChatKeyForPeer(
+        peerUid: uidB,
+        chatId: chatId,
+      );
       final enc = await crypto.encryptTextMessage('Đang về nhà rồi ạ', key);
       final sentAt = DateTime(2026, 12, 15, 14, 25);
 
@@ -956,223 +1206,256 @@ void main() {
   });
 
   group('Part 8 — SecurityScreen Biometric/PIN + KeyBackup + Profile Device Info + Gate', () {
-    testWidgets('SecurityScreen exposes Biometric/PIN + E2EE KeyBackup v2 and ProfileScreen shows real device info', (tester) async {
-      final storage = _MemorySecureStorage();
-      final state = AppState(
-        secureStorage: storage,
-        biometricService: BiometricService(secureStorage: storage),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      expect(state.sensitiveDataLockEnabled, isFalse);
+    testWidgets(
+      'SecurityScreen exposes Biometric/PIN + E2EE KeyBackup v2 and ProfileScreen shows real device info',
+      (tester) async {
+        final storage = _MemorySecureStorage();
+        final state = AppState(
+          secureStorage: storage,
+          biometricService: BiometricService(secureStorage: storage),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        expect(state.sensitiveDataLockEnabled, isFalse);
 
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: const MaterialApp(home: ProfileScreen()),
-        ),
-      );
-      await tester.pump();
-
-      expect(find.text('Thông tin thiết bị không khả dụng'), findsNothing);
-      expect(find.text('Thiết bị liên kết'), findsOneWidget);
-
-      await tester.tap(find.text('Bảo mật'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Khóa sinh trắc học & PIN 6 số'), findsOneWidget);
-      expect(find.text('Sao lưu khóa E2EE v2'), findsOneWidget);
-      expect(find.text('Khôi phục khóa E2EE từ mật mã'), findsOneWidget);
-
-      state.dispose();
-    });
-
-    testWidgets('SensitiveAccessGate locks CircleScreen, ChatListScreen & AuditLogScreen only when enabled and unlocks with PIN', (tester) async {
-      final storage = _MemorySecureStorage();
-      final state = AppState(
-        secureStorage: storage,
-        biometricService: BiometricService(secureStorage: storage),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      await state.biometricService.registerPin('123456');
-      await state.biometricService.lock();
-      state.setSensitiveDataLock(true);
-
-      for (final screen in const <Widget>[
-        CircleScreen(),
-        ChatListScreen(),
-        AuditLogScreen(),
-      ]) {
-        await state.biometricService.lock();
         await tester.pumpWidget(
           AppScope(
             state: state,
-            child: MaterialApp(home: screen),
+            child: const MaterialApp(home: ProfileScreen()),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Thông tin thiết bị không khả dụng'), findsNothing);
+        expect(find.text('Thiết bị liên kết'), findsOneWidget);
+
+        await tester.tap(find.text('Bảo mật'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Khóa sinh trắc học & PIN 6 số'), findsOneWidget);
+        expect(find.text('Sao lưu khóa E2EE v2'), findsOneWidget);
+        expect(find.text('Khôi phục khóa E2EE từ mật mã'), findsOneWidget);
+
+        state.dispose();
+      },
+    );
+
+    testWidgets(
+      'SensitiveAccessGate locks CircleScreen, ChatListScreen & AuditLogScreen only when enabled and unlocks with PIN',
+      (tester) async {
+        final storage = _MemorySecureStorage();
+        final state = AppState(
+          secureStorage: storage,
+          biometricService: BiometricService(secureStorage: storage),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        await state.biometricService.registerPin('123456');
+        await state.biometricService.lock();
+        state.setSensitiveDataLock(true);
+
+        for (final screen in const <Widget>[
+          CircleScreen(),
+          ChatListScreen(),
+          AuditLogScreen(),
+        ]) {
+          await state.biometricService.lock();
+          await tester.pumpWidget(
+            AppScope(
+              state: state,
+              child: MaterialApp(home: screen),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(sensitiveAccessGateLockKey), findsOneWidget);
+        }
+
+        // Nhập PIN 123456 để mở khóa
+        await tester.enterText(find.byKey(sensitivePinInputKey), '123456');
+        await tester.tap(find.byKey(sensitivePinUnlockButtonKey));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(sensitiveAccessGateLockKey), findsNothing);
+        expect(state.isSensitiveSessionUnlocked, isTrue);
+
+        state.dispose();
+      },
+    );
+
+    test(
+      'sensitiveDataLockEnabled persists across AppState re-instantiation',
+      () async {
+        final sharedStorage = _MemorySecureStorage();
+        final state1 = AppState(
+          secureStorage: sharedStorage,
+          biometricService: BiometricService(secureStorage: sharedStorage),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        await state1.loadSensitiveDataLockSetting();
+        expect(state1.sensitiveDataLockEnabled, isFalse);
+
+        await state1.setSensitiveDataLock(true);
+        expect(state1.sensitiveDataLockEnabled, isTrue);
+        state1.dispose();
+
+        final state2 = AppState(
+          secureStorage: sharedStorage,
+          biometricService: BiometricService(secureStorage: sharedStorage),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        await state2.loadSensitiveDataLockSetting();
+        expect(state2.sensitiveDataLockEnabled, isTrue);
+        state2.dispose();
+      },
+    );
+
+    testWidgets(
+      'ChatListScreen handles startVoiceCall errors gracefully with SnackBar',
+      (tester) async {
+        final store = FakeBackendStore();
+        const uid = 'CallerErrorUid12345678901234';
+        const peerUid = 'CalleeErrorUid09876543210987';
+        final failingApi = _FailingCallApi(
+          store: store,
+          actingUid: uid,
+          actingEmail: 'errcall@example.com',
+        );
+        final state = AppState(
+          authService: AuthService(
+            apiClient: failingApi,
+            secureStorage: _MemorySecureStorage(),
+          ),
+          apiClient: failingApi,
+          realtimeService: store.realtime,
+          secureStorage: _MemorySecureStorage(),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
+        await state.signInWithTestAccount(
+          uid: uid,
+          email: 'errcall@example.com',
+          displayName: 'Caller',
+        );
+        state.addFamilyMember(
+          name: 'Callee',
+          relation: 'Con',
+          uid: peerUid,
+          email: 'callee@example.com',
+          status: MemberConnectionStatus.accepted,
+        );
+        await state.createFamily('Gia đình mẫu');
+        await state.addMemberToFamily(uid: peerUid, role: 'child', relation: 'Con');
+
+        tester.view.physicalSize = const Size(800, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: const MaterialApp(home: ChatListScreen()),
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(sensitiveAccessGateLockKey), findsOneWidget);
-      }
 
-      // Nhập PIN 123456 để mở khóa
-      await tester.enterText(find.byKey(sensitivePinInputKey), '123456');
-      await tester.tap(find.byKey(sensitivePinUnlockButtonKey));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byKey(memberMenuButtonKey(peerUid)));
+        await tester.pumpAndSettle();
 
-      expect(find.byKey(sensitiveAccessGateLockKey), findsNothing);
-      expect(state.isSensitiveSessionUnlocked, isTrue);
+        await tester.tap(find.text('Gọi thoại bảo mật'));
+        await tester.pumpAndSettle();
 
-      state.dispose();
-    });
+        expect(tester.takeException(), isNull);
+        expect(
+          find.textContaining('Không thể thực hiện cuộc gọi:'),
+          findsOneWidget,
+        );
 
-    test('sensitiveDataLockEnabled persists across AppState re-instantiation', () async {
-      final sharedStorage = _MemorySecureStorage();
-      final state1 = AppState(
-        secureStorage: sharedStorage,
-        biometricService: BiometricService(secureStorage: sharedStorage),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      await state1.loadSensitiveDataLockSetting();
-      expect(state1.sensitiveDataLockEnabled, isFalse);
+        state.dispose();
+      },
+    );
 
-      await state1.setSensitiveDataLock(true);
-      expect(state1.sensitiveDataLockEnabled, isTrue);
-      state1.dispose();
+    testWidgets(
+      'SecurityScreen PIN setup dialog disposes controllers cleanly without crash',
+      (tester) async {
+        final storage = _MemorySecureStorage();
+        final state = AppState(
+          secureStorage: storage,
+          biometricService: BiometricService(secureStorage: storage),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+        );
 
-      final state2 = AppState(
-        secureStorage: sharedStorage,
-        biometricService: BiometricService(secureStorage: sharedStorage),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      await state2.loadSensitiveDataLockSetting();
-      expect(state2.sensitiveDataLockEnabled, isTrue);
-      state2.dispose();
-    });
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: const MaterialApp(home: SecurityScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-    testWidgets('ChatListScreen handles startVoiceCall errors gracefully with SnackBar', (tester) async {
-      final store = FakeBackendStore();
-      const uid = 'CallerErrorUid12345678901234';
-      const peerUid = 'CalleeErrorUid09876543210987';
-      final failingApi = _FailingCallApi(
-        store: store,
-        actingUid: uid,
-        actingEmail: 'errcall@example.com',
-      );
-      final state = AppState(
-        authService: AuthService(apiClient: failingApi, secureStorage: _MemorySecureStorage()),
-        apiClient: failingApi,
-        realtimeService: store.realtime,
-        secureStorage: _MemorySecureStorage(),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
-      await state.signInWithTestAccount(uid: uid, email: 'errcall@example.com', displayName: 'Caller');
-      state.addFamilyMember(
-        name: 'Callee',
-        relation: 'Bạn bè',
-        uid: peerUid,
-        email: 'callee@example.com',
-        status: MemberConnectionStatus.accepted,
-      );
+        await tester.tap(find.text('Thiết lập mã PIN 6 số'));
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: const MaterialApp(home: ChatListScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
+        final fields = find.byType(TextField);
+        expect(fields, findsNWidgets(2));
+        await tester.enterText(fields.at(0), '123456');
+        await tester.enterText(fields.at(1), '123456');
+        await tester.tap(find.text('Lưu mã PIN'));
 
-      await tester.tap(find.byKey(memberMenuButtonKey(peerUid)));
-      await tester.pumpAndSettle();
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Gọi thoại bảo mật'));
-      await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(await state.biometricService.hasRegisteredPin(), isTrue);
+        expect(find.textContaining('Đã lưu mã PIN 6 số'), findsOneWidget);
 
-      expect(tester.takeException(), isNull);
-      expect(find.textContaining('Không thể thực hiện cuộc gọi:'), findsOneWidget);
+        state.dispose();
+      },
+    );
 
-      state.dispose();
-    });
+    testWidgets(
+      'RadarSosFab does not reopen countdown while activateSos() is in-flight',
+      (tester) async {
+        final batteryCompleter = Completer<int?>();
+        final state = AppState(
+          secureStorage: _MemorySecureStorage(),
+          sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
+          batteryLevelReader: () => batteryCompleter.future,
+        );
 
-    testWidgets('SecurityScreen PIN setup dialog disposes controllers cleanly without crash', (tester) async {
-      final storage = _MemorySecureStorage();
-      final state = AppState(
-        secureStorage: storage,
-        biometricService: BiometricService(secureStorage: storage),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-      );
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: const MaterialApp(home: MainScreen()),
+          ),
+        );
+        await tester.pump();
 
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: const MaterialApp(home: SecurityScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
+        await tester.tap(find.byKey(sosFabButtonKey));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsOneWidget);
 
-      await tester.tap(find.text('Thiết lập mã PIN 6 số'));
-      await tester.pumpAndSettle();
+        // Chờ đếm ngược 3 giây hoàn tất -> vào _triggerSos() đang await batteryCompleter
+        for (var i = 0; i < 34; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsNothing);
 
-      final fields = find.byType(TextField);
-      expect(fields, findsNWidgets(2));
-      await tester.enterText(fields.at(0), '123456');
-      await tester.enterText(fields.at(1), '123456');
-      await tester.tap(find.text('Lưu mã PIN'));
+        // Trong lúc activateSos() chưa hoàn tất, chạm tiếp RadarSosFab không được mở lại countdown
+        await tester.tap(find.byKey(sosFabButtonKey));
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsNothing);
 
-      for (var i = 0; i < 10; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      await tester.pumpAndSettle();
+        batteryCompleter.complete(88);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(state.isSosActive, isTrue);
 
-      expect(tester.takeException(), isNull);
-      expect(await state.biometricService.hasRegisteredPin(), isTrue);
-      expect(find.textContaining('Đã lưu mã PIN 6 số'), findsOneWidget);
-
-      state.dispose();
-    });
-
-    testWidgets('RadarSosFab does not reopen countdown while activateSos() is in-flight', (tester) async {
-      final batteryCompleter = Completer<int?>();
-      final state = AppState(
-        secureStorage: _MemorySecureStorage(),
-        sosAudioService: SosAudioService(backend: _SilentAudioHardware()),
-        batteryLevelReader: () => batteryCompleter.future,
-      );
-
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: const MaterialApp(home: MainScreen()),
-        ),
-      );
-      await tester.pump();
-
-      await tester.tap(find.byKey(sosFabButtonKey));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsOneWidget);
-
-      // Chờ đếm ngược 3 giây hoàn tất -> vào _triggerSos() đang await batteryCompleter
-      for (var i = 0; i < 34; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsNothing);
-
-      // Trong lúc activateSos() chưa hoàn tất, chạm tiếp RadarSosFab không được mở lại countdown
-      await tester.tap(find.byKey(sosFabButtonKey));
-      for (var i = 0; i < 5; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'), findsNothing);
-
-      batteryCompleter.complete(88);
-      for (var i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(state.isSosActive, isTrue);
-
-      state.dispose();
-    });
+        state.dispose();
+      },
+    );
   });
 }
 

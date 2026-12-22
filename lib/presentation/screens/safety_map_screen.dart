@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:sos_safe_family/core/backend_config.dart';
 
 import 'package:flutter/cupertino.dart';
@@ -14,20 +15,21 @@ import 'package:sos_safe_family/data/models/ai_risk_assessment.dart';
 import 'package:sos_safe_family/data/models/direction_route.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
-import 'package:sos_safe_family/data/services/community_risk_service.dart';
 import 'package:sos_safe_family/data/services/directions_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/data/services/trip_share_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/dead_man_switch_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/ai_risk_badge.dart';
 import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
 import 'package:sos_safe_family/presentation/widgets/find_my_draggable_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/nickname_dialog.dart';
-import 'package:sos_safe_family/presentation/widgets/report_risk_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 
 class MapScreen extends StatefulWidget {
@@ -66,6 +68,7 @@ class _MapScreenState extends State<MapScreen> {
       appState.initSosListener();
       appState.initLocationListeners();
       _determinePosition();
+      appState.refreshFamilyData();
     });
   }
 
@@ -215,14 +218,14 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _openMemberChat(FamilyMemberItem member) {
+    // Cả nhà dùng chung một nhóm chat gia đình.
+    final appState = AppScope.read(context);
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => FamilyChatScreen(
-          memberName: member.displayName,
-          peerEmail: member.email,
-          memberId: member.id,
-          peerPhotoUrl: member.photoUrl,
+        builder: (_) => FamilyChatScreen.familyGroup(
+          familyId: appState.myFamily?.id,
+          familyName: appState.myFamily?.name,
         ),
       ),
     );
@@ -256,7 +259,9 @@ class _MapScreenState extends State<MapScreen> {
                   foregroundColor: Colors.white,
                   backgroundImage:
                       (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                      ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
+                      ? NetworkImage(
+                          BackendConfig.resolvePhotoUrl(member.photoUrl!),
+                        )
                       : null,
                   onBackgroundImageError:
                       (member.photoUrl != null && member.photoUrl!.isNotEmpty)
@@ -898,85 +903,24 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Color _riskSeverityColor(String severity) {
-    return switch (severity.toUpperCase()) {
-      'CRITICAL' => const Color(0xFFDC2626),
-      'HIGH' => const Color(0xFFEA580C),
-      'MEDIUM' => const Color(0xFFD97706),
-      _ => const Color(0xFF0284C7),
-    };
-  }
-
-  /// Cảnh báo rủi ro dọc tuyến đường tính toán 100% cục bộ trên thiết bị (Client-Side Geometry).
-  Widget _buildRouteHazardBanner(AppState appState) {
-    final route = appState.activeDirectionRoute;
-    if (route == null || route.points.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final warnings = CommunityRiskService.evaluateRouteHazards(
-      route.points,
-      appState.communityRiskService.approvedRisks,
-    );
-    if (warnings.isEmpty) return const SizedBox.shrink();
-
-    final summary = warnings
-        .take(2)
-        .map((w) => '${w.risk.categoryLabel} — ${w.distanceMeters.round()}m')
-        .join(', ');
-
-    return Positioned(
-      top: MediaQuery.of(context).padding.top + 68,
-      left: 16,
-      right: 16,
-      child: Material(
-        elevation: 6,
-        borderRadius: BorderRadius.circular(14),
-        color: const Color(0xFFFEF2F2),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFF87171), width: 1.4),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.warning_amber_rounded,
-                color: Color(0xFFDC2626),
-                size: 22,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Cảnh báo: Tuyến đường đi qua ${warnings.length} vùng rủi ro đã xác minh ($summary)',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF991B1B),
-                    height: 1.3,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final AppState appState = AppScope.read(context);
     return AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[
-        appState,
-        appState.communityRiskService,
-      ]),
+      animation: appState,
       builder: (context, _) => _buildScaffold(context, appState),
     );
   }
 
   Widget _buildScaffold(BuildContext context, AppState appState) {
+    // Banner cảnh báo gia đình cho phụ huynh (con ra khỏi vùng/mất tín hiệu).
+    final familyAlertBanner =
+        appState.lastFamilyAlertBanner ??
+        (appState.isFamilyParentAccount &&
+                appState.latestFamilyAlert != null &&
+                !appState.latestFamilyAlert!.isReadBy(appState.currentUserUid)
+            ? appState.latestFamilyAlert
+            : null);
     // 1. Focus Handling
     final focused = appState.focusedLocation;
     final focusedMemberId = appState.focusedMemberId;
@@ -1051,7 +995,7 @@ class _MapScreenState extends State<MapScreen> {
                 },
               ),
               children: [
-                // Nền bản đồ sáng sạch kiểu app bạn bè (CARTO Positron trên
+                // Nền bản đồ sáng sạch (CARTO Positron trên
                 // dữ liệu OpenStreetMap) để marker avatar nổi bật.
                 TileLayer(
                   urlTemplate: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
@@ -1092,19 +1036,6 @@ class _MapScreenState extends State<MapScreen> {
                             borderStrokeWidth: 2.5,
                           ),
                     ],
-                    // Task 4.1: Vòng bán kính điểm rủi ro cộng đồng đã được Mini-SOC kiểm duyệt
-                    if (appState.communityRiskService.isLayerVisible)
-                      for (final CommunityRiskPoint risk
-                          in appState.communityRiskService.approvedRisks)
-                        CircleMarker(
-                          point: risk.location,
-                          radius: risk.radiusMeters.toDouble(),
-                          useRadiusInMeter: true,
-                          color: _riskSeverityColor(risk.severity)
-                              .withValues(alpha: 0.18),
-                          borderColor: _riskSeverityColor(risk.severity),
-                          borderStrokeWidth: 2.0,
-                        ),
                   ],
                 ),
                 // Tuyến đường chia sẻ hành trình thời gian thực (bản thân & người thân)
@@ -1150,7 +1081,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ],
                   ),
-                // Tuyến đường chỉ đường tới bạn bè
+                // Tuyến đường chỉ đường tới người thân
                 if (appState.activeDirectionRoute != null &&
                     appState.activeDirectionRoute!.points.isNotEmpty)
                   PolylineLayer(
@@ -1168,63 +1099,6 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 MarkerLayer(
                   markers: [
-                    // Task 4.1: Marker điểm rủi ro cộng đồng đã duyệt (ẩn danh người báo cáo)
-                    if (appState.communityRiskService.isLayerVisible)
-                      ...appState.communityRiskService.approvedRisks.map((
-                        risk,
-                      ) {
-                        final color = _riskSeverityColor(risk.severity);
-                        return Marker(
-                          point: risk.location,
-                          width: 36,
-                          height: 36,
-                          child: GestureDetector(
-                            onTap: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.warning_amber_rounded,
-                                        color: Colors.amber,
-                                        size: 18,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          '${risk.categoryLabel} (${risk.severity}): ${risk.title} • Bán kính ${risk.radiusMeters}m',
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  duration: const Duration(seconds: 4),
-                                ),
-                              );
-                            },
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: color,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 2,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x33000000),
-                                    blurRadius: 6,
-                                  ),
-                                ],
-                              ),
-                              child: const Icon(
-                                Icons.warning_amber_rounded,
-                                color: Colors.white,
-                                size: 18,
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
                     // Chỉ hiển thị thành viên ĐÃ ĐƯỢC CHẤP THUẬN & có dữ liệu vị trí thực tế
                     // Nếu đang ở chế độ Isolated/Navigation (targetMemberId != null), chỉ hiện đúng người đó
                     ...appState.familyMembers
@@ -1268,13 +1142,13 @@ class _MapScreenState extends State<MapScreen> {
                             photoUrl: appState.userProfile?.photoUrl,
                             initial:
                                 (appState.userProfile?.displayName
-                                            .trim()
-                                            .isNotEmpty ??
-                                        false)
-                                    ? appState.userProfile!.displayName
-                                          .trim()[0]
-                                          .toUpperCase()
-                                    : null,
+                                        .trim()
+                                        .isNotEmpty ??
+                                    false)
+                                ? appState.userProfile!.displayName
+                                      .trim()[0]
+                                      .toUpperCase()
+                                : null,
                           ),
                         ),
                       ),
@@ -1373,8 +1247,8 @@ class _MapScreenState extends State<MapScreen> {
               ],
             ),
           ),
-          // Thanh trên kính mờ: chồng avatar bạn bè + trạng thái an toàn
-          // bên trái, thông báo và xem toàn bộ bạn bè bên phải.
+          // Thanh trên kính mờ: chồng avatar gia đình + trạng thái an toàn
+          // bên trái, thông báo và xem toàn bộ gia đình bên phải.
           if (appState.activeDirectionRoute == null)
             Positioned(
               top: 0,
@@ -1451,8 +1325,8 @@ class _MapScreenState extends State<MapScreen> {
                                         children: [
                                           Text(
                                             sharingMembers.isEmpty
-                                                ? 'Chưa có bạn bè'
-                                                : '${sharingMembers.length} bạn bè',
+                                                ? 'Chưa có người thân'
+                                                : '${sharingMembers.length} người thân',
                                             style: const TextStyle(
                                               fontSize: 12.5,
                                               fontWeight: FontWeight.w800,
@@ -1516,7 +1390,7 @@ class _MapScreenState extends State<MapScreen> {
                       _BumpGlassCircleButton(
                         key: const Key('fit_family_btn'),
                         icon: Icons.groups_rounded,
-                        tooltip: 'Xem toàn bộ bạn bè',
+                        tooltip: 'Xem toàn bộ gia đình',
                         onTap: () {
                           appState.exitIsolatedMapMode();
                           _fitAllFamilyMembers(appState);
@@ -1725,105 +1599,6 @@ class _MapScreenState extends State<MapScreen> {
                           color: AppColors.divider,
                         ),
                         Tooltip(
-                          message: 'Lớp điểm rủi ro cộng đồng',
-                          child: InkWell(
-                            key: const Key('community_risk_layer_btn'),
-                            onTap: () async {
-                              appState.communityRiskService
-                                  .toggleLayerVisibility();
-                              if (appState
-                                  .communityRiskService
-                                  .isLayerVisible) {
-                                final center =
-                                    _myLocation ??
-                                    const LatLng(21.0285, 105.8542);
-                                await appState.communityRiskService
-                                    .fetchApprovedRisksForViewport(
-                                      minLat: center.latitude - 0.04,
-                                      maxLat: center.latitude + 0.04,
-                                      minLng: center.longitude - 0.04,
-                                      maxLng: center.longitude + 0.04,
-                                    );
-                                if (mounted) setState(() {});
-                              }
-                            },
-                            child: Container(
-                              width: 42,
-                              height: 42,
-                              color:
-                                  appState.communityRiskService.isLayerVisible
-                                  ? const Color(0xFFFFF7ED)
-                                  : Colors.transparent,
-                              alignment: Alignment.center,
-                              child: Icon(
-                                Icons.warning_amber_rounded,
-                                size: 20,
-                                color:
-                                    appState.communityRiskService.isLayerVisible
-                                    ? const Color(0xFFEA580C)
-                                    : AppColors.iconNeutral,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          width: 42,
-                          height: 1,
-                          color: AppColors.divider,
-                        ),
-                        Tooltip(
-                          message: 'Báo cáo điểm rủi ro',
-                          child: InkWell(
-                            key: const Key('report_community_risk_btn'),
-                            onTap: () async {
-                              final targetLoc =
-                                  _myLocation ??
-                                  const LatLng(21.0285, 105.8542);
-                              final submitted = await showReportRiskSheet(
-                                context: context,
-                                communityRiskService:
-                                    appState.communityRiskService,
-                                initialLocation: targetLoc,
-                              );
-                              if (submitted != null && context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.check_circle_rounded,
-                                          color: Colors.white,
-                                          size: 18,
-                                        ),
-                                        SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            'Đã gửi báo cáo rủi ro chờ hệ thống kiểm duyệt an toàn.',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                            child: const SizedBox(
-                              width: 42,
-                              height: 42,
-                              child: Icon(
-                                Icons.add_location_alt_outlined,
-                                size: 20,
-                                color: AppColors.iconNeutral,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          width: 42,
-                          height: 1,
-                          color: AppColors.divider,
-                        ),
-                        Tooltip(
                           message: 'Hẹn giờ Check-in an toàn',
                           child: InkWell(
                             key: const Key('dead_man_switch_btn'),
@@ -1848,6 +1623,35 @@ class _MapScreenState extends State<MapScreen> {
                                 color: appState.deadManSwitchService.isArmed
                                     ? AppColors.danger
                                     : const Color(0xFF1E293B),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: 42,
+                          height: 1,
+                          color: AppColors.divider,
+                        ),
+                        Tooltip(
+                          message: 'Việc nhà',
+                          child: InkWell(
+                            key: const Key('family_tasks_btn'),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const FamilyTasksScreen(),
+                                ),
+                              );
+                            },
+                            child: const SizedBox(
+                              width: 42,
+                              height: 42,
+                              child: Center(
+                                child: Icon(
+                                  Icons.checklist_rounded,
+                                  size: 20,
+                                  color: Color(0xFF1E293B),
+                                ),
                               ),
                             ),
                           ),
@@ -1894,31 +1698,84 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
-          if (appState.lastBuzz != null)
+          if (familyAlertBanner != null)
             Positioned(
-              key: const ValueKey('buzz_banner'),
-              top: MediaQuery.paddingOf(context).top + 76,
+              key: const ValueKey('family_alert_banner'),
+              top: MediaQuery.paddingOf(context).top + 124,
               left: 14,
               right: 14,
               child: Material(
-                color: const Color(0xFFFFC531),
+                color: const Color(0xFFFEF2F2),
                 borderRadius: BorderRadius.circular(22),
                 elevation: 6,
                 child: ListTile(
-                  leading: const Icon(Icons.vibration_rounded),
+                  leading: const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Color(0xFFDC2626),
+                  ),
                   title: Text(
-                    '${appState.lastBuzz!['senderName'] ?? 'Bạn bè'} vừa buzz bạn!',
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                    familyAlertBanner.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF991B1B),
+                    ),
                   ),
                   subtitle: Text(
-                    (appState.lastBuzz!['message'] as String?)?.isNotEmpty ==
-                            true
-                        ? appState.lastBuzz!['message'] as String
-                        : 'Họ đang ở gần và gọi bạn chú ý',
+                    familyAlertBanner.body.isNotEmpty
+                        ? familyAlertBanner.body
+                        : familyAlertBanner.typeLabel,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   trailing: IconButton(
                     icon: const Icon(Icons.close_rounded),
-                    onPressed: appState.clearLastBuzz,
+                    onPressed: () {
+                      appState.clearFamilyAlertBanner();
+                      appState.markFamilyAlertRead(familyAlertBanner);
+                    },
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const FamilyAlertsScreen(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (appState.lastFamilyTaskNotice != null)
+            Positioned(
+              key: const ValueKey('family_task_notice_banner'),
+              top:
+                  MediaQuery.paddingOf(context).top +
+                  124 +
+                  (familyAlertBanner != null ? 88 : 0),
+              left: 14,
+              right: 14,
+              child: Material(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(22),
+                elevation: 6,
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.checklist_rounded,
+                    color: Color(0xFF059669),
+                  ),
+                  title: Text(
+                    appState.lastFamilyTaskNotice!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: appState.clearFamilyTaskNotice,
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const FamilyTasksScreen(),
+                    ),
                   ),
                 ),
               ),
@@ -1953,25 +1810,12 @@ class _MapScreenState extends State<MapScreen> {
                     onClose: () => setState(() => _selectedMemberId = null),
                     onDirection: () => _handleMemberDirection(member, appState),
                     onChat: () => _openMemberChat(member),
-                    onBuzz: () async {
-                      final err = await appState.sendBuzz(member);
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            err ??
-                                'Đã buzz ${member.displayName} — điện thoại họ sẽ rung lên',
-                          ),
-                        ),
-                      );
-                    },
                     onDetail: () => _showMemberBottomSheet(member),
                   );
                 },
               ),
             ),
           if (appState.activeDirectionRoute != null) ...[
-            _buildRouteHazardBanner(appState),
             _ActiveRouteHUD(
               appState: appState,
               route: appState.activeDirectionRoute!,
@@ -2009,19 +1853,7 @@ class _MapScreenState extends State<MapScreen> {
                 },
                 onMemberDirection: (member) =>
                     _handleMemberDirection(member, appState),
-                onMemberChat: (member) {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => FamilyChatScreen(
-                        memberName: member.displayName,
-                        peerEmail: member.email,
-                        memberId: member.id,
-                        peerPhotoUrl: member.photoUrl,
-                      ),
-                    ),
-                  );
-                },
+                onMemberChat: (member) => _openMemberChat(member),
                 onMemberCall: (member) async {
                   if (!AppState.isUidLike(member.id)) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -2559,7 +2391,9 @@ class _ActiveRouteHUD extends StatelessWidget {
                         radius: 16,
                         backgroundColor: member.avatarColor,
                         backgroundImage: member.photoUrl?.isNotEmpty == true
-                            ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
+                            ? NetworkImage(
+                                BackendConfig.resolvePhotoUrl(member.photoUrl!),
+                              )
                             : null,
                         child: member.photoUrl?.isNotEmpty == true
                             ? null
@@ -2755,7 +2589,9 @@ class SingleMemberMapCard extends StatelessWidget {
                     radius: 24,
                     backgroundColor: member.avatarColor,
                     backgroundImage: member.photoUrl?.isNotEmpty == true
-                        ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!))
+                        ? NetworkImage(
+                            BackendConfig.resolvePhotoUrl(member.photoUrl!),
+                          )
                         : null,
                     child: member.photoUrl?.isNotEmpty == true
                         ? null
@@ -2976,7 +2812,7 @@ class SingleMemberMapCard extends StatelessWidget {
   }
 }
 
-/// Nút tròn kính mờ nổi trên bản đồ (thông báo, xem toàn bộ bạn bè).
+/// Nút tròn kính mờ nổi trên bản đồ (thông báo, xem toàn bộ gia đình).
 class _BumpGlassCircleButton extends StatelessWidget {
   const _BumpGlassCircleButton({
     super.key,

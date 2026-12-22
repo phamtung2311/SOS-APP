@@ -33,8 +33,16 @@ export function createCallsRouter({ repos, realtime }) {
       if (!receiverUid || receiverUid === req.uid) {
         return next(httpError(400, 'BAD_REQUEST', 'Valid receiverUid is required'));
       }
+      const familyId = await repos.families.resolveSharedFamilyId(
+        req.uid, receiverUid, body.familyId ? String(body.familyId).trim() : null,
+      );
+      if (!familyId) {
+        return next(httpError(403, 'NOT_SAME_FAMILY',
+          'Calls are only allowed between members of the same family'));
+      }
       const call = await repos.calls.create({
         callId: String(body.callId ?? crypto.randomUUID()).trim(),
+        familyId,
         callerUid: req.uid,
         callerName: String(body.callerName ?? 'Người gọi'),
         callerPhotoUrl: body.callerPhotoUrl ?? null,

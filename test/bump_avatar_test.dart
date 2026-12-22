@@ -6,7 +6,7 @@ import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
 FamilyMemberItem _member({String? photoUrl}) => FamilyMemberItem(
   id: 'm1',
   name: 'Vũ',
-  relation: 'Bạn thân',
+  relation: 'Người thân',
   avatarColor: const Color(0xFF7C3AED),
   photoUrl: photoUrl,
 );

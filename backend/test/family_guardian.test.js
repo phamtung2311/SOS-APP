@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 
 const tokens = {
   alice: { uid: 'AliceUid00000000000001', email: 'alice@example.com' },
@@ -42,13 +43,12 @@ function setup() {
 
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
 
-test('relation and guardian settings update only circle members', async () => {
+test('relation and guardian settings update only family members', async () => {
   const { app, repos } = setup();
-  await repos.users.addCircleMember(tokens.alice.uid, tokens.bob.uid, {
-    bidirectional: true,
-    relation: 'Bạn bè',
-  });
-  // Alice changes Bob from Bạn bè -> Con => Bob's view of Alice must sync to Bố/Mẹ
+  await makeFamily(repos, tokens.alice.uid, [
+    { uid: tokens.bob.uid, role: 'child', relation: 'Anh/Chị/Em' },
+  ]);
+  // Alice (phụ huynh) đổi nhãn Bob -> Con; góc nhìn của Bob về Alice là Bố/Mẹ
   const res = await request(app)
     .patch(`/api/users/circle/${tokens.bob.uid}/relation`)
     .set(auth('alice'))
@@ -71,7 +71,7 @@ test('relation and guardian settings update only circle members', async () => {
 
 test('safe zones support multiple zones per target (Home, School), update, and delete', async () => {
   const { app, repos } = setup();
-  await repos.users.addCircleMember(tokens.alice.uid, tokens.bob.uid);
+  await makeFamily(repos, tokens.alice.uid, [tokens.bob.uid]);
   const home = await request(app).post('/api/geofences/zones').set(auth('alice')).send({
     targetUid: tokens.bob.uid, zoneName: 'Nhà', zoneType: 'home', radiusKm: 0.5,
     encryptedZone: 'cipher-home',
@@ -100,15 +100,17 @@ test('safe zones support multiple zones per target (Home, School), update, and d
   assert.equal(del.status, 200);
 });
 
-test('friends can block location sharing while guarded children cannot block parents', async () => {
+test('siblings can block location sharing while guarded children cannot block parents', async () => {
   const { app, repos } = setup();
   const friend = { uid: 'FriendUid0000000000003', email: 'friend@example.com' };
   tokens.friend = friend;
 
-  await repos.users.addCircleMember(tokens.alice.uid, tokens.bob.uid, { bidirectional: true, relation: 'Con' });
-  await repos.users.addCircleMember(tokens.bob.uid, friend.uid, { bidirectional: true, relation: 'Bạn bè' });
+  await makeFamily(repos, tokens.alice.uid, [
+    { uid: tokens.bob.uid, role: 'child', relation: 'Con' },
+    { uid: friend.uid, role: 'child', relation: 'Con' },
+  ]);
 
-  // Bob (friend) can hide location from Friend
+  // Bob can hide location from sibling Friend
   const blockFriend = await request(app)
     .patch(`/api/users/circle/${friend.uid}/privacy`)
     .set(auth('bob'))
@@ -140,7 +142,7 @@ test('friends can block location sharing while guarded children cannot block par
   const tryRemoveParent = await request(app)
     .delete(`/api/users/me/members/${tokens.alice.uid}`)
     .set(auth('bob'));
-  assert.equal(tryRemoveParent.status, 403);
+  assert.equal(tryRemoveParent.status, 410);
 
   // Bob turns off general location sharing with keepPosForGuardian: Friend sees null, Alice still sees pos
   await request(app)
@@ -159,94 +161,44 @@ test('friends can block location sharing while guarded children cannot block par
   assert.equal(bobForAlice.encryptedPos, 'cipher-bob-pos');
 });
 
-test('DELETE /api/users/me/members/:memberUid emits circle:member_removed and POST /me/members requires consent', async () => {
+test('Endpoint members V1 trả 410; xóa thành viên qua gia đình phát family:updated', async () => {
   const { app, repos, emitted } = setup();
   const eve = { uid: 'EveUid0000000000000003', email: 'eve@example.com' };
   tokens.eve = eve;
 
-  // Direct POST /api/users/me/members without accepted invitation/pairing code is rejected with 403
   const unconsented = await request(app)
     .post('/api/users/me/members')
     .set(auth('eve'))
     .send({ memberUid: tokens.alice.uid });
-  assert.equal(unconsented.status, 403);
-  assert.equal(unconsented.body.error, 'CONSENT_REQUIRED');
+  assert.equal(unconsented.status, 410);
+  assert.equal(unconsented.body.error, 'REMOVED_FAMILY_MODEL');
 
-  // Accepted invitation grants consent and allows idempotent sync
-  await repos.invitations.create({
-    id: 'inv-consent-1',
-    senderUid: tokens.alice.uid,
-    recipientUid: tokens.bob.uid,
-    toEmail: tokens.bob.email,
-    status: 'pending',
-  });
-  await repos.invitations.updateStatus('inv-consent-1', 'accepted', tokens.bob.uid);
+  const family = await makeFamily(repos, tokens.alice.uid, [tokens.bob.uid]);
 
-  const consentedAdd = await request(app)
-    .post('/api/users/me/members')
-    .set(auth('alice'))
-    .send({ memberUid: tokens.bob.uid });
-  assert.equal(consentedAdd.status, 200);
-  assert.ok(consentedAdd.body.members.includes(tokens.bob.uid));
-
-  // Unpair emits circle:member_removed to both users
-  const delRes = await request(app)
+  const delV1 = await request(app)
     .delete(`/api/users/me/members/${tokens.bob.uid}`)
+    .set(auth('alice'));
+  assert.equal(delV1.status, 410);
+
+  const delRes = await request(app)
+    .delete(`/api/families/${family.id}/members/${tokens.bob.uid}`)
     .set(auth('alice'));
   assert.equal(delRes.status, 200);
-
+  assert.equal(delRes.body.removedUid, tokens.bob.uid);
   assert.ok(
     emitted.some(
-      (e) =>
-        e.target === `user:${tokens.alice.uid}` &&
-        e.event === 'circle:member_removed' &&
-        e.payload.byUid === tokens.alice.uid &&
-        e.payload.memberUid === tokens.bob.uid,
-    ),
-  );
-  assert.ok(
-    emitted.some(
-      (e) =>
-        e.target === `user:${tokens.bob.uid}` &&
-        e.event === 'circle:member_removed' &&
-        e.payload.byUid === tokens.alice.uid &&
-        e.payload.memberUid === tokens.bob.uid,
+      (e) => e.target === `user:${tokens.bob.uid}` && e.event === 'family:updated',
     ),
   );
 
-  // After unpairing, prior consent is revoked so POST /api/users/me/members is rejected with 403 CONSENT_REQUIRED
-  const reAddAfterUnpair = await request(app)
-    .post('/api/users/me/members')
-    .set(auth('alice'))
-    .send({ memberUid: tokens.bob.uid });
-  assert.equal(reAddAfterUnpair.status, 403);
-  assert.equal(reAddAfterUnpair.body.error, 'CONSENT_REQUIRED');
-
-  // Same consent revocation for pairing-code-based circle membership
-  const future = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  await repos.pairingCodes.create({
-    code: '654321',
-    uid: tokens.alice.uid,
-    name: 'Alice',
-    email: tokens.alice.email,
-    expiresAt: future,
-  });
-  await repos.pairingCodes.redeem('654321', tokens.bob.uid, tokens.bob.email);
-
-  const unpairPairing = await request(app)
-    .delete(`/api/users/me/members/${tokens.bob.uid}`)
-    .set(auth('alice'));
-  assert.equal(unpairPairing.status, 200);
-
-  const reAddAfterPairingUnpair = await request(app)
-    .post('/api/users/me/members')
-    .set(auth('alice'))
-    .send({ memberUid: tokens.bob.uid });
-  assert.equal(reAddAfterPairingUnpair.status, 403);
-  assert.equal(reAddAfterPairingUnpair.body.error, 'CONSENT_REQUIRED');
+  // Người ngoài gia đình không xóa được thành viên.
+  const eveDel = await request(app)
+    .delete(`/api/families/${family.id}/members/${tokens.alice.uid}`)
+    .set(auth('eve'));
+  assert.equal(eveDel.status, 403);
 });
 
-test('POST /api/geofence-events does not emit geofence:event to non-member guardianUid', async () => {
+test('POST /api/geofence-events: người chưa vào gia đình bị 409, không phát cho guardianUid lạ', async () => {
   const { app, emitted } = setup();
   const eve = { uid: 'EveUid0000000000000003', email: 'eve@example.com' };
   tokens.eve = eve;
@@ -262,7 +214,8 @@ test('POST /api/geofence-events does not emit geofence:event to non-member guard
       encryptedEvent: 'CIPHER_GEO',
       guardianUid: tokens.bob.uid,
     });
-  assert.equal(res.status, 201);
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, 'FAMILY_REQUIRED');
 
   assert.ok(
     !emitted.some(
@@ -276,10 +229,9 @@ test('POST /api/geofence-events does not emit geofence:event to non-member guard
 
 test('guardian can revoke active or pending guardianship while guarded child gets 403 GUARDIAN_LOCKED', async () => {
   const { app, repos, emitted } = setup();
-  await repos.users.addCircleMember(tokens.alice.uid, tokens.bob.uid, {
-    bidirectional: true,
-    relation: 'Con',
-  });
+  await makeFamily(repos, tokens.alice.uid, [
+    { uid: tokens.bob.uid, role: 'child', relation: 'Con' },
+  ]);
 
   // 1. Alice (Parent) requests guardianship over Bob (Child), Bob accepts
   const reqRes = await request(app)
@@ -396,9 +348,10 @@ test('guardian can revoke active or pending guardianship while guarded child get
 
 test('safe zones persist maxOutsideMinutes and exit_distance dispatches FCM to guardian', async () => {
   const { app, repos, fcmSent } = setup();
-  await repos.users.addCircleMember(tokens.alice.uid, tokens.bob.uid, {
-    bidirectional: true,
-    relation: 'Con',
+  await makeFamily(repos, tokens.alice.uid, [
+    { uid: tokens.bob.uid, role: 'child', relation: 'Con' },
+  ]);
+  await repos.users.updateCircleMemberSettings(tokens.alice.uid, tokens.bob.uid, {
     isGuardian: true,
     alertEnabled: true,
   });

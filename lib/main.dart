@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:sos_safe_family/core/backend_config.dart';
+
 import 'dart:ui';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -23,7 +25,8 @@ import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
-import 'package:sos_safe_family/presentation/screens/contacts_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
 import 'package:sos_safe_family/presentation/screens/profile_screen.dart';
 import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
 export 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart'
@@ -478,7 +481,9 @@ class _MessengerBannerCard extends StatelessWidget {
                         (notification.senderPhotoUrl != null &&
                             notification.senderPhotoUrl!.isNotEmpty)
                         ? Image.network(
-                            BackendConfig.resolvePhotoUrl(notification.senderPhotoUrl!),
+                            BackendConfig.resolvePhotoUrl(
+                              notification.senderPhotoUrl!,
+                            ),
                             width: 46,
                             height: 46,
                             fit: BoxFit.cover,
@@ -652,7 +657,7 @@ class _MainScreenState extends State<MainScreen> {
 
   final List<Widget> _pages = const [
     ChatListScreen(),
-    CircleScreen(),
+    FamilyManagementScreen(),
     MapScreen(),
     ProfileScreen(),
   ];
@@ -821,6 +826,57 @@ class _MainScreenState extends State<MainScreen> {
                     ),
                   ),
                 ),
+
+              // Banner cảnh báo gia đình realtime khi đang ở tab khác.
+              if (_selectedIndex != 2 && appState.lastFamilyAlertBanner != null)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                      child: Material(
+                        color: const Color(0xFFFEF2F2),
+                        elevation: 4,
+                        borderRadius: BorderRadius.circular(14),
+                        child: ListTile(
+                          leading: const Icon(
+                            Icons.warning_amber_rounded,
+                            color: Color(0xFFDC2626),
+                          ),
+                          title: Text(
+                            appState.lastFamilyAlertBanner!.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF991B1B),
+                            ),
+                          ),
+                          subtitle: Text(
+                            appState.lastFamilyAlertBanner!.body,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: appState.clearFamilyAlertBanner,
+                          ),
+                          onTap: () {
+                            appState.clearFamilyAlertBanner();
+                            navigatorKey.currentState?.push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const FamilyAlertsScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               // Banner cảnh báo rời vùng an toàn toàn cục khi đang ở tab khác ngoài Bản đồ.
               if (_selectedIndex != 2 &&
                   !appState.isSosActive &&
@@ -936,8 +992,8 @@ class _MainScreenState extends State<MainScreen> {
                 ),
                 _buildNavItem(
                   index: 1,
-                  icon: Icons.contacts_outlined,
-                  activeIcon: Icons.contacts_rounded,
+                  icon: Icons.family_restroom_outlined,
+                  activeIcon: Icons.family_restroom_rounded,
                   label: AppConstants.navTabs[1],
                   appState: appState,
                 ),
@@ -1017,6 +1073,7 @@ class _MainScreenState extends State<MainScreen> {
       );
     } catch (e) {
       if (mounted) {
+        final needsFamily = appState.sosNeedsFamily;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
@@ -1027,12 +1084,27 @@ class _MainScreenState extends State<MainScreen> {
                   size: 18,
                 ),
                 const SizedBox(width: 8),
-                Expanded(child: Text('Lỗi gửi cảnh báo SOS lên máy chủ: $e')),
+                Expanded(
+                  child: Text(
+                    needsFamily
+                        ? 'Hãy tạo hoặc tham gia gia đình trước khi gửi SOS để người thân nhận được cảnh báo'
+                        : 'Lỗi gửi cảnh báo SOS lên máy chủ: $e',
+                  ),
+                ),
               ],
             ),
             backgroundColor: const Color(0xFFD32F2F),
+            action: needsFamily
+                ? SnackBarAction(
+                    label: 'Tạo gia đình',
+                    textColor: Colors.white,
+                    onPressed: () => appState.setSelectedNavIndex(1),
+                  )
+                : null,
+            duration: Duration(seconds: needsFamily ? 8 : 4),
           ),
         );
+        if (needsFamily) appState.setSelectedNavIndex(1);
       }
     } finally {
       _isTriggeringSos = false;

@@ -6,15 +6,18 @@ import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
 FamilyMemberItem _member({bool isGhost = false}) => FamilyMemberItem(
   id: 'm1',
   name: 'Vũ',
-  relation: 'Bạn thân',
+  relation: 'Con',
+  familyRole: 'child',
   avatarColor: const Color(0xFF7C3AED),
   isGhost: isGhost,
   isSharing: !isGhost,
 );
 
 void main() {
-  testWidgets('Thẻ thành viên có nút Buzz và bấm được', (tester) async {
-    var buzzed = false;
+  testWidgets('Thẻ thành viên có nút Nhắn tin nhóm và Chỉ đường', (
+    tester,
+  ) async {
+    var chatted = false;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -22,19 +25,20 @@ void main() {
             member: _member(),
             onClose: () {},
             onDirection: () {},
-            onChat: () {},
+            onChat: () => chatted = true,
             onDetail: () {},
-            onBuzz: () => buzzed = true,
           ),
         ),
       ),
     );
-    expect(find.text('Buzz'), findsOneWidget);
-    await tester.tap(find.text('Buzz'));
-    expect(buzzed, isTrue);
+    expect(find.text('Nhắn tin'), findsOneWidget);
+    expect(find.text('Chỉ đường'), findsOneWidget);
+    expect(find.text('Nhắc con'), findsNothing);
+    await tester.tap(find.text('Nhắn tin'));
+    expect(chatted, isTrue);
   });
 
-  testWidgets('Thành viên ghost hiện nhãn Đang ẩn trên thẻ và marker', (
+  testWidgets('Thành viên tạm ẩn vị trí hiện nhãn Đang ẩn trên thẻ và marker', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -49,7 +53,6 @@ void main() {
                 onDirection: () {},
                 onChat: () {},
                 onDetail: () {},
-                onBuzz: () {},
               ),
             ],
           ),
@@ -60,7 +63,9 @@ void main() {
     expect(find.text('Đang ẩn vị trí'), findsOneWidget);
   });
 
-  testWidgets('Ghim của mình khi ghost hiện Bạn · Đang ẩn', (tester) async {
+  testWidgets('Ghim của mình khi tạm ẩn vị trí hiện Bạn · Đang ẩn', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(body: BumpOwnMarker(initial: 'T', isGhost: true)),

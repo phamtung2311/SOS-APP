@@ -87,6 +87,10 @@ class LocationShareService {
     bool force = false,
     DateTime? now,
     Map<String, String>? recipientKeys,
+    String? familyId,
+    bool gpsEnabled = true,
+    String networkStatus = 'online',
+    String signalStatus = 'ok',
   }) async {
     final currentTime = now ?? DateTime.now();
     if (!force && !canPublish(currentTime)) {
@@ -103,6 +107,11 @@ class LocationShareService {
       final data = <String, dynamic>{
         'uid': uid,
         'isSharing': true,
+        // Heartbeat V2: backend dùng để watchdog mất/khôi phục tín hiệu.
+        'familyId': ?familyId,
+        'gpsEnabled': gpsEnabled,
+        'networkStatus': networkStatus,
+        'signalStatus': signalStatus,
         'encryptedPos': encryptedPos,
         'isMocked': isMocked,
         'battery': ?battery,
@@ -126,7 +135,7 @@ class LocationShareService {
 
   /// Đánh dấu tạm dừng chia sẻ vị trí lên MySQL Backend.
   /// Khi [keepPosForGuardian] = true, vẫn giữ `encryptedPos` để Phụ huynh giám hộ
-  /// xem được vị trí trong khi ẩn hoàn toàn với Bạn bè.
+  /// xem được vị trí trong khi ẩn hoàn toàn với người thân.
   Future<bool> pauseLocation({
     required String uid,
     String? senderEmail,
@@ -136,11 +145,19 @@ class LocationShareService {
     bool isMocked = false,
     int? battery,
     Map<String, String>? recipientKeys,
+    String? familyId,
+    bool gpsEnabled = true,
+    String networkStatus = 'online',
+    String signalStatus = 'paused',
   }) async {
     try {
       final data = <String, dynamic>{
         'uid': uid,
         'isSharing': false,
+        'familyId': ?familyId,
+        'gpsEnabled': gpsEnabled,
+        'networkStatus': networkStatus,
+        'signalStatus': signalStatus,
         'keepPosForGuardian': keepPosForGuardian,
         'encryptedPos': keepPosForGuardian ? encryptedPos : null,
         if (keepPosForGuardian) ...{'isMocked': isMocked, 'battery': ?battery},
@@ -223,6 +240,7 @@ class LocationShareService {
     String? senderEmail,
     String? sessionKeyId,
     String? guardianUid,
+    String? familyId,
     int cooldownMinutes = 5,
     DateTime? now,
   }) async {
@@ -264,6 +282,7 @@ class LocationShareService {
         if (sessionKeyId != null && sessionKeyId.isNotEmpty)
           'sessionKeyId': sessionKeyId,
         'guardianUid': guardianUid,
+        'familyId': ?familyId,
         'zoneId': zoneId,
       });
       _lastSafeZoneAlertByZone[zoneId] = currentTime;
@@ -287,6 +306,9 @@ class LocationShareService {
     required SecretKey key,
     String? sessionKeyId,
     Map<String, String>? recipientKeys,
+    String? guardianUid,
+    String? zoneId,
+    String? familyId,
   }) async {
     final encryptedEvent = await _crypto.encryptLocationPayload(
       lat: lat,
@@ -309,6 +331,9 @@ class LocationShareService {
           'sessionKeyId': sessionKeyId,
         if (recipientKeys != null && recipientKeys.isNotEmpty)
           'recipientKeys': recipientKeys,
+        'guardianUid': ?guardianUid,
+        'zoneId': ?zoneId,
+        'familyId': ?familyId,
       };
       await _apiClient.post('/api/geofence-events', data);
     } catch (e) {

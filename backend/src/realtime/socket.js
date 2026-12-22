@@ -262,9 +262,5 @@ export function createRealtimeHub({
       io.to(room).emit('journey:ended', guestPayload ?? { journeyId, status: 'ended' });
       io.in(room).socketsLeave(room);
     },
-    emitCommunityRiskUpdate(riskPayload) {
-      if (!io || !riskPayload) return;
-      io.to('community:risks').emit('community:risk_updated', riskPayload);
-    },
   };
 }

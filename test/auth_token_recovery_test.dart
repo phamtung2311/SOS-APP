@@ -125,7 +125,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'AppState tự động tải lại danh sách bạn bè khi idTokenChanges phát token sau lỗi 401 cold-boot',
+    'AppState tự động tải lại danh sách thành viên gia đình khi idTokenChanges phát token sau lỗi 401 cold-boot',
     () async {
       final store = FakeBackendStore();
       const myUid = '9KidBKsLnbZ1N8HOmYeG8ZwJPNl1';

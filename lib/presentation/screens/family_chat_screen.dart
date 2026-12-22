@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:math';
+
 import 'package:sos_safe_family/core/backend_config.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -20,7 +23,11 @@ import 'package:uuid/uuid.dart';
 /// Key của nút gọi điện thoại bảo mật trên AppBar (dùng cho test).
 const Key callButtonKey = Key('call_button');
 
-/// Màn hình nhắn tin bảo mật E2EE với một thành viên gia đình.
+/// Màn hình nhắn tin bảo mật E2EE của gia đình.
+///
+/// Backend V2: mỗi gia đình có một nhóm chat duy nhất. Mở từ một thành viên
+/// vẫn vào nhóm gia đình đó; khóa nội dung từng tin được bọc riêng cho từng
+/// thành viên (recipientKeys), máy chủ chỉ thấy ciphertext.
 class FamilyChatScreen extends StatefulWidget {
   const FamilyChatScreen({
     super.key,
@@ -28,16 +35,37 @@ class FamilyChatScreen extends StatefulWidget {
     this.peerEmail,
     this.memberId,
     this.peerPhotoUrl,
+    this.isGroup = false,
+    this.familyId,
+    this.familyName,
     this.profileWaitTimeout = const Duration(seconds: 15),
     this.apiClient,
     this.realtimeService,
     this.secureStorage,
   });
 
+  /// Nhóm chat gia đình (toàn bộ thành viên cùng một phòng).
+  const FamilyChatScreen.familyGroup({
+    super.key,
+    this.familyId,
+    this.familyName,
+    this.profileWaitTimeout = const Duration(seconds: 15),
+    this.apiClient,
+    this.realtimeService,
+    this.secureStorage,
+  }) : memberName = familyName ?? 'Nhóm gia đình',
+       peerEmail = null,
+       memberId = null,
+       peerPhotoUrl = null,
+       isGroup = true;
+
   final String memberName;
   final String? peerEmail;
   final String? memberId;
   final String? peerPhotoUrl;
+  final bool isGroup;
+  final String? familyId;
+  final String? familyName;
   final Duration profileWaitTimeout;
   final BackendApiClient? apiClient;
   final RealtimeSocketService? realtimeService;
@@ -81,6 +109,14 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
   String? _myPhotoUrl;
   String _resolvedPeerUid = '';
   bool _isDemoFallbackRoom = false;
+  bool _isFamilyGroupChat = false;
+  List<String> _groupMemberUids = const [];
+  String? _groupFamilyName;
+
+  bool get _groupMode => widget.isGroup || _isFamilyGroupChat;
+  String get _titleName => _groupMode
+      ? (_groupFamilyName ?? widget.familyName ?? 'Nhóm gia đình')
+      : _peerTitleName;
 
   String _peerNickname = '';
   String _peerOriginalName = '';
@@ -106,7 +142,9 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       if (mounted) {
         try {
           _observedAppState = AppScope.read(context);
-          final peerId = widget.memberId ?? _resolvedPeerUid;
+          final peerId = widget.isGroup
+              ? AppState.familyGroupPreviewKey
+              : (widget.memberId ?? _resolvedPeerUid);
           _observedAppState?.setActiveChatPeerUid(peerId);
           _observedAppState?.markChatAsRead(peerId);
         } catch (_) {}
@@ -128,6 +166,8 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     try {
       if (_observedAppState != null &&
           (_observedAppState!.activeChatPeerUid == widget.memberId ||
+              _observedAppState!.activeChatPeerUid ==
+                  AppState.familyGroupPreviewKey ||
               _observedAppState!.activeChatPeerUid == _resolvedPeerUid)) {
         _observedAppState!.setActiveChatPeerUid(null);
       }
@@ -319,6 +359,62 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       _isDemoFallbackRoom = true;
     }
 
+    // 0. Backend V2: lấy nhóm chat thật của gia đình (idempotent).
+    final appState = _observedAppState;
+    final familyId = widget.familyId ?? appState?.myFamily?.id;
+    if (api != null && (familyId != null || widget.isGroup)) {
+      try {
+        if (appState != null && appState.myFamily == null) {
+          await appState.refreshFamilyData();
+        }
+        final effectiveFamilyId = widget.familyId ?? appState?.myFamily?.id;
+        if (effectiveFamilyId != null) {
+          final resp = await api.ensureFamilyChat(familyId: effectiveFamilyId);
+          final chat = resp['chat'] is Map
+              ? Map<String, dynamic>.from(resp['chat'] as Map)
+              : resp;
+          final chatId = (chat['chatId'] ?? chat['id'])?.toString();
+          if (chatId != null && chatId.isNotEmpty) {
+            _chatId = chatId;
+            _isDemoFallbackRoom = false;
+            _isFamilyGroupChat = true;
+            final members = chat['members'];
+            _groupMemberUids = members is List
+                ? members.map((e) => e.toString()).toList()
+                : (appState?.myFamily?.members.map((m) => m.uid).toList() ??
+                      const []);
+            _groupFamilyName = widget.familyName ?? appState?.myFamily?.name;
+            _peerDisplayName = _groupFamilyName ?? 'Nhóm gia đình';
+          }
+        }
+      } catch (e) {
+        debugPrint('[FamilyChatScreen] ensureFamilyChat skipped: $e');
+      }
+    } else if (api != null &&
+        _resolvedPeerUid.isNotEmpty &&
+        AppState.isUidLike(_resolvedPeerUid)) {
+      // Mở từ một thành viên: backend trả nhóm gia đình chung nếu cùng nhà.
+      try {
+        final resp = await api.ensureFamilyChat(peerUid: _resolvedPeerUid);
+        final chat = resp['chat'] is Map
+            ? Map<String, dynamic>.from(resp['chat'] as Map)
+            : resp;
+        final chatId = (chat['chatId'] ?? chat['id'])?.toString();
+        final members = chat['members'];
+        if (chatId != null && chatId.isNotEmpty && members is List) {
+          _chatId = chatId;
+          _isDemoFallbackRoom = false;
+          _groupMemberUids = members.map((e) => e.toString()).toList();
+          if (_groupMemberUids.length > 2 || chat['familyId'] != null) {
+            _isFamilyGroupChat = true;
+            _groupFamilyName = widget.familyName ?? appState?.myFamily?.name;
+          }
+        }
+      } catch (e) {
+        debugPrint('[FamilyChatScreen] ensure chat by peer skipped: $e');
+      }
+    }
+
     // 1. Thử truy vấn Public Key của peer từ MySQL Backend
     String? peerPublicKeyB64;
     if (api != null) {
@@ -417,6 +513,20 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       }
     }
 
+    if (_groupMode && appState != null) {
+      // Nhóm không dùng một khóa pairwise duy nhất: mỗi tin có khóa nội
+      // dung riêng bọc cho từng thành viên. Khóa tự bọc chỉ để mở lịch sử
+      // của chính mình và làm cổng fail-closed khi thiếu khóa riêng.
+      try {
+        keyBytes = await appState.familyChatSelfWrapKey();
+        isE2eeSuccess = true;
+      } catch (e) {
+        debugPrint('[FamilyChatScreen] Thiếu khóa riêng cho nhóm: $e');
+        keyBytes = null;
+        isE2eeSuccess = false;
+      }
+    }
+
     if (!isE2eeSuccess || keyBytes == null) {
       // Fail-Closed: tuyệt đối không hạ cấp sang khóa dẫn xuất từ roomId.
       keyBytes = null;
@@ -427,6 +537,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     }
 
     final canWriteChatMembers =
+        !_groupMode &&
         api != null &&
         _myUid != null &&
         _myUid!.isNotEmpty &&
@@ -458,8 +569,13 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       '[CHAT] bootstrap myUid=${_myUid ?? 'null'} peerUid=${_resolvedPeerUid.isNotEmpty ? _resolvedPeerUid : 'null'} room=$_chatId kind=${_isDemoFallbackRoom ? 'email-fallback' : 'uid'} key=${_isE2EE ? 'E2EE' : 'fail-closed'} myEmail=${_myEmail ?? 'null'} peerEmail=${_peerEmail ?? 'null'}',
     );
     _observedAppState?.setActiveChatPeerUid(
-      _resolvedPeerUid.isNotEmpty ? _resolvedPeerUid : widget.memberId,
+      _groupMode
+          ? AppState.familyGroupPreviewKey
+          : (_resolvedPeerUid.isNotEmpty ? _resolvedPeerUid : widget.memberId),
     );
+    if (_groupMode) {
+      _observedAppState?.markFamilyGroupChatAsRead();
+    }
     await _loadPeerNickname();
     if (keyBytes != null) {
       _listenToMessages(keyBytes);
@@ -599,7 +715,8 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
               final isPeer =
                   typingUid.isNotEmpty &&
                   typingUid != _myUid &&
-                  (typingUid == _resolvedPeerUid ||
+                  (_groupMode ||
+                      typingUid == _resolvedPeerUid ||
                       typingUid == widget.memberId ||
                       (_peerEmail != null && typingUid == _peerEmail));
               if (isPeer &&
@@ -900,7 +1017,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                 : null,
             child: (_peerPhotoUrl == null || _peerPhotoUrl!.isEmpty)
                 ? Text(
-                    _peerTitleName.characters.firstOrNull?.toUpperCase() ?? '?',
+                    _titleName.characters.firstOrNull?.toUpperCase() ?? '?',
                     style: const TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.bold,
@@ -933,7 +1050,9 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                 const _BouncingDots(),
                 const SizedBox(width: 8),
                 Text(
-                  '$_peerTitleName đang nhập...',
+                  _groupMode
+                      ? 'Thành viên đang nhập...'
+                      : '$_peerTitleName đang nhập...',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
@@ -1010,7 +1129,12 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     try {
       await api.post('/api/chats/$_chatId/messages', docMap);
     } on NotFoundException {
-      if (_myUid != null &&
+      if (_groupMode) {
+        final familyId = widget.familyId ?? _observedAppState?.myFamily?.id;
+        if (familyId == null) rethrow;
+        await api.ensureFamilyChat(familyId: familyId);
+        await api.post('/api/chats/$_chatId/messages', docMap);
+      } else if (_myUid != null &&
           _myUid!.isNotEmpty &&
           _resolvedPeerUid.isNotEmpty &&
           _myUid != _resolvedPeerUid) {
@@ -1129,7 +1253,34 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
             nonceBase64: nonceB64,
             macBase64: macB64,
           );
-          final activeKey = _sharedKey ?? key;
+          var activeKey = _sharedKey ?? key;
+          final recipientKeys = d['recipientKeys'] is Map
+              ? Map<String, dynamic>.from(d['recipientKeys'] as Map)
+              : null;
+          if (recipientKeys != null &&
+              _myUid != null &&
+              recipientKeys.containsKey(_myUid) &&
+              _observedAppState != null) {
+            try {
+              activeKey = await _observedAppState!.unwrapFamilyChatContentKey(
+                chatId: _chatId,
+                senderUid: senderUid,
+                recipientKeys: recipientKeys,
+              );
+            } catch (e) {
+              debugPrint('[FamilyChatScreen] Mở khóa nhóm lỗi: $e');
+            }
+          } else if (_groupMode &&
+              senderUid.isNotEmpty &&
+              senderUid != _myUid &&
+              _observedAppState != null) {
+            try {
+              activeKey = await _observedAppState!.resolveChatKeyForPeer(
+                peerUid: senderUid,
+                chatId: _chatId,
+              );
+            } catch (_) {}
+          }
           try {
             if (type == MessageType.text) {
               text = await _crypto.decryptTextMessage(encPayload, activeKey);
@@ -1165,7 +1316,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
             }
           }
         } else {
-          text = (d['plaintext'] as String?) ?? '';
+          text = '[Tin nhắn mã hóa E2EE]';
         }
       }
     }
@@ -1194,6 +1345,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       isEphemeral: isEphemeral,
       ephemeralDuration: ephemeralDuration,
       ephemeralUntil: ephemeralUntil,
+      recipientKeys: d['recipientKeys'] is Map
+          ? Map<String, dynamic>.from(d['recipientKeys'] as Map)
+          : null,
+      senderUid: senderUid.isEmpty ? null : senderUid,
     );
   }
 
@@ -1295,8 +1450,53 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
   // Gửi tin nhắn E2EE (Không gửi plaintext lên Backend/MySQL)
   // ---------------------------------------------------------------------
 
+  /// Chuẩn bị khóa mã hóa cho một tin: nhóm dùng khóa nội dung ngẫu nhiên
+  /// bọc cho từng thành viên; 1-1 cũ dùng khóa pairwise.
+  Future<({Uint8List key, Map<String, dynamic>? recipientKeys})>
+  _prepareOutgoingKey(Uint8List pairwiseKey) async {
+    if (!_groupMode || _observedAppState == null) {
+      return (key: pairwiseKey, recipientKeys: null);
+    }
+    final rng = Random.secure();
+    final contentKey = Uint8List.fromList(
+      List<int>.generate(32, (_) => rng.nextInt(256)),
+    );
+    final memberUids = _groupMemberUids.isNotEmpty
+        ? _groupMemberUids
+        : (_observedAppState!.myFamily?.members.map((m) => m.uid).toList() ??
+              const <String>[]);
+    final wrapped = await _observedAppState!.wrapFamilyChatContentKey(
+      chatId: _chatId,
+      contentKey: contentKey,
+      memberUids: memberUids,
+    );
+    if (wrapped.missingUids.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${wrapped.missingUids.length} thành viên chưa đồng bộ khóa E2EE nên chưa đọc được tin này',
+          ),
+        ),
+      );
+    }
+    if (wrapped.recipientKeys.isEmpty) {
+      throw StateError('Chưa bọc được khóa cho thành viên nào trong gia đình');
+    }
+    return (key: contentKey, recipientKeys: wrapped.recipientKeys);
+  }
+
   Future<void> _sendText() async {
     final text = _inputController.text.trim();
+    if (text.isEmpty) return;
+    await _sendPlaintext(text, previewText: text, clearInput: true);
+  }
+
+  /// Gửi tin nhắn văn bản qua kênh E2EE hiện có (server chỉ thấy ciphertext).
+  Future<void> _sendPlaintext(
+    String text, {
+    required String previewText,
+    bool clearInput = false,
+  }) async {
     if (text.isEmpty || _isSending) return;
 
     var key = _sharedKey;
@@ -1318,10 +1518,11 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       }
     }
 
-    _inputController.clear();
+    if (clearInput) _inputController.clear();
     _stopTyping();
 
-    final payload = await _crypto.encryptTextMessage(text, key);
+    final outgoing = await _prepareOutgoingKey(key);
+    final payload = await _crypto.encryptTextMessage(text, outgoing.key);
     final msgId = const Uuid().v4();
 
     final expireTime = _selectedEphemeralSeconds > 0
@@ -1346,6 +1547,8 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           ? _selectedEphemeralSeconds
           : null,
       ephemeralUntil: expireTime,
+      recipientKeys: outgoing.recipientKeys,
+      senderUid: _myUid,
     );
 
     setState(() {
@@ -1370,8 +1573,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
       if (mounted) {
         final appState = AppScope.read(context);
-        final memberId = widget.memberId ?? _resolvedPeerUid;
-        appState.updateChatPreviewAsSender(memberId, text);
+        final memberId = _groupMode
+            ? AppState.familyGroupPreviewKey
+            : (widget.memberId ?? _resolvedPeerUid);
+        appState.updateChatPreviewAsSender(memberId, previewText);
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == msgId);
           if (idx != -1) {
@@ -1422,7 +1627,8 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     if (!mounted) return;
 
     final sanitized = _stripExif(rawBytes);
-    final payload = await _crypto.encryptMediaBytes(sanitized, key);
+    final outgoing = await _prepareOutgoingKey(key);
+    final payload = await _crypto.encryptMediaBytes(sanitized, outgoing.key);
     final msgId = const Uuid().v4();
 
     final expireTime = _selectedEphemeralSeconds > 0
@@ -1449,6 +1655,8 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           ? _selectedEphemeralSeconds
           : null,
       ephemeralUntil: expireTime,
+      recipientKeys: outgoing.recipientKeys,
+      senderUid: _myUid,
     );
 
     setState(() {
@@ -1472,7 +1680,9 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
       if (mounted) {
         final appState = AppScope.read(context);
-        final memberId = widget.memberId ?? _resolvedPeerUid;
+        final memberId = _groupMode
+            ? AppState.familyGroupPreviewKey
+            : (widget.memberId ?? _resolvedPeerUid);
         appState.updateChatPreviewAsSender(memberId, '', isImage: true);
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == msgId);
@@ -1528,8 +1738,14 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
       if (mounted) {
         final appState = AppScope.read(context);
-        final memberId = widget.memberId ?? _resolvedPeerUid;
-        appState.updateChatPreviewAsSender(memberId, failedMsg.plaintext ?? '', isImage: failedMsg.type == MessageType.image);
+        final memberId = _groupMode
+            ? AppState.familyGroupPreviewKey
+            : (widget.memberId ?? _resolvedPeerUid);
+        appState.updateChatPreviewAsSender(
+          memberId,
+          failedMsg.plaintext ?? '',
+          isImage: failedMsg.type == MessageType.image,
+        );
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == failedMsg.id);
           if (idx != -1) {
@@ -1646,11 +1862,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
         const SnackBar(
           content: Row(
             children: [
-              Icon(
-                Icons.lock_clock_rounded,
-                color: Colors.white,
-                size: 18,
-              ),
+              Icon(Icons.lock_clock_rounded, color: Colors.white, size: 18),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -1697,7 +1909,9 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                   foregroundColor: Colors.white,
                   backgroundImage:
                       (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                      ? NetworkImage(BackendConfig.resolvePhotoUrl(_peerPhotoUrl!))
+                      ? NetworkImage(
+                          BackendConfig.resolvePhotoUrl(_peerPhotoUrl!),
+                        )
                       : null,
                   onBackgroundImageError:
                       (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
@@ -1756,7 +1970,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            _peerTitleName,
+                            _titleName,
                             style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 16,
@@ -1798,6 +2012,15 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                         '(Tên thật: $_peerOriginalName)',
                         style: const TextStyle(
                           fontSize: 10.5,
+                          color: Color(0xFF757575),
+                          fontWeight: FontWeight.w400,
+                        ),
+                      )
+                    else if (_groupMode)
+                      Text(
+                        '${_groupMemberUids.isEmpty ? '' : '${_groupMemberUids.length} thành viên · '}Mã hóa đầu cuối',
+                        style: const TextStyle(
+                          fontSize: 11,
                           color: Color(0xFF757575),
                           fontWeight: FontWeight.w400,
                         ),
@@ -1859,13 +2082,15 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           ],
         ),
         actions: [
-          // Nút gọi điện thoại bảo mật (E2EE) — mở Call Screen.
-          IconButton(
-            key: callButtonKey,
-            tooltip: 'Gọi điện thoại bảo mật',
-            icon: const Icon(Icons.phone_rounded, color: Color(0xFF2563EB)),
-            onPressed: _startSecureCall,
-          ),
+          // Gọi thoại là 1-1 với một người thân; nhóm gia đình không hiện
+          // nút gọi để tránh hiểu nhầm là gọi nhóm.
+          if (!_groupMode)
+            IconButton(
+              key: callButtonKey,
+              tooltip: 'Gọi điện thoại bảo mật',
+              icon: const Icon(Icons.phone_rounded, color: Color(0xFF2563EB)),
+              onPressed: _startSecureCall,
+            ),
           IconButton(
             tooltip: 'Soi mật mã',
             isSelected: _isInspectorEnabled,
@@ -2390,14 +2615,17 @@ class _MessageBubbleState extends State<_MessageBubble> {
                       color: isMine ? null : AppColors.surface,
                       gradient: isMine
                           ? (isExpired
-                              ? LinearGradient(
-                                  colors: [
-                                    AppColors.accentBlue.withValues(alpha: 0.45),
-                                    AppColors.accentBlueDark
-                                        .withValues(alpha: 0.45),
-                                  ],
-                                )
-                              : AppColors.brandGradient)
+                                ? LinearGradient(
+                                    colors: [
+                                      AppColors.accentBlue.withValues(
+                                        alpha: 0.45,
+                                      ),
+                                      AppColors.accentBlueDark.withValues(
+                                        alpha: 0.45,
+                                      ),
+                                    ],
+                                  )
+                                : AppColors.brandGradient)
                           : null,
                       borderRadius: BorderRadius.only(
                         topLeft: const Radius.circular(18),

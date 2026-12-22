@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 
 const TOKENS = {
   'token-alice': { uid: 'alice', email: 'alice@example.com', name: 'Alice' },
@@ -31,7 +32,6 @@ function setupApp(opts = {}) {
     tokenVerifier,
     enableRateLimit: true,
     sosRateLimitOptions: { windowMs: 60 * 1000, max: 5 },
-    buzzRateLimitOptions: { windowMs: 60 * 1000, max: 5 },
     ...opts,
   });
   return { app, repos, emitted };
@@ -46,7 +46,8 @@ const sosBody = (i) => ({
 });
 
 test('Đợt A1: rate limit SOS chỉ tính lần phát thành công', async () => {
-  const { app } = setupApp();
+  const { app, repos } = setupApp();
+  await makeFamily(repos, 'alice', ['bob']);
   // 8 lần gửi lỗi (thiếu trường / payload quá khổ / trigger sai) không khóa quota.
   for (let i = 0; i < 4; i++) {
     const bad = await auth(request(app).post('/api/sos-events'), 'alice').send({ sosId: `bad-${i}` });
@@ -83,7 +84,7 @@ test('Đợt A1: rate limit SOS chỉ tính lần phát thành công', async () 
 
 test('Đợt A2: Tôi đang tới (ack SOS) phân quyền + idempotent + realtime', async () => {
   const { app, repos, emitted } = setupApp();
-  await repos.users.addCircleMember('alice', 'bob', { bidirectional: true });
+  await makeFamily(repos, 'alice', ['bob']);
   const created = await auth(request(app).post('/api/sos-events'), 'alice').send(sosBody('ack'));
   assert.equal(created.status, 201);
 
@@ -119,42 +120,27 @@ test('Đợt A2: Tôi đang tới (ack SOS) phân quyền + idempotent + realtim
   assert.equal(late.status, 409);
 });
 
-test('Đợt A3: Buzz cùng vòng, ngoài vòng 403, rate limit, realtime', async () => {
-  const { app, repos, emitted } = setupApp();
-  await repos.users.addCircleMember('alice', 'bob', { bidirectional: true });
+test('Đợt A3: Buzz đã bỏ hẳn (410), không còn API bạn bè', async () => {
+  const { app } = setupApp();
+  const fam = await auth(request(app).post('/api/families'), 'alice').send({ name: 'Nhà Alice' });
+  assert.equal(fam.status, 201);
+  const addBob = await auth(
+    request(app).post(`/api/families/${fam.body.family.id}/members`),
+    'alice',
+  ).send({ uid: 'bob', role: 'child' });
+  assert.equal(addBob.status, 201);
 
-  const ok = await auth(request(app).post('/api/buzzes'), 'alice')
+  const buzz = await auth(request(app).post('/api/buzzes'), 'alice')
     .send({ recipientUid: 'bob', message: 'Ê, gần nhau nè' });
-  assert.equal(ok.status, 201);
-  assert.equal(ok.body.buzz.recipientUid, 'bob');
-  assert.ok(emitted.some((e) => e.event === 'buzz:received' && e.target === 'user:bob'));
-
-  const outside = await auth(request(app).post('/api/buzzes'), 'alice')
-    .send({ recipientUid: 'eve' });
-  assert.equal(outside.status, 403);
-  const self = await auth(request(app).post('/api/buzzes'), 'alice')
-    .send({ recipientUid: 'alice' });
-  assert.equal(self.status, 400);
-
-  // Lỗi không tính quota; 4 buzz thành công nữa đủ 5, buzz thứ 6 bị 429.
-  for (let i = 0; i < 4; i++) {
-    const res = await auth(request(app).post('/api/buzzes'), 'alice')
-      .send({ recipientUid: 'bob' });
-    assert.equal(res.status, 201);
-  }
-  const sixth = await auth(request(app).post('/api/buzzes'), 'alice')
-    .send({ recipientUid: 'bob' });
-  assert.equal(sixth.status, 429);
-  assert.equal(sixth.body.error, 'BUZZ_RATE_LIMITED');
-
+  assert.equal(buzz.status, 410);
+  assert.equal(buzz.body.error, 'REMOVED_FAMILY_MODEL');
   const inbox = await auth(request(app).get('/api/buzzes'), 'bob');
-  assert.equal(inbox.status, 200);
-  assert.equal(inbox.body.buzzes.length, 5);
+  assert.equal(inbox.status, 410);
 });
 
 test('Đợt A4: Ghost mode ẩn vị trí với người khác, SOS vẫn gửi được', async () => {
   const { app, repos, emitted } = setupApp();
-  await repos.users.addCircleMember('alice', 'bob', { bidirectional: true });
+  await makeFamily(repos, 'alice', ['bob']);
   await auth(request(app).put('/api/users/me'), 'alice')
     .send({ displayName: 'Alice', email: 'alice@example.com' });
   const putLoc = await auth(request(app).put('/api/locations/me'), 'alice')

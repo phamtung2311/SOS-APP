@@ -17,7 +17,7 @@ void main() {
     final testMember = FamilyMemberItem(
       id: 'member_dir_1',
       name: 'Thu Trang',
-      relation: 'Bạn thân',
+      relation: 'Người thân',
       avatarColor: const Color(0xFF007AFF),
       isSharing: true,
       location: destLoc,

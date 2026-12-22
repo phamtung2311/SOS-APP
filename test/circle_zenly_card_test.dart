@@ -22,7 +22,7 @@ FamilyMemberItem _member({
   return FamilyMemberItem(
     id: id,
     name: name,
-    relation: 'Bạn bè',
+    relation: 'Người thân',
     avatarColor: const Color(0xFF1E88E5),
     nickname: nickname,
     battery: battery,

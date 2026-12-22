@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
 import { createSecurityTelemetryService } from '../src/services/securityTelemetryService.js';
 import { createDeadManWatchdogService } from '../src/services/deadManWatchdogService.js';
@@ -93,7 +94,7 @@ function signEntry({
   };
 }
 
-test('SOS Evidence Ledger: 3-link ECDSA P-256 IEEE P1363 chain verifies valid & respects Circle/Admin Zero-Knowledge RBAC', async () => {
+test('SOS Evidence Ledger: 3-link ECDSA P-256 IEEE P1363 chain verifies valid & respects Family/Admin Zero-Knowledge RBAC', async () => {
   const repos = createMemoryRepositories();
   await repos.users.upsertProfile('alice_uid', {
     email: 'alice@family.vn',
@@ -108,7 +109,7 @@ test('SOS Evidence Ledger: 3-link ECDSA P-256 IEEE P1363 chain verifies valid & 
     displayName: 'SOC Admin',
   });
   await repos.users.setRole('admin_uid', 'admin');
-  await repos.users.addCircleMember('alice_uid', 'bob_uid', { bidirectional: true });
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
 
   const emittedSocAlerts = [];
   const realtime = {
@@ -289,6 +290,7 @@ test('SOS Evidence Ledger: 3-link ECDSA P-256 IEEE P1363 chain verifies valid & 
 
 test('Negative Tamper Tests: 1-byte mutation, deleted middle link, forged signature, and Zero-Knowledge rejection', async () => {
   const repos = createMemoryRepositories();
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
   const telemetry = createSecurityTelemetryService({ repos });
   const app = createApp({
     repos,
@@ -435,9 +437,11 @@ test('Server Watchdog Dead Man Switch automatically signs seq=0 DEAD_MAN_TRIGGER
   const telemetry = createSecurityTelemetryService({ repos });
   const watchdog = createDeadManWatchdogService({ repos, telemetry });
 
+  const family = await makeFamily(repos, 'alice_uid', ['bob_uid']);
   const pastIso = new Date(Date.now() - 10_000).toISOString();
   await repos.deadManSwitches.create({
     id: 'dms_evidence_001',
+    familyId: family.id,
     userId: 'alice_uid',
     durationSec: 600,
     gracePeriodSec: 60,

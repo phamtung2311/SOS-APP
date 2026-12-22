@@ -5,6 +5,7 @@ import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createRealtimeHub } from '../src/realtime/socket.js';
 import { createMemoryRepositories } from '../src/repositories/memoryRepositories.js';
+import { makeFamily } from './helpers/family.js';
 import { createPostgresRepositories } from '../src/repositories/postgresRepositories.js';
 
 const TOKENS = {
@@ -75,6 +76,7 @@ test('Regular user calling /api/admin/* is blocked with 403 FORBIDDEN_ROLE', asy
 
 test('Admin can query /overview, /security-events, /sos-events with strict Zero-Knowledge invariant', async () => {
   const { app, repos, emitted } = setupApp();
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   await repos.users.upsertProfile('AliceUid00000000000001', {
     email: 'alice@example.com',
@@ -136,7 +138,7 @@ test('Admin can query /overview, /security-events, /sos-events with strict Zero-
     .get('/api/admin/overview')
     .set('Authorization', 'Bearer token-admin');
   assert.equal(overviewRes.status, 200);
-  assert.equal(overviewRes.body.overview.totalUsers, 2);
+  assert.equal(overviewRes.body.overview.totalUsers, 3); // Alice + Bob (gia đình) + Admin
   assert.equal(overviewRes.body.overview.activeSosCount, 1);
   assert.equal(overviewRes.body.overview.totalDevices, 0);
   assert.equal(typeof overviewRes.body.overview.securityEvents24h.total, 'number');
@@ -211,7 +213,8 @@ test('Registering device with frida: true automatically creates CRITICAL FRIDA_D
 });
 
 test('Replayed SOS nonce automatically creates HIGH REPLAY_BLOCKED event in security_events', async () => {
-  const { app, emitted } = setupApp();
+  const { app, repos, emitted } = setupApp();
+  await makeFamily(repos, 'AliceUid00000000000001', ['BobUid0000000000000002']);
 
   const first = await request(app)
     .post('/api/sos-events')
@@ -479,7 +482,7 @@ test('postgresRepositories exposes parameterized SOC methods (devices, securityE
     async query(sql, params) {
       queries.push({ sql, params });
       if (/FROM user_devices/i.test(sql) && /COUNT/i.test(sql)) {
-        return [{ total_devices: 3, flagged_devices: 1 }];
+        return [{ total: 3, flagged: 1 }];
       }
       if (/INSERT INTO user_devices/i.test(sql)) {
         return [{
@@ -489,10 +492,12 @@ test('postgresRepositories exposes parameterized SOC methods (devices, securityE
           platform: params[3],
           app_version: params[4],
           public_key_fingerprint: params[5],
-          is_rooted: params[6],
-          rasp_flags_json: JSON.parse(params[7]),
-          status: params[8],
-          last_ip: params[9],
+          signing_public_key_spki: params[6],
+          signing_key_fingerprint: params[7],
+          is_rooted: params[8],
+          rasp_flags_json: JSON.parse(params[9]),
+          status: params[10],
+          last_ip: params[11],
           last_seen_at: new Date().toISOString(),
           created_at: new Date().toISOString(),
         }];
@@ -522,9 +527,10 @@ test('postgresRepositories exposes parameterized SOC methods (devices, securityE
           acknowledged_at: null,
         }];
       }
-      if (/FROM sos_events/i.test(sql) && /has_audio/i.test(sql)) {
+      if (/FROM v_soc_sos_metadata/i.test(sql)) {
         return [{
           sos_id: 'sos-pg-1',
+          family_id: 'fam-pg-1',
           sender_uid: 'AliceUid',
           sender_name: 'Alice',
           status: 'active',

@@ -183,7 +183,7 @@ void main() {
     appState.addFamilyMember(
       uid: 'FriendUid000000000002',
       name: 'Bạn Thân',
-      relation: 'Bạn bè',
+      relation: 'Người thân',
       status: MemberConnectionStatus.accepted,
     );
 
@@ -194,7 +194,7 @@ void main() {
     expect(appState.hasGuardianLock, isTrue);
     expect(appState.findMemberById('ParentUid000000000001')!.canViewMyLocation, isTrue);
 
-    // Bạn bè không bị khóa -> Con tự do tắt / bật
+    // Người thân không bị khóa -> Con tự do tắt / bật
     final friendBlocked = await appState.toggleMemberSharing('FriendUid000000000002', false);
     expect(friendBlocked, isTrue);
     expect(appState.findMemberById('FriendUid000000000002')!.canViewMyLocation, isFalse);

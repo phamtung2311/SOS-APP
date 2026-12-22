@@ -46,7 +46,7 @@ void main() {
 
       appState.receiveIncomingInvitation(
         name: 'Đỗ Văn Tuấn',
-        relation: 'Bạn bè',
+        relation: 'Người thân',
       );
 
       expect(appState.familyMembers.length, 1);
@@ -65,7 +65,7 @@ void main() {
 
       appState.addFamilyMember(
         name: 'Phạm Nguyên Vũ',
-        relation: 'Bạn bè',
+        relation: 'Người thân',
       );
       appState.addFamilyMember(
         name: 'Đỗ Văn Tuấn',
@@ -88,7 +88,7 @@ void main() {
 
       appState.addFamilyMember(
         name: 'Nguyên Vũ',
-        relation: 'Bạn bè',
+        relation: 'Người thân',
       );
       final memberId = appState.familyMembers.first.id;
 
