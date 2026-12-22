@@ -233,7 +233,9 @@ void main() {
       );
       await tester.pump();
 
-      // Bấm nút Định vị
+      // Bấm nút Định vị (cuộn vào tầm nhìn như người dùng thật)
+      await tester.ensureVisible(find.byKey(findMyMemberLocateKey('m1')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(findMyMemberLocateKey('m1')));
       await tester.pump();
       expect(locatedMember?.id, 'm1');
@@ -273,6 +275,8 @@ void main() {
       await tester.pump();
 
       // Chuyển sang Tab 1: Vùng an toàn
+      await tester.ensureVisible(find.byKey(findMyTabGeofencesKey));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(findMyTabGeofencesKey));
       await tester.pumpAndSettle();
 

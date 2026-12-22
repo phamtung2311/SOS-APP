@@ -273,7 +273,8 @@ export function createSosEventsRouter({
       if (!event) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
       const allowed = await repos.users.isCircleMember(event.senderUid, req.uid);
       if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in sender family circle'));
-      res.json({ event });
+      const responders = (await repos.sosEvents.listResponders?.(event.sosId)) ?? [];
+      res.json({ event: { ...event, responders }, responders });
     } catch (err) {
       next(err);
     }
@@ -437,6 +438,49 @@ export function createSosEventsRouter({
           ),
         );
       }
+      next(err);
+    }
+  });
+
+  // "Tôi đang tới": thành viên cùng vòng xác nhận đang tới hỗ trợ SOS active.
+  router.post('/:sosId/ack', async (req, res, next) => {
+    try {
+      const existing = await repos.sosEvents.getById(req.params.sosId);
+      if (!existing) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
+      if (existing.senderUid === req.uid) {
+        return next(httpError(400, 'BAD_REQUEST', 'SOS sender cannot ack their own SOS'));
+      }
+      const allowed = await repos.users.isCircleMember(existing.senderUid, req.uid);
+      if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in sender family circle'));
+      if (existing.status !== 'active') {
+        return next(httpError(409, 'SOS_NOT_ACTIVE', 'SOS is no longer active'));
+      }
+      const profile = await repos.users.getByUid(req.uid).catch(() => null);
+      const responder = await repos.sosEvents.ackResponder(existing.sosId, {
+        responderUid: req.uid,
+        responderName: String(req.body?.responderName ?? profile?.displayName ?? req.user?.name ?? 'Thành viên'),
+      });
+      const responders = await repos.sosEvents.listResponders(existing.sosId);
+      const members = await repos.users.listCircleMemberUids(existing.senderUid);
+      realtime?.emitToUsers([existing.senderUid, req.uid, ...members], 'sos:ack', {
+        sosId: existing.sosId,
+        responder,
+        responders,
+      });
+      try {
+        const tokenRows = await repos.users?.getFcmTokensByUids?.([existing.senderUid]);
+        const tokens = (Array.isArray(tokenRows) ? tokenRows : [])
+          .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))
+          .filter((t) => typeof t === 'string' && t.trim().length > 0);
+        await fcmService?.sendBuzzNotification?.({
+          tokens,
+          title: 'Có người đang tới hỗ trợ',
+          body: `${responder.responderName ?? 'Thành viên'} đang tới chỗ bạn`,
+          data: { type: 'sos_ack', sosId: existing.sosId },
+        });
+      } catch { /* FCM không bắt buộc */ }
+      res.status(201).json({ responder, responders });
+    } catch (err) {
       next(err);
     }
   });

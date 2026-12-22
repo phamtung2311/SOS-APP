@@ -191,5 +191,31 @@ export function createFcmService({ messagingFactory } = {}) {
     }
   }
 
-  return { sendSosNotification, sendGeofenceExitNotification };
+  async function sendBuzzNotification({ tokens, title, body, data = {} } = {}) {
+    const uniqueTokens = [...new Set((Array.isArray(tokens) ? tokens : [])
+      .filter((t) => typeof t === 'string').map((t) => t.trim()).filter(Boolean))];
+    if (uniqueTokens.length === 0) return { sent: 0, skipped: true, reason: 'no_tokens' };
+    if (!messagingFactory) {
+      const adminReady = ensureFirebaseAdmin() && getApps().length > 0;
+      if (!adminReady) return { sent: 0, skipped: true, reason: 'firebase_admin_not_configured' };
+    }
+    try {
+      const messaging = messagingFactory ? messagingFactory() : getMessaging();
+      if (!messaging || typeof messaging.sendEachForMulticast !== 'function') {
+        return { sent: 0, skipped: true, reason: 'fcm_messaging_unavailable' };
+      }
+      const payload = {
+        tokens: uniqueTokens,
+        notification: { title: String(title ?? 'Buzz'), body: String(body ?? '') },
+        data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
+        android: { priority: 'high' },
+      };
+      const response = await messaging.sendEachForMulticast(payload);
+      return { sent: Number(response?.successCount ?? 0), failed: Number(response?.failureCount ?? 0), skipped: false };
+    } catch (err) {
+      return { sent: 0, failed: uniqueTokens.length, skipped: false, error: err?.message ?? 'fcm_send_failed' };
+    }
+  }
+
+  return { sendSosNotification, sendGeofenceExitNotification, sendBuzzNotification };
 }

@@ -77,6 +77,10 @@ class FamilyMemberItem {
   final bool isMocked;
   final String? photoUrl;
 
+  /// Đang bật ghost mode (ẩn vị trí tạm thời) — vị trí thật không được trả về.
+  final bool isGhost;
+  final DateTime? ghostUntil;
+
   /// Tôi có đang thiết lập giám hộ thành viên này không.
   final bool isGuardian;
 
@@ -121,6 +125,8 @@ class FamilyMemberItem {
     this.status = MemberConnectionStatus.accepted,
     this.isMocked = false,
     this.photoUrl,
+    this.isGhost = false,
+    this.ghostUntil,
     this.nickname,
     this.isGuardian = false,
     this.alertEnabled = true,
@@ -171,6 +177,9 @@ class FamilyMemberItem {
     MemberConnectionStatus? status,
     bool? isMocked,
     String? photoUrl,
+    bool? isGhost,
+    DateTime? ghostUntil,
+    bool clearGhost = false,
     String? nickname,
     bool? isGuardian,
     bool? alertEnabled,
@@ -199,6 +208,8 @@ class FamilyMemberItem {
       status: status ?? this.status,
       isMocked: isMocked ?? this.isMocked,
       photoUrl: clearPhotoUrl ? null : (photoUrl ?? this.photoUrl),
+      isGhost: clearGhost ? false : (isGhost ?? this.isGhost),
+      ghostUntil: clearGhost ? null : (ghostUntil ?? this.ghostUntil),
       nickname: clearNickname ? null : (nickname ?? this.nickname),
       isGuardian: isGuardian ?? this.isGuardian,
       alertEnabled: alertEnabled ?? this.alertEnabled,
@@ -1087,6 +1098,8 @@ class AppState extends ChangeNotifier {
         final outgoingGuardianLocked =
             data['outgoingGuardianLocked'] as bool? ?? false;
         final peerCanShareWithMe = data['peerCanShareWithMe'] as bool? ?? true;
+        final peerIsGhost = data['isGhost'] as bool? ?? false;
+        final peerGhostUntil = DateTime.tryParse('${data['ghostUntil'] ?? ''}');
 
         final existingIdx = _familyMembers.indexWhere((m) => m.id == peerUid);
         if (existingIdx == -1) {
@@ -1101,7 +1114,6 @@ class AppState extends ChangeNotifier {
                 relation: relation,
                 avatarColor:
                     memberPalette[_familyMembers.length % memberPalette.length],
-                isSharing: peerCanShareWithMe,
                 lastUpdated: 'Đã kết nối',
                 email: data['email'] as String?,
                 status: MemberConnectionStatus.accepted,
@@ -1114,6 +1126,9 @@ class AppState extends ChangeNotifier {
                 outgoingGuardianStatus: outgoingGuardianStatus,
                 outgoingGuardianLocked: outgoingGuardianLocked,
                 peerCanShareWithMe: peerCanShareWithMe,
+                isGhost: peerIsGhost,
+                ghostUntil: peerGhostUntil,
+                isSharing: peerIsGhost ? false : peerCanShareWithMe,
               ),
             ),
           );
@@ -1130,8 +1145,13 @@ class AppState extends ChangeNotifier {
             outgoingGuardianStatus: outgoingGuardianStatus,
             outgoingGuardianLocked: outgoingGuardianLocked,
             peerCanShareWithMe: peerCanShareWithMe,
-            isSharing: peerCanShareWithMe ? old.isSharing : false,
-            clearLocation: !peerCanShareWithMe,
+            isGhost: peerIsGhost,
+            ghostUntil: peerGhostUntil,
+            clearGhost: !peerIsGhost,
+            isSharing: peerIsGhost
+                ? false
+                : (peerCanShareWithMe ? old.isSharing : false),
+            clearLocation: peerIsGhost || !peerCanShareWithMe,
           );
           if (updated.relation != old.relation ||
               updated.isGuardian != old.isGuardian ||
@@ -1141,7 +1161,8 @@ class AppState extends ChangeNotifier {
               updated.guardianStatus != old.guardianStatus ||
               updated.outgoingGuardianStatus != old.outgoingGuardianStatus ||
               updated.outgoingGuardianLocked != old.outgoingGuardianLocked ||
-              updated.peerCanShareWithMe != old.peerCanShareWithMe) {
+              updated.peerCanShareWithMe != old.peerCanShareWithMe ||
+              updated.isGhost != old.isGhost) {
             _familyMembers[existingIdx] = updated;
             changed = true;
           }
@@ -2353,6 +2374,137 @@ class AppState extends ChangeNotifier {
   List<GeofenceTransition> get lastTransitions =>
       List.unmodifiable(_lastTransitions);
   SosEvent? get activeSos => _activeSos;
+
+  // --- Đợt A: Buzz / Tôi đang tới / Ghost mode ---
+  DateTime? _myGhostUntil;
+  bool get isGhostMode =>
+      _myGhostUntil != null && _myGhostUntil!.isAfter(DateTime.now());
+  DateTime? get myGhostUntil => isGhostMode ? _myGhostUntil : null;
+  Duration? get ghostRemaining =>
+      isGhostMode ? _myGhostUntil!.difference(DateTime.now()) : null;
+
+  List<Map<String, dynamic>> _sosResponders = const [];
+  List<Map<String, dynamic>> get sosResponders =>
+      List.unmodifiable(_sosResponders);
+  bool get iAmRespondingToSos => _sosResponders.any(
+    (r) => r['responderUid']?.toString() == _currentUserUid,
+  );
+
+  Map<String, dynamic>? _lastBuzz;
+  Map<String, dynamic>? get lastBuzz => _lastBuzz;
+  void clearLastBuzz() {
+    _lastBuzz = null;
+    notifyListeners();
+  }
+
+  /// Bật ghost mode [duration] (null = tắt). SOS vẫn hoạt động khi ghost.
+  Future<bool> setGhostMode(Duration? duration) async {
+    final api = _tryGetApi();
+    if (api == null) return false;
+    try {
+      final resp = await api.setGhostMode(
+        durationMinutes: duration?.inMinutes,
+      );
+      final ghost = resp['ghost'] is Map
+          ? Map<String, dynamic>.from(resp['ghost'] as Map)
+          : const <String, dynamic>{};
+      _myGhostUntil = DateTime.tryParse('${ghost['ghostUntil'] ?? ''}');
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('[AppState] setGhostMode failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> refreshGhostMode() async {
+    final api = _tryGetApi();
+    if (api == null) return;
+    try {
+      final resp = await api.getGhostMode();
+      final ghost = resp['ghost'] is Map
+          ? Map<String, dynamic>.from(resp['ghost'] as Map)
+          : const <String, dynamic>{};
+      _myGhostUntil = DateTime.tryParse('${ghost['ghostUntil'] ?? ''}');
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Buzz một thành viên cùng vòng. Trả null nếu thành công, chuỗi lỗi nếu không.
+  Future<String?> sendBuzz(FamilyMemberItem member) async {
+    final api = _tryGetApi();
+    if (api == null) return 'Chưa kết nối máy chủ';
+    try {
+      await api.sendBuzz(member.id);
+      return null;
+    } on BackendApiException catch (e) {
+      return e.statusCode == 429
+          ? 'Bạn buzz hơi nhiều rồi, chờ một phút nhé'
+          : e.message;
+    } catch (e) {
+      return 'Không gửi được buzz';
+    }
+  }
+
+  /// "Tôi đang tới" cho SOS đang active của người khác.
+  Future<bool> ackActiveSos() async {
+    final api = _tryGetApi();
+    final active = _activeSos;
+    if (api == null || active == null || _isMySos) return false;
+    try {
+      final resp = await api.ackSos(active.sosId);
+      final raw = resp['responders'] as List<dynamic>? ?? const [];
+      _sosResponders = raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('[AppState] ackActiveSos failed: $e');
+      return false;
+    }
+  }
+
+  void _handleBuzzPayload(Map<String, dynamic> data) {
+    _lastBuzz = Map<String, dynamic>.from(data);
+    HapticFeedback.heavyImpact();
+    notifyListeners();
+  }
+
+  void _handleSosAckPayload(Map<String, dynamic> data) {
+    if (_activeSos == null || data['sosId']?.toString() != _activeSos!.sosId) {
+      return;
+    }
+    final raw = data['responders'] as List<dynamic>? ?? const [];
+    _sosResponders = raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    notifyListeners();
+  }
+
+  void _handleGhostPayload(Map<String, dynamic> data) {
+    final uid = data['uid']?.toString() ?? '';
+    if (uid.isEmpty) return;
+    if (uid == _currentUserUid) {
+      _myGhostUntil = DateTime.tryParse('${data['ghostUntil'] ?? ''}');
+      notifyListeners();
+      return;
+    }
+    final idx = _familyMembers.indexWhere((m) => m.id == uid);
+    if (idx == -1) return;
+    final ghost = data['isGhost'] as bool? ?? false;
+    _familyMembers[idx] = _familyMembers[idx].copyWith(
+      isGhost: ghost,
+      ghostUntil: DateTime.tryParse('${data['ghostUntil'] ?? ''}'),
+      clearGhost: !ghost,
+      isSharing: ghost ? false : _familyMembers[idx].isSharing,
+      clearLocation: ghost,
+      lastUpdated: ghost ? 'Đang ẩn vị trí' : _familyMembers[idx].lastUpdated,
+    );
+    notifyListeners();
+  }
   bool get isSosActive => _activeSos?.isActive ?? false;
   bool get isMySos => _isMySos;
   bool get isSosDelivered => _isSosDelivered;
@@ -3676,13 +3828,17 @@ class AppState extends ChangeNotifier {
       return;
     }
 
+    final bool isGhost = data['isGhost'] as bool? ?? false;
     final bool isSharing =
         data['isSharing'] as bool? ?? (data['encryptedPos'] != null);
-    if (!isSharing || data['encryptedPos'] == null) {
+    if (isGhost || !isSharing || data['encryptedPos'] == null) {
       _familyMembers[memberIndex] = _familyMembers[memberIndex].copyWith(
         isSharing: false,
+        isGhost: isGhost,
+        ghostUntil: DateTime.tryParse('${data['ghostUntil'] ?? ''}'),
+        clearGhost: !isGhost,
         clearLocation: true,
-        lastUpdated: 'Đã tạm dừng chia sẻ',
+        lastUpdated: isGhost ? 'Đang ẩn vị trí' : 'Đã tạm dừng chia sẻ',
       );
       notifyListeners();
       return;
@@ -3748,6 +3904,7 @@ class AppState extends ChangeNotifier {
       final newPos = LatLng(decrypted.lat, decrypted.lng);
       _familyMembers[memberIndex] = _familyMembers[memberIndex].copyWith(
         isSharing: true,
+        clearGhost: true,
         location: newPos,
         isMocked: decrypted.isMocked,
         battery: decrypted.battery,
@@ -5496,6 +5653,9 @@ class AppState extends ChangeNotifier {
     }
 
     if (realtime != null) {
+      realtime.events('buzz:received').listen(_handleBuzzPayload);
+      realtime.events('sos:ack').listen(_handleSosAckPayload);
+      realtime.events('ghost:updated').listen(_handleGhostPayload);
       _sosEventsSub = realtime
           .events('sos:updated')
           .listen(

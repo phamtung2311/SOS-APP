@@ -412,3 +412,31 @@ CREATE INDEX IF NOT EXISTS idx_community_risks_status_expires
   ON community_risk_reports (status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_community_risks_status_lat_lng
   ON community_risk_reports (status, lat, lng);
+
+-- 21. Ghost mode: ẩn vị trí tạm thời (NULL = không ẩn; quá hạn = tự hết ẩn).
+-- SOS không bị ảnh hưởng: vị trí SOS vẫn gửi bình thường khi đang ghost.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ghost_until TIMESTAMPTZ NULL;
+
+-- 22. "Tôi đang tới": thành viên cùng vòng xác nhận đang tới hỗ trợ một SOS.
+CREATE TABLE IF NOT EXISTS sos_responders (
+  sos_id VARCHAR(128) NOT NULL REFERENCES sos_events(sos_id) ON DELETE CASCADE,
+  responder_uid VARCHAR(128) NOT NULL,
+  responder_name VARCHAR(255) NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'on_my_way',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (sos_id, responder_uid)
+);
+CREATE INDEX IF NOT EXISTS idx_sos_responders_sos ON sos_responders (sos_id);
+
+-- 23. Buzz: gọi chú ý thành viên cùng vòng tròn (kiểu Bump).
+CREATE TABLE IF NOT EXISTS buzzes (
+  buzz_id VARCHAR(128) PRIMARY KEY,
+  sender_uid VARCHAR(128) NOT NULL,
+  sender_name VARCHAR(255) NULL,
+  recipient_uid VARCHAR(128) NOT NULL,
+  message VARCHAR(280) NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_buzzes_recipient_time ON buzzes (recipient_uid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_buzzes_sender_time ON buzzes (sender_uid, created_at DESC);

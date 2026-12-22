@@ -95,6 +95,23 @@ extension BackendApiClientExtensions on BackendApiClient {
     'isActive': ?isActive,
   });
 
+  Future<Map<String, dynamic>> ackSos(String sosId) =>
+      post('/api/sos-events/$sosId/ack', {});
+
+  Future<Map<String, dynamic>> sendBuzz(String recipientUid, {String? message}) =>
+      post('/api/buzzes', {
+        'recipientUid': recipientUid,
+        'message': ?message,
+      });
+
+  Future<Map<String, dynamic>> setGhostMode({int? durationMinutes}) =>
+      put('/api/users/me/ghost', {
+        if (durationMinutes == null) 'enabled': false,
+        if (durationMinutes != null) 'durationMinutes': durationMinutes,
+      });
+
+  Future<Map<String, dynamic>> getGhostMode() => get('/api/users/me/ghost');
+
   Future<void> deleteSafeZone(String zoneId) =>
       delete('/api/geofences/zones/$zoneId');
 }

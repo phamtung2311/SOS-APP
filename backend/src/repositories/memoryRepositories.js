@@ -71,6 +71,9 @@ export function createMemoryRepositories() {
   const deadManSwitchesMap = new Map();
   const evidenceLedgerMap = new Map(); // sosId -> Array<entry> (Append-Only)
   const communityRisksMap = new Map(); // id -> CommunityRiskReport
+  const sosRespondersMap = new Map(); // sosId -> Map<uid, responder>
+  const buzzesList = [];
+  const isGhostActive = (u) => Boolean(u?.ghostUntil && new Date(u.ghostUntil).getTime() > Date.now());
 
   const ensureUser = (uid, email = null, displayName = null) => {
     if (!usersMap.has(uid)) {
@@ -86,6 +89,7 @@ export function createMemoryRepositories() {
         keystoreProtected: true,
         role: 'user',
         accountStatus: 'active',
+        ghostUntil: null,
         createdAt: now,
         updatedAt: now,
       });
@@ -187,6 +191,17 @@ export function createMemoryRepositories() {
       usersMap.set(uid, next);
       return users.getByUid(uid);
     },
+    async setGhostMode(uid, ghostUntil) {
+      ensureUser(uid);
+      const prev = usersMap.get(uid);
+      usersMap.set(uid, { ...prev, ghostUntil: ghostUntil ?? null, updatedAt: new Date().toISOString() });
+      const u = usersMap.get(uid);
+      return { uid, isGhost: isGhostActive(u), ghostUntil: isGhostActive(u) ? u.ghostUntil : null };
+    },
+    async getGhostStatus(uid) {
+      const u = usersMap.get(uid);
+      return { uid, isGhost: isGhostActive(u), ghostUntil: isGhostActive(u) ? u.ghostUntil : null };
+    },
     async listCircleMemberUids(uid) {
       return Array.from(circleMembers.get(uid) ?? []);
     },
@@ -209,6 +224,8 @@ export function createMemoryRepositories() {
             guardianRequestedBy: mine.guardianRequestedBy ?? null,
             peerCanShareWithMe:
               peer.canViewLocation !== false || Boolean(peer.guardianLocked),
+            isGhost: isGhostActive(u),
+            ghostUntil: isGhostActive(u) ? u.ghostUntil : null,
             outgoingGuardianStatus: peer.guardianStatus ?? 'none',
             outgoingGuardianLocked: Boolean(peer.guardianLocked),
           };
@@ -681,32 +698,41 @@ export function createMemoryRepositories() {
     async getByUid(uid, viewerUid = null) {
       const rec = locationsMap.get(uid);
       if (!rec) return null;
-      if (!viewerUid || viewerUid === uid) return { ...rec };
+      const owner = usersMap.get(uid);
+      const ghost = isGhostActive(owner);
+      if (!viewerUid || viewerUid === uid) return { ...rec, isGhost: ghost, ghostUntil: ghost ? owner.ghostUntil : null };
       if (!isCircleMember(uid, viewerUid)) return null;
+      if (ghost) return { ...rec, isSharing: false, isGhost: true, ghostUntil: owner.ghostUntil, encryptedPos: null, recipientKeys: null };
       const s = circleMemberSettings.get(`${uid}:${viewerUid}`) ?? {};
       const isGuardian = Boolean(s.guardianLocked);
       const canView = s.canViewLocation !== false || isGuardian;
       if (!canView || (!rec.isSharing && !isGuardian)) {
-        return { ...rec, isSharing: false, encryptedPos: null, recipientKeys: null };
+        return { ...rec, isSharing: false, isGhost: false, ghostUntil: null, encryptedPos: null, recipientKeys: null };
       }
-      return { ...rec, isSharing: true };
+      return { ...rec, isSharing: true, isGhost: false, ghostUntil: null };
     },
     async listAccessible(requesterUid) {
       return Array.from(locationsMap.values())
         .filter((l) => isCircleMember(l.uid, requesterUid))
         .map((l) => {
-          if (l.uid === requesterUid) return { ...l };
+          const owner = usersMap.get(l.uid);
+          const ghost = isGhostActive(owner);
+          if (l.uid === requesterUid) return { ...l, isGhost: ghost, ghostUntil: ghost ? owner.ghostUntil : null };
+          if (ghost) return { ...l, isSharing: false, isGhost: true, ghostUntil: owner.ghostUntil, encryptedPos: null, recipientKeys: null };
           const s = circleMemberSettings.get(`${l.uid}:${requesterUid}`) ?? {};
           const isGuardian = Boolean(s.guardianLocked);
           const canView = s.canViewLocation !== false || isGuardian;
           if (!canView || (!l.isSharing && !isGuardian)) {
-            return { ...l, isSharing: false, encryptedPos: null, recipientKeys: null };
+            return { ...l, isSharing: false, isGhost: false, ghostUntil: null, encryptedPos: null, recipientKeys: null };
           }
-          return { ...l, isSharing: true };
+          return { ...l, isSharing: true, isGhost: false, ghostUntil: null };
         });
     },
     async listAuthorizedViewerUids(ownerUid, { isSharing = true } = {}) {
       const ids = Array.from(circleMembers.get(ownerUid) ?? []);
+      if (isGhostActive(usersMap.get(ownerUid))) {
+        return { allowed: [], blocked: ids.filter((id) => id !== ownerUid) };
+      }
       const allowed = [];
       const blocked = [];
       for (const memberUid of ids) {
@@ -882,6 +908,27 @@ export function createMemoryRepositories() {
             resolvedAt: s.resolvedAt ?? null,
           };
         });
+    },
+    async ackResponder(sosId, { responderUid, responderName = null }) {
+      if (!sosRespondersMap.has(sosId)) sosRespondersMap.set(sosId, new Map());
+      const byUid = sosRespondersMap.get(sosId);
+      const now = new Date().toISOString();
+      const prev = byUid.get(responderUid);
+      const record = {
+        sosId,
+        responderUid,
+        responderName: responderName ?? prev?.responderName ?? null,
+        status: 'on_my_way',
+        createdAt: prev?.createdAt ?? now,
+        updatedAt: now,
+      };
+      byUid.set(responderUid, record);
+      return { ...record };
+    },
+    async listResponders(sosId) {
+      return Array.from(sosRespondersMap.get(sosId)?.values() ?? [])
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map((r) => ({ ...r }));
     },
     async countActive() {
       let count = 0;
@@ -1625,8 +1672,20 @@ export function createMemoryRepositories() {
     },
   };
 
+  const buzzes = {
+    async create(buzz) {
+      const record = { ...buzz, createdAt: new Date().toISOString() };
+      buzzesList.unshift(record);
+      return { ...record };
+    },
+    async listForRecipient(recipientUid, limit = 20) {
+      return buzzesList.filter((b) => b.recipientUid === recipientUid).slice(0, limit).map((b) => ({ ...b }));
+    },
+  };
+
   return {
     users,
+    buzzes,
     keyBackups,
     pairingCodes,
     invitations,

@@ -69,6 +69,12 @@ function isSameReciprocalGroup(existingRel, targetReciprocal) {
   return false;
 }
 
+function ghostState(row) {
+  const until = row?.ghost_until ? new Date(row.ghost_until) : null;
+  const active = Boolean(until && until.getTime() > Date.now());
+  return { isGhost: active, ghostUntil: active ? until.toISOString() : null };
+}
+
 function mapUserRow(row, members = undefined) {
   if (!row) return null;
   return {
@@ -82,6 +88,7 @@ function mapUserRow(row, members = undefined) {
     keystoreProtected: Boolean(row.keystore_protected),
     role: row.role ?? 'user',
     accountStatus: row.account_status ?? 'active',
+    ...ghostState(row),
     ...(members !== undefined ? { members } : {}),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
@@ -430,6 +437,31 @@ export function createPostgresRepositories(db) {
     );
   };
 
+  let bumpSchemaPromise = null;
+  const ensureBumpSchema = () => {
+    if (!bumpSchemaPromise) {
+      bumpSchemaPromise = (async () => {
+        await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ghost_until TIMESTAMPTZ NULL`);
+        await db.query(`CREATE TABLE IF NOT EXISTS sos_responders (
+          sos_id VARCHAR(128) NOT NULL REFERENCES sos_events(sos_id) ON DELETE CASCADE,
+          responder_uid VARCHAR(128) NOT NULL,
+          responder_name VARCHAR(255) NULL,
+          status VARCHAR(32) NOT NULL DEFAULT 'on_my_way',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (sos_id, responder_uid))`);
+        await db.query(`CREATE TABLE IF NOT EXISTS buzzes (
+          buzz_id VARCHAR(128) PRIMARY KEY,
+          sender_uid VARCHAR(128) NOT NULL,
+          sender_name VARCHAR(255) NULL,
+          recipient_uid VARCHAR(128) NOT NULL,
+          message VARCHAR(280) NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
+      })().catch((err) => { bumpSchemaPromise = null; throw err; });
+    }
+    return bumpSchemaPromise;
+  };
+
   const users = {
     async ping() {
       return db.ping();
@@ -533,6 +565,20 @@ export function createPostgresRepositories(db) {
       return users.getByUid(uid);
     },
 
+    async setGhostMode(uid, ghostUntil) {
+      await ensureBumpSchema();
+      await ensureUserExists(db, uid);
+      const rows = await db.query(
+        `UPDATE users SET ghost_until = $1, updated_at = CURRENT_TIMESTAMP WHERE uid = $2 RETURNING ghost_until`,
+        [ghostUntil ?? null, uid],
+      );
+      return { uid, ...ghostState(rows[0] ?? {}) };
+    },
+    async getGhostStatus(uid) {
+      await ensureBumpSchema();
+      const rows = await db.query('SELECT ghost_until FROM users WHERE uid = $1 LIMIT 1', [uid]);
+      return { uid, ...ghostState(rows[0] ?? {}) };
+    },
     async listCircleMemberUids(uid) {
       const rows = await db.query(
         'SELECT member_uid FROM circle_members WHERE user_uid = $1',
@@ -1248,13 +1294,21 @@ export function createPostgresRepositories(db) {
     },
 
     async getByUid(uid, viewerUid = null) {
+      await ensureBumpSchema();
       const rows = await db.query(
-        'SELECT * FROM locations WHERE uid = $1 LIMIT 1',
+        `SELECT l.*, u.ghost_until AS owner_ghost_until
+         FROM locations l LEFT JOIN users u ON u.uid = l.uid
+         WHERE l.uid = $1 LIMIT 1`,
         [uid],
       );
       if (!rows.length) return null;
-      const mapped = mapLocationRow(rows[0]);
+      const mapped = { ...mapLocationRow(rows[0]), ...ghostState({ ghost_until: rows[0].owner_ghost_until }) };
       if (!viewerUid || viewerUid === uid) return mapped;
+      if (mapped.isGhost) {
+        const settings0 = await users.getCircleMemberSettings(uid, viewerUid);
+        if (!settings0) return null;
+        return { ...mapped, isSharing: false, encryptedPos: null, recipientKeys: null };
+      }
       const settings = await users.getCircleMemberSettings(uid, viewerUid);
       if (!settings) return null;
       const isGuardian = Boolean(settings.guardianLocked);
@@ -1266,11 +1320,14 @@ export function createPostgresRepositories(db) {
     },
 
     async listAccessible(requesterUid) {
+      await ensureBumpSchema();
       const rows = await db.query(
         `SELECT l.*,
                 cm.can_view_location AS viewer_allowed,
-                cm.guardian_locked AS viewer_guardian_locked
+                cm.guardian_locked AS viewer_guardian_locked,
+                u.ghost_until AS owner_ghost_until
          FROM locations l
+         LEFT JOIN users u ON u.uid = l.uid
          LEFT JOIN circle_members cm
            ON cm.user_uid = l.uid AND cm.member_uid = $1
          WHERE l.uid = $1
@@ -1278,8 +1335,11 @@ export function createPostgresRepositories(db) {
         [requesterUid],
       );
       return rows.map((row) => {
-        const mapped = mapLocationRow(row);
+        const mapped = { ...mapLocationRow(row), ...ghostState({ ghost_until: row.owner_ghost_until }) };
         if (row.uid === requesterUid) return mapped;
+        if (mapped.isGhost) {
+          return { ...mapped, isSharing: false, encryptedPos: null, recipientKeys: null };
+        }
         const isGuardian = Boolean(row.viewer_guardian_locked);
         const canView = row.viewer_allowed !== false || isGuardian;
         if (!canView || (!mapped.isSharing && !isGuardian)) {
@@ -1290,6 +1350,7 @@ export function createPostgresRepositories(db) {
     },
 
     async listAuthorizedViewerUids(ownerUid, { isSharing = true } = {}) {
+      const ghost = await users.getGhostStatus(ownerUid).catch(() => ({ isGhost: false }));
       const rows = await db.query(
         `SELECT member_uid, can_view_location, guardian_locked
          FROM circle_members
@@ -1300,7 +1361,7 @@ export function createPostgresRepositories(db) {
       const blocked = [];
       for (const r of rows) {
         const isGuardian = Boolean(r.guardian_locked);
-        const canView = r.can_view_location !== false || isGuardian;
+        const canView = !ghost.isGhost && (r.can_view_location !== false || isGuardian);
         if (canView && (isSharing || isGuardian)) {
           allowed.push(r.member_uid);
         } else {
@@ -1590,6 +1651,35 @@ export function createPostgresRepositories(db) {
       });
     },
 
+    async ackResponder(sosId, { responderUid, responderName = null }) {
+      await ensureBumpSchema();
+      const rows = await db.query(
+        `INSERT INTO sos_responders (sos_id, responder_uid, responder_name, status)
+         VALUES ($1, $2, $3, 'on_my_way')
+         ON CONFLICT (sos_id, responder_uid) DO UPDATE SET
+           responder_name = COALESCE(EXCLUDED.responder_name, sos_responders.responder_name),
+           status = 'on_my_way',
+           updated_at = CURRENT_TIMESTAMP
+         RETURNING *`,
+        [sosId, responderUid, responderName ?? null],
+      );
+      const r = rows[0];
+      return {
+        sosId: r.sos_id, responderUid: r.responder_uid, responderName: r.responder_name ?? null,
+        status: r.status, createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
+      };
+    },
+    async listResponders(sosId) {
+      await ensureBumpSchema();
+      const rows = await db.query(
+        'SELECT * FROM sos_responders WHERE sos_id = $1 ORDER BY created_at ASC',
+        [sosId],
+      );
+      return rows.map((r) => ({
+        sosId: r.sos_id, responderUid: r.responder_uid, responderName: r.responder_name ?? null,
+        status: r.status, createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at),
+      }));
+    },
     async countActive() {
       const rows = await db.query(
         `SELECT COUNT(*)::int AS total FROM sos_events WHERE status = 'active'`,
@@ -2920,8 +3010,36 @@ export function createPostgresRepositories(db) {
     },
   };
 
+  const buzzes = {
+    async create(buzz) {
+      await ensureBumpSchema();
+      const rows = await db.query(
+        `INSERT INTO buzzes (buzz_id, sender_uid, sender_name, recipient_uid, message)
+         VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [buzz.buzzId, buzz.senderUid, buzz.senderName ?? null, buzz.recipientUid, buzz.message ?? null],
+      );
+      const r = rows[0];
+      return {
+        buzzId: r.buzz_id, senderUid: r.sender_uid, senderName: r.sender_name ?? null,
+        recipientUid: r.recipient_uid, message: r.message ?? null, createdAt: toIso(r.created_at),
+      };
+    },
+    async listForRecipient(recipientUid, limit = 20) {
+      await ensureBumpSchema();
+      const rows = await db.query(
+        'SELECT * FROM buzzes WHERE recipient_uid = $1 ORDER BY created_at DESC LIMIT $2',
+        [recipientUid, Math.max(1, Math.min(100, Number(limit) || 20))],
+      );
+      return rows.map((r) => ({
+        buzzId: r.buzz_id, senderUid: r.sender_uid, senderName: r.sender_name ?? null,
+        recipientUid: r.recipient_uid, message: r.message ?? null, createdAt: toIso(r.created_at),
+      }));
+    },
+  };
+
   return {
     users,
+    buzzes,
     keyBackups,
     pairingCodes,
     invitations,

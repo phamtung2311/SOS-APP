@@ -60,6 +60,11 @@ export function createSosRateLimit({
   return rateLimit({
     windowMs,
     max,
+    // Chỉ tính lượt phát SOS THÀNH CÔNG (HTTP < 400) vào quota: các lần bị
+    // từ chối (validation 400, replay 409, payload 413...) không được khóa
+    // SOS thật trong tình huống khẩn cấp. Chống spam vẫn giữ: phát thành
+    // công quá `max` lần trong cửa sổ vẫn bị 429.
+    skipFailedRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => req.uid || req.ip || 'anonymous',
@@ -270,4 +275,37 @@ export function createSosAbuseGuard({
 
     return next();
   };
+}
+
+/**
+ * Giới hạn buzz (gọi chú ý thành viên cùng vòng): tối đa 5 buzz/phút/UID.
+ * Chỉ tính buzz gửi thành công, tương tự SOS.
+ */
+export function createBuzzRateLimit({
+  windowMs = 60 * 1000,
+  max = 5,
+  telemetry = null,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    skipFailedRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.uid || req.ip || 'anonymous',
+    validate: false,
+    handler: async (req, res) => {
+      await telemetry?.recordEvent?.({
+        uid: req.uid ?? null,
+        eventType: 'RATE_LIMIT_HIT',
+        severity: 'LOW',
+        ipAddress: req.ip ?? null,
+        metadata: { limiter: 'buzz', method: req.method, path: req.originalUrl },
+      });
+      res.status(429).json({
+        error: 'BUZZ_RATE_LIMITED',
+        message: 'Bạn buzz hơi nhiều rồi, chờ một phút nhé.',
+      });
+    },
+  });
 }

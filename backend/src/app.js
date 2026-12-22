@@ -25,6 +25,7 @@ import { createAdminSocRouter } from './routes/adminSoc.js';
 import { createPublicJourneysRouter } from './routes/publicJourneys.js';
 import { createDeadManSwitchesRouter } from './routes/deadManSwitches.js';
 import { createCommunityRisksRouter } from './routes/communityRisks.js';
+import { createBuzzesRouter } from './routes/buzzes.js';
 import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
 import { createFcmService } from './services/fcmService.js';
 import { createSecurityTelemetryService } from './services/securityTelemetryService.js';
@@ -42,6 +43,7 @@ export function createApp({
   sosRateLimitOptions,
   guestLookupRateLimitOptions,
   communityRiskRateLimitOptions,
+  buzzRateLimitOptions,
 } = {}) {
   const activeRepos = repos ?? createPostgresRepositories(db ?? createPostgresDb());
   const activeAuth =
@@ -115,6 +117,17 @@ export function createApp({
     }),
   );
   api.use('/journeys', createJourneysRouter({ repos: activeRepos, realtime }));
+  api.use(
+    '/buzzes',
+    createBuzzesRouter({
+      repos: activeRepos,
+      realtime,
+      fcmService,
+      telemetry: activeTelemetry,
+      enableRateLimit,
+      buzzRateLimitOptions,
+    }),
+  );
   api.use('/chats', createChatsRouter({ repos: activeRepos, realtime }));
   api.use('/calls', createCallsRouter({ repos: activeRepos, realtime }));
   api.use('/devices', createDevicesRouter({ repos: activeRepos, telemetry: activeTelemetry }));

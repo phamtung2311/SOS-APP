@@ -586,6 +586,8 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        _buildGhostToggle(appState),
         if (members.isNotEmpty)
           ValueListenableBuilder<bool>(
             valueListenable: _showTabsNotifier,
@@ -603,6 +605,102 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
             },
           ),
       ],
+    );
+  }
+
+  Widget _buildGhostToggle(AppState appState) {
+    final ghost = appState.isGhostMode;
+    final remaining = appState.ghostRemaining;
+    final label = ghost
+        ? 'Đang ẩn vị trí${remaining != null ? ' · còn ${remaining.inHours > 0 ? '${remaining.inHours} giờ ${remaining.inMinutes % 60} phút' : '${remaining.inMinutes} phút'}' : ''}'
+        : 'Ghost mode: ẩn vị trí tạm thời';
+    return Material(
+      color: ghost
+          ? const Color(0xFF7C3AED).withValues(alpha: 0.14)
+          : BumpStyle.ink.withValues(alpha: 0.05),
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        key: const Key('ghost_mode_toggle'),
+        borderRadius: BorderRadius.circular(18),
+        onTap: () async {
+          if (ghost) {
+            await appState.setGhostMode(null);
+            return;
+          }
+          final choice = await showModalBottomSheet<Duration>(
+            context: context,
+            builder: (ctx) => SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const ListTile(
+                    title: Text('Ẩn vị trí trong bao lâu?'),
+                    subtitle: Text(
+                      'Bạn bè sẽ thấy bạn đang ẩn. SOS vẫn gửi bình thường.',
+                    ),
+                  ),
+                  for (final d in const [
+                    Duration(minutes: 30),
+                    Duration(hours: 1),
+                    Duration(hours: 4),
+                    Duration(hours: 8),
+                  ])
+                    ListTile(
+                      leading: const Icon(Icons.visibility_off_rounded),
+                      title: Text(
+                        d.inMinutes < 60
+                            ? '${d.inMinutes} phút'
+                            : '${d.inHours} giờ',
+                      ),
+                      onTap: () => Navigator.pop(ctx, d),
+                    ),
+                ],
+              ),
+            ),
+          );
+          if (choice != null) await appState.setGhostMode(choice);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          child: Row(
+            children: [
+              Icon(
+                ghost
+                    ? Icons.visibility_off_rounded
+                    : Icons.visibility_rounded,
+                size: 18,
+                color: ghost ? const Color(0xFF7C3AED) : BumpStyle.inkSoft,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: ghost ? const Color(0xFF7C3AED) : BumpStyle.ink,
+                  ),
+                ),
+              ),
+              Transform.scale(
+                scale: 0.82,
+                child: Switch.adaptive(
+                value: ghost,
+                onChanged: (_) async {
+                  if (ghost) {
+                    await appState.setGhostMode(null);
+                  } else {
+                    await appState.setGhostMode(const Duration(hours: 1));
+                  }
+                },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

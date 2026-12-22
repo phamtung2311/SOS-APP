@@ -34,6 +34,8 @@ export function createUsersRouter({ repos, realtime = null }) {
           publicKeyFingerprint: dbUser?.publicKeyFingerprint ?? null,
           role: req.user?.role ?? req.role ?? 'user',
           accountStatus: req.user?.accountStatus ?? dbUser?.accountStatus ?? 'active',
+          isGhost: Boolean(dbUser?.isGhost),
+          ghostUntil: dbUser?.ghostUntil ?? null,
         },
       });
     } catch (err) {
@@ -62,6 +64,52 @@ export function createUsersRouter({ repos, realtime = null }) {
     try {
       const members = await repos.users.listCircleMembers(req.uid);
       res.json({ members });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Ghost mode: ẩn vị trí tạm thời. Body: { durationMinutes } để bật
+  // (1..1440), { durationMinutes: 0 } hoặc { enabled: false } để tắt.
+  router.put('/me/ghost', async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      let ghostUntil = null;
+      if (body.enabled !== false) {
+        const minutes = Number(body.durationMinutes ?? 60);
+        if (!Number.isFinite(minutes) || minutes < 0 || minutes > 1440) {
+          return next(httpError(400, 'BAD_REQUEST', 'durationMinutes must be between 0 and 1440'));
+        }
+        if (minutes > 0) ghostUntil = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+      }
+      const status = await repos.users.setGhostMode(req.uid, ghostUntil);
+      const members = await repos.users.listCircleMemberUids(req.uid);
+      realtime?.emitToUsers([req.uid, ...members], 'ghost:updated', {
+        uid: req.uid,
+        isGhost: status.isGhost,
+        ghostUntil: status.ghostUntil,
+      });
+      // Khi bật ghost, báo ngay cho vòng tròn rằng vị trí đã ẩn (không kèm tọa độ).
+      if (status.isGhost) {
+        realtime?.emitToUsers(members, 'location:updated', {
+          uid: req.uid,
+          isSharing: false,
+          isGhost: true,
+          ghostUntil: status.ghostUntil,
+          encryptedPos: null,
+          recipientKeys: null,
+        });
+      }
+      res.json({ ghost: status });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/me/ghost', async (req, res, next) => {
+    try {
+      const status = await repos.users.getGhostStatus(req.uid);
+      res.json({ ghost: status });
     } catch (err) {
       next(err);
     }

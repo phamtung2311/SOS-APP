@@ -1263,6 +1263,7 @@ class _MapScreenState extends State<MapScreen> {
                         child: GestureDetector(
                           onTap: _showMyLocationBottomSheet,
                           child: BumpOwnMarker(
+                            isGhost: appState.isGhostMode,
                             photoUrl: appState.userProfile?.photoUrl,
                             initial:
                                 (appState.userProfile?.displayName
@@ -1892,6 +1893,35 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
+          if (appState.lastBuzz != null)
+            Positioned(
+              key: const ValueKey('buzz_banner'),
+              top: MediaQuery.paddingOf(context).top + 76,
+              left: 14,
+              right: 14,
+              child: Material(
+                color: const Color(0xFFFFC531),
+                borderRadius: BorderRadius.circular(22),
+                elevation: 6,
+                child: ListTile(
+                  leading: const Icon(Icons.vibration_rounded),
+                  title: Text(
+                    '${appState.lastBuzz!['senderName'] ?? 'Bạn bè'} vừa buzz bạn!',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  subtitle: Text(
+                    (appState.lastBuzz!['message'] as String?)?.isNotEmpty ==
+                            true
+                        ? appState.lastBuzz!['message'] as String
+                        : 'Họ đang ở gần và gọi bạn chú ý',
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: appState.clearLastBuzz,
+                  ),
+                ),
+              ),
+            ),
           // Thẻ thành viên nổi kiểu Bump khi một thành viên được chọn.
           if (appState.activeDirectionRoute == null &&
               targetMemberId == null &&
@@ -1922,6 +1952,18 @@ class _MapScreenState extends State<MapScreen> {
                     onClose: () => setState(() => _selectedMemberId = null),
                     onDirection: () => _handleMemberDirection(member, appState),
                     onChat: () => _openMemberChat(member),
+                    onBuzz: () async {
+                      final err = await appState.sendBuzz(member);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            err ??
+                                'Đã buzz ${member.displayName} — điện thoại họ sẽ rung lên',
+                          ),
+                        ),
+                      );
+                    },
                     onDetail: () => _showMemberBottomSheet(member),
                   );
                 },

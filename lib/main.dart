@@ -1702,11 +1702,67 @@ class SosEmergencyBanner extends StatelessWidget {
           ),
           const SizedBox(height: 8),
 
-          // Hàng 2 (Các thao tác phụ gọn gàng: Mở bản đồ, Nghe ghi âm, Tôi đã hỗ trợ)
+          if (appState.sosResponders.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Đang tới hỗ trợ: ${appState.sosResponders.map((r) => r['responderName'] ?? 'Thành viên').join(', ')}',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          // Hàng 2 (Các thao tác phụ gọn gàng: Tôi đang tới, Mở bản đồ, Nghe ghi âm, Tôi đã hỗ trợ)
           Wrap(
             spacing: 7,
             runSpacing: 7,
             children: [
+              FilledButton.icon(
+                key: const Key('sos_ack_button'),
+                onPressed: appState.iAmRespondingToSos
+                    ? null
+                    : () async {
+                        final ok = await appState.ackActiveSos();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Đã báo bạn đang tới hỗ trợ'
+                                  : 'Chưa báo được, thử lại nhé',
+                            ),
+                          ),
+                        );
+                      },
+                icon: const Icon(Icons.directions_run_rounded, size: 14),
+                label: Text(
+                  appState.iAmRespondingToSos
+                      ? 'Bạn đang tới ✓'
+                      : 'Tôi đang tới',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11.5,
+                  ),
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF22C55E),
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: Colors.white.withValues(alpha: 0.35),
+                  disabledForegroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 7,
+                  ),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  elevation: 0,
+                ),
+              ),
               FilledButton.icon(
                 onPressed: onOpenMap,
                 icon: const Icon(Icons.map_rounded, size: 14),

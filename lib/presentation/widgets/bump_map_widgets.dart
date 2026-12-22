@@ -93,7 +93,9 @@ class BumpAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dot = size * 0.26;
-    return Stack(
+    return Opacity(
+      opacity: member.isGhost ? 0.45 : 1,
+      child: Stack(
       clipBehavior: Clip.none,
       children: [
         Container(
@@ -138,14 +140,17 @@ class BumpAvatar extends StatelessWidget {
               height: dot,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: member.isSharing
+                color: member.isGhost
+                    ? const Color(0xFF8A93A3)
+                    : member.isSharing
                     ? BumpStyle.live
                     : const Color(0xFFC3CAD4),
                 border: Border.all(color: Colors.white, width: 2.5),
               ),
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -250,7 +255,9 @@ class BumpMemberMarker extends StatelessWidget {
             ],
           ),
           child: Text(
-            member.isMocked
+            member.isGhost
+                ? '${member.displayName} · Đang ẩn'
+                : member.isMocked
                 ? '${member.displayName} · GPS giả'
                 : member.displayName,
             maxLines: 1,
@@ -291,10 +298,11 @@ class _PinTailPainter extends CustomPainter {
 /// Ghim vị trí của chính người dùng: vòng sóng xanh + ảnh đại diện thật
 /// nếu có, không thì avatar đen biểu tượng người.
 class BumpOwnMarker extends StatelessWidget {
-  const BumpOwnMarker({super.key, this.photoUrl, this.initial});
+  const BumpOwnMarker({super.key, this.photoUrl, this.initial, this.isGhost = false});
 
   final String? photoUrl;
   final String? initial;
+  final bool isGhost;
 
   Widget _fallback() => Center(
     child: (initial != null && initial!.isNotEmpty)
@@ -377,8 +385,8 @@ class BumpOwnMarker extends StatelessWidget {
               ),
             ],
           ),
-          child: const Text(
-            'Bạn',
+          child: Text(
+            isGhost ? 'Bạn · Đang ẩn' : 'Bạn',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
@@ -426,7 +434,7 @@ class BumpNearbyCarousel extends StatelessWidget {
         itemBuilder: (context, index) {
           final member = members[index];
           final selected = member.id == selectedMemberId;
-          final distance = distanceLabelOf(member);
+          final distance = member.isGhost ? 'Đang ẩn' : distanceLabelOf(member);
           final lowBattery = member.battery != null && member.battery! <= 20;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -553,6 +561,7 @@ class BumpMemberCard extends StatelessWidget {
     required this.onDirection,
     required this.onChat,
     required this.onDetail,
+    this.onBuzz,
     this.distanceMeters,
   });
 
@@ -562,6 +571,7 @@ class BumpMemberCard extends StatelessWidget {
   final VoidCallback onDirection;
   final VoidCallback onChat;
   final VoidCallback onDetail;
+  final VoidCallback? onBuzz;
 
   static const Key cardKey = Key('bump_member_card');
 
@@ -634,13 +644,19 @@ class BumpMemberCard extends StatelessWidget {
               runSpacing: 8,
               children: [
                 _statusChip(
-                  icon: member.isSharing
+                  icon: member.isGhost
+                      ? Icons.visibility_off_rounded
+                      : member.isSharing
                       ? Icons.location_on_rounded
                       : Icons.location_off_rounded,
-                  label: member.isSharing
+                  label: member.isGhost
+                      ? 'Đang ẩn vị trí'
+                      : member.isSharing
                       ? 'Đang chia sẻ vị trí'
                       : 'Đã tắt chia sẻ',
-                  color: member.isSharing
+                  color: member.isGhost
+                      ? const Color(0xFF7C3AED)
+                      : member.isSharing
                       ? const Color(0xFF16A34A)
                       : BumpStyle.inkSoft,
                 ),
@@ -714,6 +730,27 @@ class BumpMemberCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onBuzz != null) ...[
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: onBuzz,
+                    icon: const Icon(Icons.vibration_rounded, size: 18),
+                    label: const Text('Buzz'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFFFC531),
+                      foregroundColor: BumpStyle.ink,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: 'AppSans',
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(width: 8),
                 IconButton.filledTonal(
                   onPressed: onDetail,

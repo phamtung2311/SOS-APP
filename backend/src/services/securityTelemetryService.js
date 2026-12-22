@@ -17,6 +17,7 @@ export const SECURITY_EVENT_TYPES = new Set([
   'REMOTE_WIPE_SENT',
   'REMOTE_WIPE_ACK',
   'ACCOUNT_LOCKED',
+  'BUZZ_SENT',
 ]);
 
 export const CLIENT_REPORTABLE_EVENT_TYPES = new Set([
