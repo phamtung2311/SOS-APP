@@ -165,7 +165,8 @@ void main() {
       final appState = AppState();
 
       expect(appState.activeDirectionRoute, isNull);
-      expect(appState.selectedNavIndex, equals(0));
+      // Giao diện kiểu Bump: tab mặc định là Bản đồ (2).
+      expect(appState.selectedNavIndex, equals(2));
 
       final testRoute = DirectionRoute(
         targetMemberId: 'mem_x',

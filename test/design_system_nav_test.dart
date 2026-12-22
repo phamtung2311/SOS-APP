@@ -146,7 +146,7 @@ void main() {
       expect(find.byKey(radarSosFabKey), findsOneWidget);
     });
 
-    testWidgets('Floating Pill Dock nổi bo góc 28dp có đổ bóng mềm',
+    testWidgets('Floating Pill Dock nổi bo góc 34dp (kiểu Bump) có đổ bóng mềm',
         (tester) async {
       await tester.pumpWidget(const SOSFamilyApp());
       await tester.pump();
@@ -157,7 +157,7 @@ void main() {
       final container = tester.widget<Container>(navBarFinder);
       final decoration = container.decoration as BoxDecoration;
       expect(decoration.color, AppColors.surface.withValues(alpha: 0.96));
-      expect(decoration.borderRadius, BorderRadius.circular(28));
+      expect(decoration.borderRadius, BorderRadius.circular(34));
       expect(decoration.boxShadow, isNotEmpty);
     });
 

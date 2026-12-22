@@ -18,8 +18,8 @@ void main() {
       final BuildContext mainContext = tester.element(find.byType(MainScreen));
       final appState = AppScope.read(mainContext);
 
-      // Ban đầu ở Tab 0 (Tin nhắn), nút SOS trung tâm luôn sẵn sàng.
-      expect(appState.selectedNavIndex, equals(0));
+      // Giao diện kiểu Bump: ban đầu ở Tab 2 (Bản đồ), nút SOS luôn sẵn sàng.
+      expect(appState.selectedNavIndex, equals(2));
       expect(find.byKey(radarSosFabKey), findsOneWidget);
 
       const targetLoc = LatLng(21.0285, 105.8542);

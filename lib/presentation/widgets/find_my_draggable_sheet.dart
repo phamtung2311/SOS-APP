@@ -105,8 +105,10 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       (_internalController ??= DraggableScrollableController());
 
   double get _resolvedInitialChildSize =>
-      widget.initialChildSize ??
-      (widget.appState.isJourneyActive ? 0.54 : 0.23);
+      (widget.initialChildSize ??
+              (widget.appState.isJourneyActive ? 0.54 : 0.23))
+          .clamp(0.23, 0.86)
+          .toDouble();
 
   @override
   void initState() {

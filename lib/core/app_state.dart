@@ -598,7 +598,8 @@ class AppState extends ChangeNotifier {
   String? _focusedMemberId;
   String? get focusedMemberId => _focusedMemberId;
 
-  int _selectedNavIndex = 0;
+  // Giao diện kiểu Bump: mở app vào thẳng Bản đồ bạn bè (tab 2).
+  int _selectedNavIndex = 2;
   int get selectedNavIndex => _selectedNavIndex;
 
   void setSelectedNavIndex(int index) {

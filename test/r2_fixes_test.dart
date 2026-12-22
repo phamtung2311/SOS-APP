@@ -486,7 +486,7 @@ void main() {
                 children: [
                   FindMyDraggableSheet(
                     appState: state,
-                    initialChildSize: 0.88,
+                    initialChildSize: 0.86,
                     myLocation: const LatLng(21.0285, 105.8542),
                   ),
                 ],
@@ -564,7 +564,7 @@ void main() {
                 children: [
                   FindMyDraggableSheet(
                     appState: bob,
-                    initialChildSize: 0.88,
+                    initialChildSize: 0.86,
                     myLocation: const LatLng(21.0285, 105.8542),
                   ),
                 ],

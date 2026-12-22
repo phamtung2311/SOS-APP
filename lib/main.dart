@@ -631,7 +631,8 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
-  int _selectedIndex = 0;
+  // Giao diện kiểu Bump: bản đồ là màn hình chính khi mở app.
+  int _selectedIndex = 2;
   bool _isSosCountdownOpen = false;
   bool _isTriggeringSos = false;
 
@@ -719,7 +720,8 @@ class _MainScreenState extends State<MainScreen> {
     required AppState appState,
   }) {
     final isSelected = _selectedIndex == index;
-    const activeColor = AppColors.accentBlue;
+    // Kiểu Bump: tab đang chọn là viên thuốc đen, icon/chữ trắng.
+    const activeColor = Colors.white;
     const inactiveColor = AppColors.iconInactive;
 
     return Expanded(
@@ -1057,10 +1059,10 @@ class _FlatBottomNavBar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
         child: Container(
           key: navBarKey,
-          height: 66,
+          height: 68,
           decoration: BoxDecoration(
             color: AppColors.surface.withValues(alpha: 0.96),
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(34),
             border: Border.all(
               color: Colors.white.withValues(alpha: 0.95),
               width: 1.0,
@@ -1068,7 +1070,7 @@ class _FlatBottomNavBar extends StatelessWidget {
             boxShadow: AppColors.dockShadow,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(34),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: child,
@@ -1129,10 +1131,10 @@ class _BottomNavItemState extends State<_BottomNavItem> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: selected ? AppColors.accentBlueBg : Colors.transparent,
-              borderRadius: BorderRadius.circular(18),
+              color: selected ? AppColors.primary : Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

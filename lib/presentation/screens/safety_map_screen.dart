@@ -22,6 +22,7 @@ import 'package:sos_safe_family/presentation/screens/dead_man_switch_screen.dart
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/ai_risk_badge.dart';
+import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
 import 'package:sos_safe_family/presentation/widgets/find_my_draggable_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/nickname_dialog.dart';
@@ -203,6 +204,29 @@ class _MapScreenState extends State<MapScreen> {
             .showSnackBar(SnackBar(content: Text('Không thể lấy vị trí: $e')));
       }
     }
+  }
+
+  /// Chọn một thành viên theo kiểu Bump: bay tới vị trí của họ và hiện thẻ
+  /// thông tin nổi, không kéo sheet danh sách lên che bản đồ.
+  void _selectMember(FamilyMemberItem member) {
+    if (member.location != null) {
+      _mapController.move(member.location!, 16.5);
+    }
+    setState(() => _selectedMemberId = member.id);
+  }
+
+  void _openMemberChat(FamilyMemberItem member) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FamilyChatScreen(
+          memberName: member.displayName,
+          peerEmail: member.email,
+          memberId: member.id,
+          peerPhotoUrl: member.photoUrl,
+        ),
+      ),
+    );
   }
 
   void _showMemberBottomSheet(FamilyMemberItem member) {
@@ -1210,20 +1234,7 @@ class _MapScreenState extends State<MapScreen> {
                           width: 64,
                           height: 64,
                           child: GestureDetector(
-                            onTap: () {
-                              if (member.location != null) {
-                                _mapController.move(member.location!, 16.5);
-                              }
-                              setState(() => _selectedMemberId = member.id);
-                              
-                              if (appState.activeDirectionRoute == null && appState.isolatedMapMemberId == null && _sheetController.isAttached) {
-                                _sheetController.animateTo(
-                                  0.48,
-                                  duration: const Duration(milliseconds: 300),
-                                  curve: Curves.easeOutCubic,
-                                );
-                              }
-                            },
+                            onTap: () => _selectMember(member),
                             onLongPress: () => _showMemberBottomSheet(member),
                             child: Stack(
                               alignment: Alignment.center,
@@ -1664,12 +1675,33 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
+          // Hàng avatar bạn bè nổi kiểu Bump, ngay dưới thanh trạng thái.
+          if (appState.activeDirectionRoute == null)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 58),
+                  child: BumpFriendRail(
+                    members: appState.familyMembers
+                        .where((m) => m.isAccepted && m.isSharing)
+                        .toList(),
+                    selectedMemberId: _selectedMemberId,
+                    onMemberTap: _selectMember,
+                    onMemberLongPress: _showMemberBottomSheet,
+                  ),
+                ),
+              ),
+            ),
           // Banner cảnh báo Con cái rời vùng an toàn (E2EE)
           if (appState.lastGeofenceAlert != null &&
               appState.lastGeofenceAlert!.isExit &&
               appState.lastGeofenceAlert!.eventId != _dismissedAlertEventId)
             Positioned(
-              top: 62,
+              top: 152,
               left: 16,
               right: 16,
               child: Container(
@@ -1958,6 +1990,43 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
           
+          // Thẻ thành viên nổi kiểu Bump khi một thành viên được chọn.
+          if (appState.activeDirectionRoute == null &&
+              targetMemberId == null &&
+              _selectedMemberId != null &&
+              appState.findMemberById(_selectedMemberId!) != null)
+            Positioned(
+              // Key ổn định để việc hiện/ẩn thẻ không làm lệch element của
+              // sheet bên dưới (tránh lỗi controller gắn hai lần).
+              key: const ValueKey('bump_member_card_positioned'),
+              left: 14,
+              right: 72,
+              bottom: MediaQuery.sizeOf(context).height * 0.23 + 12,
+              child: Builder(
+                builder: (context) {
+                  final member = appState.findMemberById(_selectedMemberId!)!;
+                  final double? distance =
+                      (_myLocation != null && member.location != null)
+                      ? Geolocator.distanceBetween(
+                          _myLocation!.latitude,
+                          _myLocation!.longitude,
+                          member.location!.latitude,
+                          member.location!.longitude,
+                        )
+                      : null;
+                  return BumpMemberCard(
+                    member: member,
+                    distanceMeters: distance,
+                    onClose: () =>
+                        setState(() => _selectedMemberId = null),
+                    onDirection: () =>
+                        _handleMemberDirection(member, appState),
+                    onChat: () => _openMemberChat(member),
+                    onDetail: () => _showMemberBottomSheet(member),
+                  );
+                },
+              ),
+            ),
           if (appState.activeDirectionRoute != null) ...[
             _buildRouteHazardBanner(appState),
             _ActiveRouteHUD(
@@ -1976,6 +2045,7 @@ class _MapScreenState extends State<MapScreen> {
             )
           else
             Positioned.fill(
+              key: const ValueKey('find_my_sheet_positioned'),
               child: FindMyDraggableSheet(
               appState: appState,
               myLocation: _myLocation,
