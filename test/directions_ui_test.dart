@@ -110,6 +110,11 @@ void main() {
       expect(find.byKey(findMyMemberDirectionKey(testMember.id)), findsOneWidget);
       expect(find.text('Chỉ đường'), findsOneWidget);
 
+      // Sheet kiểu Bump nổi trên dock (margin đáy) nên ở khung test thấp
+      // nút có thể nằm dưới mép sheet: cuộn vào tầm nhìn như người dùng thật.
+      await tester.ensureVisible(find.byKey(findMyMemberDirectionKey(testMember.id)));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(findMyMemberDirectionKey(testMember.id)));
       await tester.pumpAndSettle();
 
