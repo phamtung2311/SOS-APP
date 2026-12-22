@@ -1262,7 +1262,18 @@ class _MapScreenState extends State<MapScreen> {
                         alignment: const Alignment(0, -0.40),
                         child: GestureDetector(
                           onTap: _showMyLocationBottomSheet,
-                          child: const BumpOwnMarker(),
+                          child: BumpOwnMarker(
+                            photoUrl: appState.userProfile?.photoUrl,
+                            initial:
+                                (appState.userProfile?.displayName
+                                            .trim()
+                                            .isNotEmpty ??
+                                        false)
+                                    ? appState.userProfile!.displayName
+                                          .trim()[0]
+                                          .toUpperCase()
+                                    : null,
+                          ),
                         ),
                       ),
                     // Vùng an toàn giám hộ (Nhà, Trường học...)

@@ -116,6 +116,14 @@ class BumpAvatar extends StatelessWidget {
                 ? Image.network(
                     member.photoUrl!,
                     fit: BoxFit.cover,
+                    // Đang tải ảnh: giữ chữ cái trên màu riêng, ảnh về thì
+                    // hiện dần; tải lỗi cũng quay về chữ cái.
+                    loadingBuilder: (_, child, progress) =>
+                        progress == null ? child : _initial(),
+                    frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
+                        wasSynchronouslyLoaded || frame != null
+                        ? child
+                        : _initial(),
                     errorBuilder: (_, _, _) => _initial(),
                   )
                 : _initial(),
@@ -280,9 +288,27 @@ class _PinTailPainter extends CustomPainter {
   bool shouldRepaint(_PinTailPainter oldDelegate) => oldDelegate.color != color;
 }
 
-/// Ghim vị trí của chính người dùng: vòng sóng xanh + avatar đen.
+/// Ghim vị trí của chính người dùng: vòng sóng xanh + ảnh đại diện thật
+/// nếu có, không thì avatar đen biểu tượng người.
 class BumpOwnMarker extends StatelessWidget {
-  const BumpOwnMarker({super.key});
+  const BumpOwnMarker({super.key, this.photoUrl, this.initial});
+
+  final String? photoUrl;
+  final String? initial;
+
+  Widget _fallback() => Center(
+    child: (initial != null && initial!.isNotEmpty)
+        ? Text(
+            initial!,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+              fontSize: 18,
+              height: 1,
+            ),
+          )
+        : const Icon(Icons.person_rounded, color: Colors.white, size: 24),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -319,10 +345,16 @@ class BumpOwnMarker extends StatelessWidget {
                   ),
                 ],
               ),
-              child: const Icon(
-                Icons.person_rounded,
-                color: Colors.white,
-                size: 24,
+              child: ClipOval(
+                child: (photoUrl != null && photoUrl!.isNotEmpty)
+                    ? Image.network(
+                        photoUrl!,
+                        fit: BoxFit.cover,
+                        loadingBuilder: (_, child, progress) =>
+                            progress == null ? child : _fallback(),
+                        errorBuilder: (_, _, _) => _fallback(),
+                      )
+                    : _fallback(),
               ),
             ),
           ],
