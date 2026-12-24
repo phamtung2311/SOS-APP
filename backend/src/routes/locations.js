@@ -1,6 +1,13 @@
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
 
+const VALID_ACCESS_TYPES = new Set([
+  'map_view',
+  'sos_view',
+  'journey_view',
+  'safe_zone_check',
+]);
+
 export function createLocationsRouter({ repos, realtime, familyWatchdog = null }) {
   const router = Router();
 
@@ -8,6 +15,59 @@ export function createLocationsRouter({ repos, realtime, familyWatchdog = null }
     try {
       const list = await repos.locations.listAccessible(req.uid);
       res.json({ locations: list });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Register static /me/access-logs BEFORE /:uid so Express never treats 'me' as :uid
+  router.get('/me/access-logs', async (req, res, next) => {
+    try {
+      const logs =
+        (await repos.locationAccessLogs?.listForSubject?.(req.uid, {
+          limit: req.query.limit,
+        })) ?? [];
+      res.json({ logs });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:uid/access-log', async (req, res, next) => {
+    try {
+      const targetUid = String(req.params.uid ?? '').trim();
+      if (!targetUid) {
+        return next(httpError(400, 'BAD_REQUEST', 'Target uid is required'));
+      }
+      if (targetUid === req.uid) {
+        return next(
+          httpError(400, 'SELF_VIEW_NOT_LOGGED', 'Self location views are not logged'),
+        );
+      }
+      const allowed = await repos.users.isCircleMember(targetUid, req.uid);
+      if (!allowed) {
+        return next(httpError(403, 'FORBIDDEN', 'Not in the same family as target user'));
+      }
+
+      const rawType = req.body?.accessType ?? 'map_view';
+      const accessType = String(rawType).trim();
+      if (!VALID_ACCESS_TYPES.has(accessType)) {
+        return next(
+          httpError(
+            400,
+            'BAD_REQUEST',
+            "accessType must be 'map_view', 'sos_view', 'journey_view', or 'safe_zone_check'",
+          ),
+        );
+      }
+
+      const log = await repos.locationAccessLogs?.recordAccess?.({
+        familyId: req.body?.familyId ? String(req.body.familyId).trim() : null,
+        viewerUid: req.uid,
+        subjectUid: targetUid,
+        accessType,
+      });
+      res.status(201).json({ ok: true, log });
     } catch (err) {
       next(err);
     }
@@ -71,6 +131,14 @@ export function createLocationsRouter({ repos, realtime, familyWatchdog = null }
       const location = await repos.locations.getByUid(targetUid, req.uid);
       if (!location) {
         return next(httpError(404, 'NOT_FOUND', 'Location not found'));
+      }
+      if (req.uid !== targetUid && location.encryptedPos) {
+        await repos.locationAccessLogs?.recordAccess?.({
+          familyId: location.familyId ?? null,
+          viewerUid: req.uid,
+          subjectUid: targetUid,
+          accessType: 'map_view',
+        }).catch(() => null);
       }
       res.json({ location });
     } catch (err) {

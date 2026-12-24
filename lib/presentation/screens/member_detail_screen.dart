@@ -17,13 +17,38 @@ import 'package:sos_safe_family/presentation/widgets/nickname_dialog.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 
 /// Màn hình Chi tiết thành viên, thiết kế theo phong cách tối giản.
-class MemberDetailScreen extends StatelessWidget {
+class MemberDetailScreen extends StatefulWidget {
   const MemberDetailScreen({super.key, required this.member});
 
   final FamilyMemberItem member;
 
   @override
+  State<MemberDetailScreen> createState() => _MemberDetailScreenState();
+}
+
+class _MemberDetailScreenState extends State<MemberDetailScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final appState = AppScope.maybeOf(context);
+      if (appState != null &&
+          widget.member.id.isNotEmpty &&
+          widget.member.id != appState.currentUserUid) {
+        unawaited(
+          appState.recordLocationView(
+            widget.member.id,
+            accessType: 'map_view',
+          ),
+        );
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final member = widget.member;
     final appState = AppScope.of(context);
     final hasNickname =
         member.nickname != null && member.nickname!.trim().isNotEmpty;

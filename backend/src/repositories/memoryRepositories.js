@@ -89,6 +89,7 @@ export function createMemoryRepositories() {
   const avatarsMap = new Map();
   const trustContactsMap = new Map();
   const trustGrantsMap = new Map();
+  const locationAccessLogsList = [];
 
   const ensureUser = (uid, email = null, displayName = null) => {
     if (!usersMap.has(uid)) {
@@ -1609,6 +1610,71 @@ export function createMemoryRepositories() {
     },
   };
 
+  const VALID_LOCATION_ACCESS_TYPES = new Set([
+    'map_view',
+    'sos_view',
+    'journey_view',
+    'safe_zone_check',
+  ]);
+
+  const locationAccessLogs = {
+    async recordAccess({
+      familyId = null,
+      viewerUid,
+      subjectUid,
+      accessType = 'map_view',
+      dedupeWindowSeconds = 60,
+      now = new Date(),
+    } = {}) {
+      if (!viewerUid || !subjectUid || viewerUid === subjectUid) return null;
+      if (!VALID_LOCATION_ACCESS_TYPES.has(accessType)) return null;
+
+      const resolvedFamilyId =
+        familyId ?? (await families.resolveSharedFamilyId(viewerUid, subjectUid));
+      if (!resolvedFamilyId) return null;
+
+      const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+      const windowMs = Math.max(0, Number(dedupeWindowSeconds) || 0) * 1000;
+      if (windowMs > 0) {
+        const cutoffMs = nowMs - windowMs;
+        const recent = locationAccessLogsList.find(
+          (l) =>
+            l.viewerUid === viewerUid &&
+            l.subjectUid === subjectUid &&
+            l.accessType === accessType &&
+            new Date(l.createdAt).getTime() >= cutoffMs,
+        );
+        if (recent) return structuredClone(recent);
+      }
+
+      const viewerUser = usersMap.get(viewerUid) ?? {};
+      const viewerMember = await families.getMember(resolvedFamilyId, viewerUid);
+      const record = {
+        logId: `lalog_${crypto.randomUUID()}`,
+        familyId: resolvedFamilyId,
+        viewerUid,
+        subjectUid,
+        viewerName: viewerUser.displayName ?? 'Người thân',
+        viewerRelation: viewerMember?.relation ?? null,
+        viewerRole: viewerMember?.role ?? null,
+        viewerPhotoUrl: viewerUser.photoUrl ?? null,
+        accessType,
+        createdAt: new Date(nowMs).toISOString(),
+      };
+      locationAccessLogsList.unshift(record);
+      return structuredClone(record);
+    },
+
+    async listForSubject(subjectUid, { limit = 50 } = {}) {
+      const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+      return locationAccessLogsList
+        .filter((l) => l.subjectUid === subjectUid)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, safeLimit)
+        .map((l) => structuredClone(l));
+    },
+  };
+
   return {
     users,
     families,
@@ -1626,5 +1692,6 @@ export function createMemoryRepositories() {
     deadManSwitches,
     evidenceLedger,
     trustCircle,
+    locationAccessLogs,
   };
 }

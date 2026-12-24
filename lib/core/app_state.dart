@@ -21,6 +21,7 @@ import 'package:sos_safe_family/data/models/encrypted_sos_payload.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
+import 'package:sos_safe_family/data/models/location_access_log.dart';
 import 'package:sos_safe_family/data/models/medical_card.dart';
 import 'package:sos_safe_family/data/models/sos_drill.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
@@ -1197,6 +1198,7 @@ class AppState extends ChangeNotifier {
     _familyAlerts = const [];
     _familyTasks = const [];
     _elderCheckinsToday = const [];
+    _locationAccessLogs = const [];
     _lastFamilyAlertBanner = null;
     _lastFamilyTaskNotice = null;
     _clearMedicationReminders();
@@ -1329,6 +1331,7 @@ class AppState extends ChangeNotifier {
       unawaited(_foregroundTaskService.stop());
       _clearCurrentUserInvitationState();
     _elderCheckinsToday = const [];
+    _locationAccessLogs = const [];
     _clearMedicationReminders();
       return;
     }
@@ -2624,6 +2627,8 @@ class AppState extends ChangeNotifier {
   List<FamilyAlert> _familyAlerts = const [];
   List<FamilyTask> _familyTasks = const [];
   List<ElderCheckin> _elderCheckinsToday = const [];
+  List<LocationAccessLog> _locationAccessLogs = const [];
+  bool _isLoadingLocationAccessLogs = false;
   bool _grandparentModeOverride = false;
   final Set<String> _scheduledMedicationAlertIds = <String>{};
   List<FamilyInvitation> _incomingFamilyInvitations = const [];
@@ -2658,6 +2663,65 @@ class AppState extends ChangeNotifier {
   List<FamilyTask> get familyTasks => List.unmodifiable(_familyTasks);
   List<ElderCheckin> get elderCheckinsToday =>
       List.unmodifiable(_elderCheckinsToday);
+  List<LocationAccessLog> get locationAccessLogs =>
+      List.unmodifiable(_locationAccessLogs);
+  bool get isLoadingLocationAccessLogs => _isLoadingLocationAccessLogs;
+
+  Future<void> fetchLocationAccessLogs({int limit = 50}) async {
+    final api = _tryGetApi();
+    if (api == null) return;
+    _isLoadingLocationAccessLogs = true;
+    notifyListeners();
+    try {
+      final resp = await api.get(
+        '/api/locations/me/access-logs?limit=${limit.clamp(1, 200)}',
+      );
+      final raw = resp['logs'];
+      final parsed = raw is List
+          ? raw
+                .whereType<Map>()
+                .map(
+                  (e) =>
+                      LocationAccessLog.fromJson(Map<String, dynamic>.from(e)),
+                )
+                .where((l) => l.viewerUid.isNotEmpty)
+                .toList()
+          : <LocationAccessLog>[];
+      parsed.sort(
+        (a, b) =>
+            (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)),
+      );
+      _locationAccessLogs = List.unmodifiable(parsed);
+    } catch (e) {
+      debugPrint('[AppState] fetchLocationAccessLogs skipped: $e');
+    } finally {
+      _isLoadingLocationAccessLogs = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  /// Ghi nhật ký minh bạch khi tôi xem vị trí của thành viên khác (`subjectUid != me`).
+  Future<void> recordLocationView(
+    String subjectUid, {
+    String accessType = 'map_view',
+  }) async {
+    final cleanUid = subjectUid.trim();
+    final api = _tryGetApi();
+    if (cleanUid.isEmpty ||
+        cleanUid == _currentUserUid ||
+        api == null ||
+        _isDisposed) {
+      return;
+    }
+    try {
+      await api.post(
+        '/api/locations/$cleanUid/access-log',
+        <String, dynamic>{'accessType': accessType},
+      );
+    } catch (e) {
+      debugPrint('[AppState] recordLocationView skipped ($cleanUid): $e');
+    }
+  }
   bool get hasElderCheckedInToday {
     final me = _currentUserUid;
     if (_elderCheckinsToday.isEmpty) return false;
@@ -8594,6 +8658,7 @@ class AppState extends ChangeNotifier {
     unawaited(_foregroundTaskService.stop());
     _clearCurrentUserInvitationState();
     _elderCheckinsToday = const [];
+    _locationAccessLogs = const [];
     _clearMedicationReminders();
     _userPublicKeyCache.clear();
     _chatKeyCache.clear();

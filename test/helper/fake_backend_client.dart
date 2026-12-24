@@ -91,7 +91,9 @@ class FakeBackendStore {
   int _trustContactSeq = 0;
   int _trustGrantSeq = 0;
   int _drillSeq = 0;
+  int _locationLogSeq = 0;
   final Map<String, Map<String, dynamic>> locations = {};
+  final List<Map<String, dynamic>> locationAccessLogs = [];
   final List<Map<String, dynamic>> geofenceEvents = [];
   final Map<String, Map<String, dynamic>> sosEvents = {};
   final Map<String, Map<String, dynamic>> deadManSwitches = {};
@@ -178,6 +180,55 @@ class FakeBackendStore {
       'timer': Map<String, dynamic>.from(timer),
       'sosEvent': Map<String, dynamic>.from(event),
     };
+  }
+
+  Map<String, dynamic>? recordLocationAccessLog({
+    required String viewerUid,
+    required String subjectUid,
+    required String accessType,
+  }) {
+    if (viewerUid.isEmpty || subjectUid.isEmpty || viewerUid == subjectUid) {
+      return null;
+    }
+    final now = nowProvider();
+    final cutoff = now.subtract(const Duration(seconds: 60));
+    final recent = locationAccessLogs.where((l) {
+      if (l['viewerUid'] != viewerUid ||
+          l['subjectUid'] != subjectUid ||
+          l['accessType'] != accessType) {
+        return false;
+      }
+      final ts = DateTime.tryParse('${l['createdAt']}');
+      return ts != null && ts.isAfter(cutoff);
+    }).firstOrNull;
+    if (recent != null) {
+      return Map<String, dynamic>.from(recent);
+    }
+
+    final family = familyOf(subjectUid) ?? familyOf(viewerUid);
+    final members = (family?['members'] as List<Map<String, dynamic>>?) ?? const [];
+    final viewerMember = members
+        .where((m) => m['uid'] == viewerUid)
+        .firstOrNull;
+    final viewerUser = users[viewerUid] ?? const <String, dynamic>{};
+
+    final log = <String, dynamic>{
+      'logId': 'loclog_${++_locationLogSeq}',
+      'familyId': family?['id'],
+      'viewerUid': viewerUid,
+      'subjectUid': subjectUid,
+      'viewerName':
+          viewerUser['displayName'] ??
+          viewerMember?['displayName'] ??
+          'Thành viên',
+      'viewerRelation': viewerMember?['relation'],
+      'viewerRole': viewerMember?['role'],
+      'viewerPhotoUrl': viewerUser['photoUrl'],
+      'accessType': accessType,
+      'createdAt': now.toIso8601String(),
+    };
+    locationAccessLogs.insert(0, log);
+    return Map<String, dynamic>.from(log);
   }
 
   void createTrustGrantsForSos(
@@ -713,10 +764,30 @@ class FakeBackendApiClient implements BackendApiClient {
     }
 
     if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'locations') {
+      // Register /api/locations/me/access-logs BEFORE /api/locations/:uid
+      if (segs.length == 4 && segs[2] == 'me' && segs[3] == 'access-logs') {
+        final limit =
+            int.tryParse(uri.queryParameters['limit'] ?? '50')?.clamp(1, 200) ??
+            50;
+        final logs = store.locationAccessLogs
+            .where((l) => l['subjectUid'] == actingUid)
+            .take(limit)
+            .map((l) => Map<String, dynamic>.from(l))
+            .toList();
+        return <String, dynamic>{'logs': logs};
+      }
       if (segs.length == 3) {
-        final loc = store.locations[segs[2]];
+        final targetUid = segs[2];
+        final loc = store.locations[targetUid];
         if (loc == null) {
           throw const NotFoundException(404, 'Location not found');
+        }
+        if (targetUid != actingUid) {
+          store.recordLocationAccessLog(
+            viewerUid: actingUid,
+            subjectUid: targetUid,
+            accessType: 'map_view',
+          );
         }
         return <String, dynamic>{'location': Map<String, dynamic>.from(loc)};
       }
@@ -740,6 +811,13 @@ class FakeBackendApiClient implements BackendApiClient {
         final evt = store.sosEvents[segs[2]];
         if (evt == null) {
           throw const NotFoundException(404, 'SOS event not found');
+        }
+        if (evt['status'] == 'active' && evt['senderUid'] != actingUid) {
+          store.recordLocationAccessLog(
+            viewerUid: actingUid,
+            subjectUid: evt['senderUid'].toString(),
+            accessType: 'sos_view',
+          );
         }
         return <String, dynamic>{
           'event': Map<String, dynamic>.from(evt),
@@ -1758,6 +1836,36 @@ class FakeBackendApiClient implements BackendApiClient {
       );
       store.realtime.emit('sos:updated', record);
       return <String, dynamic>{'event': Map<String, dynamic>.from(record)};
+    }
+
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'locations' &&
+        segs[3] == 'access-log') {
+      final subjectUid = segs[2];
+      const validTypes = <String>{
+        'map_view',
+        'sos_view',
+        'journey_view',
+        'safe_zone_check',
+      };
+      final accessType = (data['accessType'] ?? 'map_view').toString().trim();
+      if (!validTypes.contains(accessType)) {
+        throw BackendApiException(
+          400,
+          'Invalid accessType: $accessType',
+          code: 'INVALID_ACCESS_TYPE',
+        );
+      }
+      if (subjectUid == actingUid) {
+        return const <String, dynamic>{'ok': true, 'ignored': true};
+      }
+      final log = store.recordLocationAccessLog(
+        viewerUid: actingUid,
+        subjectUid: subjectUid,
+        accessType: accessType,
+      );
+      return <String, dynamic>{'ok': true, 'log': log};
     }
 
     if (segs.length >= 3 && segs[0] == 'api' && segs[1] == 'trust-circle') {

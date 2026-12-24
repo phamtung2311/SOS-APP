@@ -12,6 +12,7 @@ import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
 import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
+import 'package:sos_safe_family/presentation/screens/location_access_log_screen.dart';
 import 'package:sos_safe_family/presentation/screens/medical_card_screen.dart';
 import 'package:sos_safe_family/presentation/screens/offline_sms_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
@@ -1198,6 +1199,37 @@ class ProfileScreen extends StatelessWidget {
                       context,
                       MaterialPageRoute(
                         builder: (_) => const GrandparentHomeScreen(),
+                      ),
+                    );
+                  },
+                ),
+                ListTile(
+                  key: const Key('profile_location_access_log_tile'),
+                  leading: const AppIconBox(
+                    icon: Icons.visibility_rounded,
+                    iconColor: AppColors.accentBlue,
+                    backgroundColor: AppColors.accentBlueBg,
+                  ),
+                  title: const Text(
+                    'Ai đã xem vị trí của tôi',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Nhật ký minh bạch các lượt xem vị trí & SOS',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const LocationAccessLogScreen(),
                       ),
                     );
                   },

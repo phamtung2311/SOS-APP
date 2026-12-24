@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { createPostgresFamiliesRepo } from './familyPostgres.js';
-import { isGhostUntilActive, toIsoOrNull } from './familyShared.js';
+import {
+  apiRoleFromDb,
+  isGhostUntilActive,
+  relationLabelFor,
+  toIsoOrNull,
+} from './familyShared.js';
 
 /**
  * Repository PostgreSQL theo Schema Gia đình V2 (backend/sql/schema.sql).
@@ -2286,6 +2291,116 @@ export function createPostgresRepositories(db) {
     },
   };
 
+  const VALID_LOCATION_ACCESS_TYPES = new Set([
+    'map_view',
+    'sos_view',
+    'journey_view',
+    'safe_zone_check',
+  ]);
+
+  function mapLocationAccessLogRow(r) {
+    if (!r) return null;
+    return {
+      logId: r.log_id,
+      familyId: r.family_id,
+      viewerUid: r.viewer_uid,
+      viewerName: r.viewer_name ?? 'Người thân',
+      viewerRelation: r.viewer_db_role
+        ? relationLabelFor(r.family_relation, r.relation_label)
+        : null,
+      viewerRole: r.viewer_db_role ? apiRoleFromDb(r.viewer_db_role) : null,
+      viewerPhotoUrl: r.viewer_photo_url ?? null,
+      accessType: r.access_type,
+      createdAt: toIso(r.created_at),
+    };
+  }
+
+  const ACCESS_LOG_SELECT = `
+    SELECT l.*,
+           u.display_name AS viewer_name,
+           u.photo_url AS viewer_photo_url,
+           fm.family_role AS viewer_db_role,
+           fm.family_relation,
+           fm.relation_label
+    FROM location_access_logs l
+    INNER JOIN users u ON u.uid = l.viewer_uid
+    LEFT JOIN family_members fm
+      ON fm.family_id = l.family_id AND fm.user_uid = l.viewer_uid`;
+
+  const locationAccessLogs = {
+    async recordAccess({
+      familyId = null,
+      viewerUid,
+      subjectUid,
+      accessType = 'map_view',
+      dedupeWindowSeconds = 60,
+      now = new Date(),
+    } = {}) {
+      if (!viewerUid || !subjectUid || viewerUid === subjectUid) return null;
+      if (!VALID_LOCATION_ACCESS_TYPES.has(accessType)) return null;
+
+      const resolvedFamilyId =
+        familyId ?? (await families.resolveSharedFamilyId(viewerUid, subjectUid));
+      if (!resolvedFamilyId) return null;
+
+      const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+      const windowSec = Math.max(0, Number(dedupeWindowSeconds) || 0);
+      if (windowSec > 0) {
+        const sinceIso = new Date(nowMs - windowSec * 1000).toISOString();
+        const recent = await db.query(
+          `${ACCESS_LOG_SELECT}
+           WHERE l.viewer_uid = $1
+             AND l.subject_uid = $2
+             AND l.access_type = $3
+             AND l.created_at >= $4::timestamptz
+           ORDER BY l.created_at DESC LIMIT 1`,
+          [viewerUid, subjectUid, accessType, sinceIso],
+        );
+        if (recent.length) {
+          return mapLocationAccessLogRow(recent[0]);
+        }
+      }
+
+      const logId = `lalog_${crypto.randomUUID()}`;
+      const createdAtIso = new Date(nowMs).toISOString();
+      await db.query(
+        `INSERT INTO location_access_logs
+           (log_id, family_id, viewer_uid, subject_uid, access_type, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6::timestamptz)`,
+        [logId, resolvedFamilyId, viewerUid, subjectUid, accessType, createdAtIso],
+      );
+      const inserted = await db.query(
+        `${ACCESS_LOG_SELECT} WHERE l.log_id = $1 LIMIT 1`,
+        [logId],
+      );
+      return inserted.length
+        ? mapLocationAccessLogRow(inserted[0])
+        : {
+            logId,
+            familyId: resolvedFamilyId,
+            viewerUid,
+            viewerName: 'Người thân',
+            viewerRelation: null,
+            viewerRole: null,
+            viewerPhotoUrl: null,
+            accessType,
+            createdAt: createdAtIso,
+          };
+    },
+
+    async listForSubject(subjectUid, { limit = 50 } = {}) {
+      const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+      const rows = await db.query(
+        `${ACCESS_LOG_SELECT}
+         WHERE l.subject_uid = $1
+         ORDER BY l.created_at DESC
+         LIMIT $2`,
+        [subjectUid, safeLimit],
+      );
+      return rows.map(mapLocationAccessLogRow);
+    },
+  };
+
   return {
     users,
     families,
@@ -2303,5 +2418,6 @@ export function createPostgresRepositories(db) {
     deadManSwitches,
     evidenceLedger,
     trustCircle,
+    locationAccessLogs,
   };
 }

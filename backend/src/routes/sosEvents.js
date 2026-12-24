@@ -284,6 +284,14 @@ export function createSosEventsRouter({
       if (!event) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
       const allowed = await repos.users.isCircleMember(event.senderUid, req.uid);
       if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in the SOS family'));
+      if (req.uid !== event.senderUid) {
+        await repos.locationAccessLogs?.recordAccess?.({
+          familyId: event.familyId ?? null,
+          viewerUid: req.uid,
+          subjectUid: event.senderUid,
+          accessType: 'sos_view',
+        }).catch(() => null);
+      }
       const responders = (await repos.sosEvents.listResponders?.(event.sosId)) ?? [];
       res.json({ event: { ...event, responders }, responders });
     } catch (err) {

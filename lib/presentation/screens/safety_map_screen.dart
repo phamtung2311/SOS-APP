@@ -26,6 +26,7 @@ import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
+import 'package:sos_safe_family/presentation/screens/location_access_log_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/ai_risk_badge.dart';
 import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
@@ -217,6 +218,10 @@ class _MapScreenState extends State<MapScreen> {
       _mapController.move(member.location!, 16.5);
     }
     setState(() => _selectedMemberId = member.id);
+    final appState = AppScope.read(context);
+    if (member.id.isNotEmpty && member.id != appState.currentUserUid) {
+      unawaited(appState.recordLocationView(member.id, accessType: 'map_view'));
+    }
   }
 
   void _openMemberChat(FamilyMemberItem member) {
@@ -1410,6 +1415,48 @@ class _MapScreenState extends State<MapScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  Material(
+                    color: Colors.white.withValues(alpha: 0.94),
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(999),
+                    child: InkWell(
+                      key: const Key('map_location_access_log_btn'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const LocationAccessLogScreen(),
+                          ),
+                        );
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.visibility_rounded,
+                              size: 17,
+                              color: AppColors.accentBlue,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'Ai đã xem vị trí',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   Material(
                     color: appState.activeDisasterSession?.isActive == true
                         ? AppColors.dangerBg
