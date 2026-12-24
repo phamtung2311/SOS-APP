@@ -928,16 +928,19 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         );
         taskId = t.length ? t[0].task_id : null;
       }
+      const notifyScope = ['parents_only', 'family_group', 'both'].includes(alert.notifyScope)
+        ? alert.notifyScope
+        : (dbType === 'protection_health_degraded' ? 'parents_only' : 'both');
       const rows = await db.query(
         `INSERT INTO family_alerts
            (alert_id, family_id, subject_uid, alert_type, severity, notify_scope,
             title, body, metadata_json, dedupe_key, zone_id, sos_id, task_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, 'both', $6, $7, $8::jsonb, $9, $10, $11, $12,
-                 COALESCE($13::timestamptz, CURRENT_TIMESTAMP))
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13,
+                 COALESCE($14::timestamptz, CURRENT_TIMESTAMP))
          RETURNING *`,
         [
           alert.id, alert.familyId, subjectUid, dbType, alertSeverityForDbType(dbType),
-          alert.title, alert.body ?? '', JSON.stringify(metadata),
+          notifyScope, alert.title, alert.body ?? '', JSON.stringify(metadata),
           alert.dedupeKey ?? null, zoneId, sosId, taskId, toIsoOrNull(alert.createdAt),
         ],
       );
@@ -1282,6 +1285,123 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         );
       }
       return repo.getTask(task.familyId, occurrenceId);
+    },
+
+    // --- Protection Health (R3.3) ---
+    async upsertProtectionHealth(uid, data) {
+      await ensureUserExists(db, uid);
+      const checkedAt = toIsoOrNull(data.checkedAt) ?? new Date().toISOString();
+      const issues = Array.isArray(data.issues) ? data.issues : [];
+      const rows = await db.query(
+        `INSERT INTO protection_health_snapshots
+           (user_uid, status, issues_json, oem_manufacturer, battery_opt_exempt,
+            gps_enabled, background_location_granted, notifications_enabled,
+            background_service_running, checked_at)
+         VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+         ON CONFLICT (user_uid) DO UPDATE SET
+           status = EXCLUDED.status,
+           issues_json = EXCLUDED.issues_json,
+           oem_manufacturer = EXCLUDED.oem_manufacturer,
+           battery_opt_exempt = EXCLUDED.battery_opt_exempt,
+           gps_enabled = EXCLUDED.gps_enabled,
+           background_location_granted = EXCLUDED.background_location_granted,
+           notifications_enabled = EXCLUDED.notifications_enabled,
+           background_service_running = EXCLUDED.background_service_running,
+           checked_at = EXCLUDED.checked_at
+         RETURNING *`,
+        [
+          uid,
+          data.status,
+          JSON.stringify(issues),
+          data.oemManufacturer ?? null,
+          data.batteryOptExempt !== false,
+          data.gpsEnabled !== false,
+          data.backgroundLocationGranted !== false,
+          data.notificationsEnabled !== false,
+          data.backgroundServiceRunning !== false,
+          checkedAt,
+        ],
+      );
+      const r = rows[0];
+      return {
+        uid: r.user_uid,
+        status: r.status,
+        issues: parseJson(r.issues_json, []),
+        oemManufacturer: r.oem_manufacturer ?? null,
+        batteryOptExempt: Boolean(r.battery_opt_exempt),
+        gpsEnabled: Boolean(r.gps_enabled),
+        backgroundLocationGranted: Boolean(r.background_location_granted),
+        notificationsEnabled: Boolean(r.notifications_enabled),
+        backgroundServiceRunning: Boolean(r.background_service_running),
+        checkedAt: toIsoOrNull(r.checked_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+    },
+
+    async getProtectionHealth(uid) {
+      const rows = await db.query(
+        'SELECT * FROM protection_health_snapshots WHERE user_uid = $1 LIMIT 1',
+        [uid],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        uid: r.user_uid,
+        status: r.status,
+        issues: parseJson(r.issues_json, []),
+        oemManufacturer: r.oem_manufacturer ?? null,
+        batteryOptExempt: Boolean(r.battery_opt_exempt),
+        gpsEnabled: Boolean(r.gps_enabled),
+        backgroundLocationGranted: Boolean(r.background_location_granted),
+        notificationsEnabled: Boolean(r.notifications_enabled),
+        backgroundServiceRunning: Boolean(r.background_service_running),
+        checkedAt: toIsoOrNull(r.checked_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+    },
+
+    async listProtectionHealthForFamily(familyId) {
+      const rows = await db.query(
+        `SELECT fm.user_uid, fm.family_role, u.display_name,
+                phs.status AS health_status, phs.issues_json, phs.oem_manufacturer,
+                phs.battery_opt_exempt, phs.gps_enabled,
+                phs.background_location_granted, phs.notifications_enabled,
+                phs.background_service_running, phs.checked_at
+         FROM family_members fm
+         INNER JOIN users u ON u.uid = fm.user_uid
+         LEFT JOIN protection_health_snapshots phs ON phs.user_uid = fm.user_uid
+         WHERE fm.family_id = $1 AND fm.status = 'active'
+         ORDER BY fm.joined_at ASC, fm.user_uid ASC`,
+        [familyId],
+      );
+      return rows.map((r) => ({
+        uid: r.user_uid,
+        displayName: r.display_name ?? 'Người dùng',
+        familyRole: apiRoleFromDb(r.family_role),
+        status: r.health_status ?? 'unknown',
+        issues: r.health_status ? parseJson(r.issues_json, []) : [],
+        oemManufacturer: r.oem_manufacturer ?? null,
+        batteryOptExempt: r.health_status ? Boolean(r.battery_opt_exempt) : null,
+        gpsEnabled: r.health_status ? Boolean(r.gps_enabled) : null,
+        backgroundLocationGranted: r.health_status ? Boolean(r.background_location_granted) : null,
+        notificationsEnabled: r.health_status ? Boolean(r.notifications_enabled) : null,
+        backgroundServiceRunning: r.health_status ? Boolean(r.background_service_running) : null,
+        checkedAt: toIsoOrNull(r.checked_at),
+      }));
+    },
+
+    async resolveProtectionHealthAlerts(familyId, subjectUid) {
+      const rows = await db.query(
+        `UPDATE family_alerts
+         SET status = 'resolved', resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)
+         WHERE family_id = $1
+           AND subject_uid = $2
+           AND alert_type IN ('protection_health_degraded', 'gps_disabled')
+           AND status IN ('active', 'acknowledged')
+         RETURNING alert_id`,
+        [familyId, subjectUid],
+      );
+      return rows.length;
     },
   };
 

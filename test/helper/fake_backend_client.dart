@@ -69,6 +69,8 @@ class FakeBackendStore {
   final Map<String, List<Map<String, dynamic>>> familyTasks = {};
   final Map<String, List<Map<String, dynamic>>> sosResponders = {};
   final Map<String, Map<String, dynamic>> ghostByUid = {};
+  final Map<String, Map<String, dynamic>> protectionHealthByUid = {};
+  final Map<String, DateTime> protectionHealthLastAlertAtByUid = {};
   final Map<String, Map<String, dynamic>> safeZones = {};
   final Map<String, String> avatarByUid = {};
   bool enforceFamilyForSos = false;
@@ -430,6 +432,34 @@ class FakeBackendApiClient implements BackendApiClient {
         }
         if (segs.length == 4 && segs[3] == 'chat') {
           return {'chat': _ensureFamilyChat(f)};
+        }
+        if (segs.length == 4 && segs[3] == 'protection-health') {
+          final members = (f['members'] as List<Map<String, dynamic>>).map((m) {
+            final uid = m['uid'].toString();
+            final user = store.users[uid] ?? const <String, dynamic>{};
+            final saved = store.protectionHealthByUid[uid];
+            return <String, dynamic>{
+              'uid': uid,
+              'displayName':
+                  user['displayName'] ?? m['displayName'] ?? 'Thành viên',
+              'familyRole': m['role'],
+              'status': saved?['status'] ?? 'healthy',
+              'issues': saved?['issues'] ?? const <String>[],
+              'oemManufacturer': saved?['oemManufacturer'] ?? '',
+              'batteryOptExempt': saved?['batteryOptExempt'] ?? true,
+              'gpsEnabled': saved?['gpsEnabled'] ?? true,
+              'backgroundLocationGranted':
+                  saved?['backgroundLocationGranted'] ?? true,
+              'notificationsEnabled': saved?['notificationsEnabled'] ?? true,
+              'backgroundServiceRunning':
+                  saved?['backgroundServiceRunning'] ?? true,
+              'checkedAt': saved?['checkedAt'],
+            };
+          }).toList();
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'members': members,
+          };
         }
         if (segs.length == 5 && segs[3] == 'chat' && segs[4] == 'messages') {
           final chatId = 'chat_${segs[2]}';
@@ -1283,6 +1313,66 @@ class FakeBackendApiClient implements BackendApiClient {
         segs[3] == 'fcm-token') {
       store.fcmTokens[actingUid] = (data['fcmToken'] ?? '').toString();
       return <String, dynamic>{'ok': true};
+    }
+
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'users' &&
+        segs[2] == 'me' &&
+        segs[3] == 'protection-health') {
+      final now = store.nowProvider();
+      final status = (data['status'] ?? 'healthy').toString();
+      final issues = (data['issues'] is List)
+          ? (data['issues'] as List).map((e) => e.toString()).toList()
+          : <String>[];
+      final prev = store.protectionHealthByUid[actingUid];
+      final prevStatus = prev?['status']?.toString() ?? 'healthy';
+      final snapshot = <String, dynamic>{
+        'status': status,
+        'issues': issues,
+        'oemManufacturer': (data['oemManufacturer'] ?? '').toString(),
+        'batteryOptExempt': data['batteryOptExempt'] != false,
+        'gpsEnabled': data['gpsEnabled'] != false,
+        'backgroundLocationGranted':
+            data['backgroundLocationGranted'] != false,
+        'notificationsEnabled': data['notificationsEnabled'] != false,
+        'backgroundServiceRunning': data['backgroundServiceRunning'] != false,
+        'checkedAt': (data['checkedAt'] ?? now.toIso8601String()).toString(),
+      };
+      store.protectionHealthByUid[actingUid] = snapshot;
+
+      final family = store.familyOf(actingUid);
+      if (family != null) {
+        final famId = family['id'].toString();
+        final lastAlertAt = store.protectionHealthLastAlertAtByUid[actingUid];
+        final withinCooldown =
+            lastAlertAt != null &&
+            now.difference(lastAlertAt) < const Duration(minutes: 30);
+
+        if (status == 'degraded' || status == 'critical') {
+          if (prevStatus != status || !withinCooldown) {
+            _addAlert(
+              famId,
+              'protection_health_degraded',
+              'Cảnh báo sức khỏe bảo vệ',
+              'Thiết bị thành viên đang ở mức $status',
+              childUid: actingUid,
+            );
+            store.protectionHealthLastAlertAtByUid[actingUid] = now;
+          }
+        } else if (status == 'healthy' &&
+            (prevStatus == 'degraded' || prevStatus == 'critical')) {
+          _addAlert(
+            famId,
+            'protection_health_recovered',
+            'Sức khỏe bảo vệ đã khôi phục',
+            'Thiết bị thành viên đã an toàn trở lại',
+            childUid: actingUid,
+          );
+          store.protectionHealthLastAlertAtByUid.remove(actingUid);
+        }
+      }
+      return Map<String, dynamic>.from(snapshot);
     }
 
     if (segs.length == 3 &&

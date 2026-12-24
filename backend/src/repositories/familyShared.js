@@ -90,6 +90,8 @@ const ALERT_API_TO_DB = new Map([
   ['member_joined', 'member_joined'],
   ['member_removed', 'member_removed'],
   ['member_role_changed', 'member_role_changed'],
+  ['protection_health_degraded', 'protection_health_degraded'],
+  ['protection_health_recovered', 'protection_health_recovered'],
 ]);
 const ALERT_DB_TO_API = new Map([...ALERT_API_TO_DB.entries()].map(([a, b]) => [b, a]));
 export const alertTypeToDb = (type) => ALERT_API_TO_DB.get(type) ?? type;
@@ -108,6 +110,7 @@ export function alertSeverityForDbType(dbType) {
       'member_joined',
       'member_removed',
       'member_role_changed',
+      'protection_health_recovered',
     ].includes(dbType)
   ) {
     return 'INFO';

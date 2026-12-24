@@ -319,11 +319,19 @@ class FamilyAlert {
   bool get isMemberJoined => type == 'member_joined';
   bool get isMemberRemoved => type == 'member_removed';
   bool get isMemberRoleChanged => type == 'member_role_changed';
+  bool get isProtectionHealthDegraded => type == 'protection_health_degraded';
+  bool get isProtectionHealthRecovered =>
+      type == 'protection_health_recovered';
   bool get isMemberEvent =>
       isMemberJoined || isMemberRemoved || isMemberRoleChanged;
 
   /// Cảnh báo cần phụ huynh chú ý ngay (đỏ), còn lại là thông tin.
-  bool get isUrgent => isSafeZoneExit || isSignalLost || isTaskOverdue || isSos;
+  bool get isUrgent =>
+      isSafeZoneExit ||
+      isSignalLost ||
+      isTaskOverdue ||
+      isSos ||
+      isProtectionHealthDegraded;
 
   String get typeLabel => switch (type) {
     'safe_zone_exit' => 'Ra khỏi vùng an toàn',
@@ -341,6 +349,8 @@ class FamilyAlert {
     'member_joined' => 'Thành viên mới gia nhập',
     'member_removed' => 'Thành viên rời gia đình',
     'member_role_changed' => 'Cập nhật vai trò',
+    'protection_health_degraded' => 'Sức khỏe bảo vệ suy giảm',
+    'protection_health_recovered' => 'Sức khỏe bảo vệ đã khôi phục',
     _ => 'Thông báo gia đình',
   };
 
@@ -535,4 +545,65 @@ String familyDateTimeLabel(DateTime? time) {
       local.day == now.day;
   if (sameDay) return 'Hôm nay ${familyTimeLabel(local)}';
   return '${local.day.toString().padLeft(2, '0')}/${local.month.toString().padLeft(2, '0')} ${familyTimeLabel(local)}';
+}
+
+/// Trạng thái sức khỏe bảo vệ của từng thành viên gia đình (R3.3).
+class FamilyMemberProtectionHealth {
+  const FamilyMemberProtectionHealth({
+    required this.uid,
+    required this.displayName,
+    this.familyRole,
+    this.status = 'healthy',
+    this.issues = const <String>[],
+    this.oemManufacturer,
+    this.batteryOptExempt = true,
+    this.gpsEnabled = true,
+    this.backgroundLocationGranted = true,
+    this.notificationsEnabled = true,
+    this.backgroundServiceRunning = true,
+    this.checkedAt,
+  });
+
+  final String uid;
+  final String displayName;
+  final String? familyRole;
+  final String status; // healthy | degraded | critical
+  final List<String> issues;
+  final String? oemManufacturer;
+  final bool batteryOptExempt;
+  final bool gpsEnabled;
+  final bool backgroundLocationGranted;
+  final bool notificationsEnabled;
+  final bool backgroundServiceRunning;
+  final DateTime? checkedAt;
+
+  bool get isHealthy => status == 'healthy';
+  bool get isDegraded => status == 'degraded';
+  bool get isCritical => status == 'critical';
+
+  String get statusLabel => switch (status) {
+    'critical' => 'Nghiêm trọng',
+    'degraded' => 'Cảnh báo',
+    _ => 'An toàn',
+  };
+
+  factory FamilyMemberProtectionHealth.fromJson(Map<String, dynamic> json) {
+    final rawIssues = json['issues'];
+    return FamilyMemberProtectionHealth(
+      uid: _str(json['uid'] ?? json['userUid']),
+      displayName: _strOrNull(json['displayName']) ?? 'Thành viên',
+      familyRole: _strOrNull(json['familyRole'] ?? json['role']),
+      status: _strOrNull(json['status']) ?? 'healthy',
+      issues: rawIssues is List
+          ? rawIssues.map((e) => e.toString()).toList(growable: false)
+          : const <String>[],
+      oemManufacturer: _strOrNull(json['oemManufacturer']),
+      batteryOptExempt: json['batteryOptExempt'] != false,
+      gpsEnabled: json['gpsEnabled'] != false,
+      backgroundLocationGranted: json['backgroundLocationGranted'] != false,
+      notificationsEnabled: json['notificationsEnabled'] != false,
+      backgroundServiceRunning: json['backgroundServiceRunning'] != false,
+      checkedAt: _parseDate(json['checkedAt']),
+    );
+  }
 }

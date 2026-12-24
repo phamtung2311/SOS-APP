@@ -8,8 +8,10 @@ import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
+import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
 import 'package:sos_safe_family/presentation/screens/offline_sms_settings_screen.dart';
+import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
 import 'package:sos_safe_family/presentation/screens/quick_trigger_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
@@ -1002,6 +1004,59 @@ class ProfileScreen extends StatelessWidget {
                       MaterialPageRoute(
                         builder: (_) => const OfflineSmsSettingsScreen(),
                       ),
+                    );
+                  },
+                ),
+                Builder(
+                  builder: (context) {
+                    final healthStatus =
+                        state.protectionHealthSnapshot?.status ??
+                        ProtectionHealthStatus.healthy;
+                    final pillFg = healthStatus == ProtectionHealthStatus.critical
+                        ? AppColors.danger
+                        : (healthStatus == ProtectionHealthStatus.degraded
+                              ? AppColors.warningAmber
+                              : AppColors.safeGreen);
+                    final pillBg = healthStatus == ProtectionHealthStatus.critical
+                        ? AppColors.dangerBg
+                        : (healthStatus == ProtectionHealthStatus.degraded
+                              ? AppColors.warningBg
+                              : AppColors.safeBg);
+                    return ListTile(
+                      key: const Key('profile_protection_health_tile'),
+                      leading: AppIconBox(
+                        icon: Icons.health_and_safety_rounded,
+                        iconColor: pillFg,
+                        backgroundColor: pillBg,
+                      ),
+                      title: const Text(
+                        'Sức khỏe bảo vệ',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Kiểm tra GPS, quyền chạy nền & tối ưu pin OEM',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      trailing: StatusPill(
+                        label: ProtectionHealthStatus.label(healthStatus),
+                        foregroundColor: pillFg,
+                        backgroundColor: pillBg,
+                        fontSize: 11,
+                      ),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ProtectionHealthScreen(),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),

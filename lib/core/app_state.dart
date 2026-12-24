@@ -42,6 +42,7 @@ import 'package:sos_safe_family/data/services/native_security_service.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
 import 'package:sos_safe_family/data/services/offline_sms_service.dart';
+import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/data/services/push_service.dart';
 import 'package:sos_safe_family/data/services/realtime_socket_service.dart';
@@ -338,6 +339,7 @@ class AppState extends ChangeNotifier {
     LocationForegroundTaskService? foregroundTaskService,
     ExternalSosTriggerService? externalSosTriggerService,
     OfflineSmsService? offlineSmsService,
+    ProtectionHealthService? protectionHealthService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -426,6 +428,21 @@ class AppState extends ChangeNotifier {
     _offlineSmsService =
         offlineSmsService ??
         OfflineSmsService(secureStorage: _storage, cryptoService: _crypto);
+    _protectionHealthService =
+        protectionHealthService ??
+        ProtectionHealthService(
+          apiProvider: _tryGetApi,
+          isLocationSharingActive: () =>
+              _isMyLocationSharingEnabled ||
+              isLocationLockedByGuardian ||
+              _deadManSwitchService.isArmed,
+          onRestartBackgroundService: () => _foregroundTaskService.syncServiceState(
+            isSharingLocation:
+                _isMyLocationSharingEnabled || _deadManSwitchService.isArmed,
+            isSosActive: isSosActive,
+          ),
+        );
+    _protectionHealthService.addListener(_onProtectionHealthChanged);
     _deadManSwitchService = DeadManSwitchService(
       apiProvider: _tryGetApi,
       biometricService: _biometric,
@@ -493,6 +510,16 @@ class AppState extends ChangeNotifier {
     _initAuthListener();
     unawaited(_externalSosTriggerService.initialize());
     unawaited(_offlineSmsService.initialize());
+    unawaited(_protectionHealthService.checkHealth());
+    try {
+      _lifecycleListener = AppLifecycleListener(
+        onResume: () {
+          if (!_isDisposed && _currentUserUid != null) {
+            unawaited(refreshProtectionHealth());
+          }
+        },
+      );
+    } catch (_) {}
     // Nạp biệt danh & cài đặt khóa nhạy cảm từ local storage (không chặn UI khởi động).
     unawaited(loadSensitiveDataLockSetting());
     loadMemberNicknames();
@@ -510,6 +537,8 @@ class AppState extends ChangeNotifier {
   late final DeadManSwitchService _deadManSwitchService;
   late final ExternalSosTriggerService _externalSosTriggerService;
   late final OfflineSmsService _offlineSmsService;
+  late final ProtectionHealthService _protectionHealthService;
+  AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
   late final LocationShareService _locationShareService;
@@ -523,7 +552,34 @@ class AppState extends ChangeNotifier {
   ExternalSosTriggerService get externalSosTriggerService =>
       _externalSosTriggerService;
   OfflineSmsService get offlineSmsService => _offlineSmsService;
+  ProtectionHealthService get protectionHealthService =>
+      _protectionHealthService;
+  ProtectionHealthSnapshot? get protectionHealthSnapshot =>
+      _protectionHealthService.snapshot;
+  List<FamilyMemberProtectionHealth> get familyProtectionHealth =>
+      _protectionHealthService.familyMembersHealth;
   SosAudioService get sosAudioService => _sosAudioService;
+
+  void _onProtectionHealthChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  Future<ProtectionHealthSnapshot> refreshProtectionHealth({
+    bool forceSync = false,
+  }) async {
+    final snap = await _protectionHealthService.checkHealth(
+      forceSync: forceSync,
+    );
+    final family = myFamily;
+    if (family != null && _tryGetApi() != null) {
+      unawaited(
+        _protectionHealthService.fetchFamilyProtectionHealth(family.id),
+      );
+    }
+    return snap;
+  }
+
+  Future<void> syncProtectionHealth() => _protectionHealthService.syncHealth();
 
   String? _forcedSecurityNotice;
   String? get forcedSecurityNotice => _forcedSecurityNotice;
@@ -841,7 +897,8 @@ class AppState extends ChangeNotifier {
         unawaited(realtime.connect());
       }
       unawaited(_deadManSwitchService.syncActiveTimer());
-    unawaited(_externalSosTriggerService.consumePendingTriggers());
+      unawaited(_externalSosTriggerService.consumePendingTriggers());
+      unawaited(_protectionHealthService.checkHealth());
       if (!_hasSyncedCircleMembers) {
         await _auth.syncCurrentProfileToBackend();
         await refreshSocialAndCircle();
@@ -1090,6 +1147,7 @@ class AppState extends ChangeNotifier {
 
     unawaited(_deadManSwitchService.syncActiveTimer());
     unawaited(_externalSosTriggerService.consumePendingTriggers());
+    unawaited(_protectionHealthService.checkHealth());
 
     if (_tryGetApi() != null) {
       unawaited(refreshFamilyData());
@@ -1118,7 +1176,8 @@ class AppState extends ChangeNotifier {
         unawaited(syncCircleJourneys());
         unawaited(_deviceMdm.syncAndExecutePendingCommands());
         unawaited(_deadManSwitchService.syncActiveTimer());
-    unawaited(_externalSosTriggerService.consumePendingTriggers());
+        unawaited(_externalSosTriggerService.consumePendingTriggers());
+        unawaited(_protectionHealthService.checkHealth());
         unawaited(refreshSosEventsFromServer());
       });
       _deviceCommandSub = realtime.events('device:command').listen((data) {
@@ -2594,6 +2653,7 @@ class AppState extends ChangeNotifier {
           _refreshFamilyAlerts(api, family.id),
           _refreshFamilyTasks(api, family.id),
           _refreshIncomingInvitations(api),
+          _protectionHealthService.fetchFamilyProtectionHealth(family.id),
           if (family.iAmParent) _refreshOutgoingInvitations(api, family.id),
         ]);
         if (!family.iAmParent) _outgoingFamilyInvitations = const [];
@@ -7995,6 +8055,7 @@ class AppState extends ChangeNotifier {
       unawaited(_encryptedLocalDb.clearOwnerData(prevUid));
     }
     _deviceMdm.resetSessionState();
+    _protectionHealthService.clearSession();
     unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
     _clearCurrentUserInvitationState();
@@ -8098,6 +8159,9 @@ class AppState extends ChangeNotifier {
     _deadManSwitchService.dispose();
     _externalSosTriggerService.dispose();
     _offlineSmsService.dispose();
+    _protectionHealthService.removeListener(_onProtectionHealthChanged);
+    _protectionHealthService.dispose();
+    _lifecycleListener?.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();
     unawaited(_sosAudioService.dispose());

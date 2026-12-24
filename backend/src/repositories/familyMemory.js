@@ -18,6 +18,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
   const emailInvitesMap = new Map(); // invitationId -> record
   const alertsList = [];
   const tasksMap = new Map(); // occurrenceId -> task (API shape)
+  const protectionHealthMap = new Map(); // uid -> snapshot
 
   const key = (familyId, uid) => `${familyId}:${uid}`;
   const rawMembers = (familyId) => [...membersMap.values()]
@@ -556,6 +557,9 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         childUid: alert.childUid ?? null,
         subjectUid: alert.childUid ?? alert.subjectUid ?? null,
         type: alert.type,
+        notifyScope:
+          alert.notifyScope ??
+          (alert.type === 'protection_health_degraded' ? 'parents_only' : 'both'),
         title: alert.title,
         body: alert.body ?? '',
         metadata: alert.metadata ?? {},
@@ -754,6 +758,71 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       const current = tasksMap.get(task.id);
       if (current) current.nextTaskId = next.id;
       return next;
+    },
+
+    // --- Protection Health (R3.3) ---
+    async upsertProtectionHealth(uid, data) {
+      ensureUser(uid);
+      const now = new Date().toISOString();
+      const record = {
+        uid,
+        status: data.status,
+        issues: Array.isArray(data.issues) ? [...data.issues] : [],
+        oemManufacturer: data.oemManufacturer ?? null,
+        batteryOptExempt: data.batteryOptExempt !== false,
+        gpsEnabled: data.gpsEnabled !== false,
+        backgroundLocationGranted: data.backgroundLocationGranted !== false,
+        notificationsEnabled: data.notificationsEnabled !== false,
+        backgroundServiceRunning: data.backgroundServiceRunning !== false,
+        checkedAt: toIsoOrNull(data.checkedAt) ?? now,
+        updatedAt: now,
+      };
+      protectionHealthMap.set(uid, record);
+      return structuredClone(record);
+    },
+
+    async getProtectionHealth(uid) {
+      const rec = protectionHealthMap.get(uid);
+      return rec ? structuredClone(rec) : null;
+    },
+
+    async listProtectionHealthForFamily(familyId) {
+      return rawMembers(familyId).map((m) => {
+        const u = usersMap.get(m.uid) ?? {};
+        const snap = protectionHealthMap.get(m.uid) ?? null;
+        return {
+          uid: m.uid,
+          displayName: u.displayName ?? 'Người dùng',
+          familyRole: m.role,
+          status: snap?.status ?? 'unknown',
+          issues: snap ? [...snap.issues] : [],
+          oemManufacturer: snap?.oemManufacturer ?? null,
+          batteryOptExempt: snap ? snap.batteryOptExempt : null,
+          gpsEnabled: snap ? snap.gpsEnabled : null,
+          backgroundLocationGranted: snap ? snap.backgroundLocationGranted : null,
+          notificationsEnabled: snap ? snap.notificationsEnabled : null,
+          backgroundServiceRunning: snap ? snap.backgroundServiceRunning : null,
+          checkedAt: snap?.checkedAt ?? null,
+        };
+      });
+    },
+
+    async resolveProtectionHealthAlerts(familyId, subjectUid) {
+      let count = 0;
+      const now = new Date().toISOString();
+      for (const a of alertsList) {
+        if (
+          a.familyId === familyId &&
+          a.subjectUid === subjectUid &&
+          (a.type === 'protection_health_degraded' || a.type === 'gps_disabled') &&
+          (a.status === 'active' || a.status === 'acknowledged')
+        ) {
+          a.status = 'resolved';
+          a.resolvedAt = a.resolvedAt ?? now;
+          count += 1;
+        }
+      }
+      return count;
     },
   };
 

@@ -527,6 +527,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
     'safe_zone_enter',
     'task_done',
     'task_overdue',
+    'protection_health_degraded',
   ]);
 
   router.get('/:familyId/alerts', async (req, res, next) => {

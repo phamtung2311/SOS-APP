@@ -658,7 +658,9 @@ CREATE TABLE IF NOT EXISTS family_alerts (
       'task_done',
       'member_joined',
       'member_removed',
-      'member_role_changed'
+      'member_role_changed',
+      'protection_health_degraded',
+      'protection_health_recovered'
     )
   ),
   severity VARCHAR(16) NOT NULL DEFAULT 'HIGH'
@@ -863,6 +865,29 @@ CREATE TABLE IF NOT EXISTS user_avatars (
 DROP TRIGGER IF EXISTS trg_user_avatars_updated_at ON user_avatars;
 CREATE TRIGGER trg_user_avatars_updated_at
   BEFORE UPDATE ON user_avatars
+  FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
+
+-- 27. Trạng thái sức khỏe bảo vệ thiết bị (Protection Health Check — R3.3)
+CREATE TABLE IF NOT EXISTS protection_health_snapshots (
+  user_uid VARCHAR(128) PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  status VARCHAR(16) NOT NULL DEFAULT 'healthy'
+    CHECK (status IN ('healthy', 'degraded', 'critical')),
+  issues_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  oem_manufacturer TEXT NULL,
+  battery_opt_exempt BOOLEAN NOT NULL DEFAULT TRUE,
+  gps_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  background_location_granted BOOLEAN NOT NULL DEFAULT TRUE,
+  notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  background_service_running BOOLEAN NOT NULL DEFAULT TRUE,
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_protection_health_status
+  ON protection_health_snapshots (status, updated_at DESC);
+
+DROP TRIGGER IF EXISTS trg_protection_health_updated_at ON protection_health_snapshots;
+CREATE TRIGGER trg_protection_health_updated_at
+  BEFORE UPDATE ON protection_health_snapshots
   FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
 
 -- =============================================================================

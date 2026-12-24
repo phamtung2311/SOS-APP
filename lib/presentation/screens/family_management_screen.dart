@@ -11,6 +11,7 @@ import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_group_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
+import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/family_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/sensitive_access_gate.dart';
@@ -1100,6 +1101,41 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                   icon: Icons.lock_rounded,
                   label: 'Giám hộ',
                   color: AppColors.accentBlue,
+                ),
+              if (family.iAmParent || isMe)
+                Builder(
+                  builder: (context) {
+                    final health = appState.protectionHealthService
+                        .healthForMember(member.uid);
+                    if (health == null) return const SizedBox.shrink();
+                    final chipColor = health.isCritical
+                        ? AppColors.danger
+                        : (health.isDegraded
+                              ? AppColors.warningAmber
+                              : AppColors.safeGreen);
+                    final chipLabel = health.isCritical
+                        ? 'Bảo vệ nghiêm trọng'
+                        : (health.isDegraded
+                              ? 'Cảnh báo bảo vệ'
+                              : 'Bảo vệ ổn');
+                    return InkWell(
+                      key: Key('member_health_badge_${member.uid}'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              ProtectionHealthScreen(familyId: family.id),
+                        ),
+                      ),
+                      child: _infoChip(
+                        icon: health.isHealthy
+                            ? Icons.verified_user_rounded
+                            : Icons.health_and_safety_rounded,
+                        label: chipLabel,
+                        color: chipColor,
+                      ),
+                    );
+                  },
                 ),
             ],
           ),
