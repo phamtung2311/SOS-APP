@@ -1089,7 +1089,10 @@ class FakeBackendApiClient implements BackendApiClient {
           'updatedAt': now.toIso8601String(),
         };
         store.deadManSwitches[id] = record;
-        return <String, dynamic>{'timer': Map<String, dynamic>.from(record)};
+        return <String, dynamic>{
+          'timer': Map<String, dynamic>.from(record),
+          'serverNow': now.toUtc().toIso8601String(),
+        };
       }
       if (segs.length == 4) {
         final timerId = segs[2];
@@ -1134,7 +1137,10 @@ class FakeBackendApiClient implements BackendApiClient {
               .add(Duration(seconds: addSeconds))
               .toIso8601String();
           timer['updatedAt'] = nowIso;
-          return <String, dynamic>{'timer': Map<String, dynamic>.from(timer)};
+          return <String, dynamic>{
+            'timer': Map<String, dynamic>.from(timer),
+            'serverNow': store.nowProvider().toUtc().toIso8601String(),
+          };
         }
         if (action == 'checkin') {
           timer['status'] = 'checked_in';

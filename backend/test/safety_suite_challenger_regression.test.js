@@ -236,3 +236,58 @@ test('R3.3 Regression: re-degrade after recovery must emit a new alert instead o
     'Re-degrading after recovery should notify parents again',
   );
 });
+
+test('R2 Regression: dead-man switch endpoints return valid ISO-8601 serverNow for clock-skew compensation', async () => {
+  const repos = createMemoryRepositories();
+  await repos.users.upsertProfile('parent_uid', { email: 'parent@family.vn', displayName: 'Mẹ Lan' });
+  await repos.families.createFamily({
+    id: 'fam_dms_server_now',
+    name: 'Nhà Lan',
+    createdBy: 'parent_uid',
+  });
+
+  const app = createApp({
+    repos,
+    tokenVerifier: makeFakeVerifier(),
+    enableRateLimit: false,
+  });
+
+  const iso8601UtcRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+  const assertValidIsoNow = (value, label) => {
+    assert.equal(typeof value, 'string', `${label} serverNow must be a string`);
+    assert.match(value, iso8601UtcRe, `${label} serverNow must be ISO-8601 UTC`);
+    assert.ok(!Number.isNaN(Date.parse(value)), `${label} serverNow must parse cleanly`);
+  };
+
+  const activeBefore = await request(app)
+    .get('/api/dead-man-switches/active')
+    .set('Authorization', 'Bearer parent-token');
+  assert.equal(activeBefore.status, 200);
+  assertValidIsoNow(activeBefore.body.serverNow, 'GET /active (empty)');
+
+  const armed = await request(app)
+    .post('/api/dead-man-switches')
+    .set('Authorization', 'Bearer parent-token')
+    .send({ id: 'dms_server_now_1', durationSec: 300, encryptedLocation: 'E2EE_LOC' });
+  assert.equal(armed.status, 201);
+  assertValidIsoNow(armed.body.serverNow, 'POST /');
+
+  const activeAfter = await request(app)
+    .get('/api/dead-man-switches/active')
+    .set('Authorization', 'Bearer parent-token');
+  assert.equal(activeAfter.status, 200);
+  assertValidIsoNow(activeAfter.body.serverNow, 'GET /active (armed)');
+
+  const extended = await request(app)
+    .post('/api/dead-man-switches/dms_server_now_1/extend')
+    .set('Authorization', 'Bearer parent-token')
+    .send({ addSeconds: 120 });
+  assert.equal(extended.status, 200);
+  assertValidIsoNow(extended.body.serverNow, 'POST /:id/extend');
+
+  const checkedIn = await request(app)
+    .post('/api/dead-man-switches/dms_server_now_1/checkin')
+    .set('Authorization', 'Bearer parent-token');
+  assert.equal(checkedIn.status, 200);
+  assertValidIsoNow(checkedIn.body.serverNow, 'POST /:id/checkin');
+});

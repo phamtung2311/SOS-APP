@@ -779,6 +779,64 @@ void main() {
 
       dms.dispose();
     });
+
+    test('FakeBackendApiClient returns serverNow on arm, active, and extend, and DeadManSwitchService compensates clock skew', () async {
+      final store = FakeBackendStore();
+      final serverNow = DateTime.utc(2026, 12, 24, 10, 0, 0);
+      var deviceNow = serverNow.add(const Duration(minutes: 10));
+      store.nowProvider = () => serverNow;
+
+      final api = store.clientFor(uid: 'user_skew', email: 'skew@gmail.com');
+
+      // Verify raw FakeBackendApiClient responses include serverNow on arm, active, and extend
+      final armedResp = await api.post('/api/dead-man-switches', <String, dynamic>{
+        'durationSec': 300,
+        'gracePeriodSec': 60,
+        'recipientKeys': <String, String>{},
+      });
+      expect(armedResp['serverNow'], serverNow.toIso8601String());
+      final timerId = (armedResp['timer'] as Map)['id'] as String;
+
+      final activeResp = await api.get('/api/dead-man-switches/active');
+      expect(activeResp['serverNow'], serverNow.toIso8601String());
+
+      final extendResp = await api.post(
+        '/api/dead-man-switches/$timerId/extend',
+        <String, dynamic>{'addSeconds': 300},
+      );
+      expect(extendResp['serverNow'], serverNow.toIso8601String());
+
+      await api.post('/api/dead-man-switches/$timerId/cancel', <String, dynamic>{});
+
+      // Verify DeadManSwitchService compensates +10m device clock skew on arm, syncActiveTimer, and extend
+      final storage = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
+      );
+      final crypto = CryptoService();
+      final bio = BiometricService(
+        secureStorage: storage,
+        cryptoService: crypto,
+      );
+      final duress = DuressPinService(biometricService: bio);
+      final dms = DeadManSwitchService(
+        apiProvider: () => api,
+        biometricService: bio,
+        duressPinService: duress,
+        cryptoService: crypto,
+        clock: () => deviceNow,
+      );
+
+      await dms.armTimer(duration: const Duration(minutes: 5));
+      expect(dms.remainingDuration.inSeconds, closeTo(300, 2));
+
+      await dms.syncActiveTimer();
+      expect(dms.remainingDuration.inSeconds, closeTo(300, 2));
+
+      await dms.extendTimer(const Duration(minutes: 5));
+      expect(dms.remainingDuration.inSeconds, closeTo(600, 2));
+
+      dms.dispose();
+    });
   });
 }
 

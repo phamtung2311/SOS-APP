@@ -87,7 +87,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
   router.get('/active', async (req, res, next) => {
     try {
       const timer = await repos.deadManSwitches.getActiveByUserId(req.uid);
-      res.json({ timer: timer ?? null });
+      res.json({ timer: timer ?? null, serverNow: new Date().toISOString() });
     } catch (err) {
       next(err);
     }
@@ -163,7 +163,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
         trustCircleKeys,
       });
 
-      res.status(201).json({ timer });
+      res.status(201).json({ timer, serverNow: new Date().toISOString() });
     } catch (err) {
       if (err?.code === 'DMS_ID_CONFLICT' || err?.code === '23505') {
         return next(
@@ -225,7 +225,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Dead man switch timer not found'));
       if (result.forbidden) return next(httpError(403, 'FORBIDDEN', 'Only timer owner can extend timer'));
       if (result.notArmed) return next(httpError(409, 'TIMER_NOT_ARMED', 'Timer is no longer armed'));
-      res.json({ timer: result });
+      res.json({ timer: result, serverNow: new Date().toISOString() });
     } catch (err) {
       next(err);
     }
@@ -237,7 +237,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Dead man switch timer not found'));
       if (result.forbidden) return next(httpError(403, 'FORBIDDEN', 'Only timer owner can check in'));
       if (result.notArmed) return next(httpError(409, 'TIMER_NOT_ARMED', 'Timer is no longer armed'));
-      res.json({ ok: true, timer: result });
+      res.json({ ok: true, timer: result, serverNow: new Date().toISOString() });
     } catch (err) {
       next(err);
     }
