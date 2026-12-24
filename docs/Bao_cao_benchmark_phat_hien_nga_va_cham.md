@@ -19,8 +19,8 @@ Ký hiệu: $g = 9.80665\text{ m/s}^2$, $a_{mag} = \frac{\sqrt{a_x^2 + a_y^2 + a
 | Cửa sổ đánh giá sau va chạm | `[500 ms .. 4500 ms]` (`4,0 s`) | Chờ qua dao động va chạm ban đầu để đánh giá bất động |
 | Điều kiện bất động | $|a_{mag} - 1.0g| \le 0.22g$ và $\omega_{mag} \le 0.60\text{ rad/s}$ liên tục $\ge 2.5\text{ s}$ | Xác nhận nạn nhân không đứng dậy / không tiếp tục di chuyển |
 | Bộ lọc nhặt điện thoại | $\sigma(a_{mag}) > 0.18g$ hoặc $\omega_{mag} > 1.2\text{ rad/s}$ liên tục $\ge 0.8\text{ s}$ | Loại bỏ tình huống làm rơi rồi cúi xuống nhặt máy |
-| Bộ lọc rơi nền cứng nằm yên 5s | Xung cứng hẹp $< 60\text{ ms}$ trên $1.8g$, hoặc xung $< 45\text{ ms}$ trên $2.0g$ kèm đỉnh nảy đàn hồi $\ge 1.6g$ trong `150 ms` và $\omega_{pre} < 1.8\text{ rad/s}$ | Chặn báo nhầm ngay cả khi điện thoại rơi xuống sàn gạch rồi nằm im 5 giây |
-| Bộ lọc ổ gà / gờ giảm tốc | $v_{pre} \ge 15\text{ km/h}$, $a_{peak} < 4.2g$, và $v_{post} > 8\text{ km/h}$ | Không báo nhầm khi xe máy qua ổ gà hoặc gờ giảm tốc rồi đi tiếp |
+| Bộ lọc rơi nền cứng nằm yên 5s | Xung cứng hẹp $< 60\text{ ms}$ trên $1.8g$, hoặc xung $< 45\text{ ms}$ trên $2.0g$ kèm nảy đàn hồi $\ge 1.6g$ trong cửa sổ `450 ms` sau đỉnh (không yêu cầu $\omega_{pre} < 1.8\text{ rad/s}$, chặn cả rơi tuột tay có xoay nhẹ) | Chặn báo nhầm ngay cả khi điện thoại rơi xuống sàn gạch rồi nằm im 5 giây |
+| Bộ lọc ổ gà / gờ giảm tốc | $v_{pre} \ge 15\text{ km/h}$ và $v_{post} > 8\text{ km/h}$ (xe tiếp tục di chuyển), bất kể $a_{peak}$ (trừ va chạm cực mạnh khi xe dừng hẳn $v_{post} \le 3\text{ km/h}$) | Không báo nhầm khi xe máy qua ổ gà hoặc gờ giảm tốc rồi đi tiếp |
 | Thời gian hồi phục (cooldown) | `30 s` | Ngăn kích hoạt đếm ngược trùng lặp |
 | Đếm ngược trước khi tự phát SOS | Mặc định `20 s` (tùy chỉnh `10..30 s`), rung + chuông cảnh báo | Cho phép bấm `"TÔI ỔN — HỦY"` hoặc `"GỬI SOS NGAY"` |
 

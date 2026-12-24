@@ -102,7 +102,11 @@ export function createProtectionHealthRouter({
           const alertType = !snapshot.gpsEnabled ? 'gps_disabled' : 'protection_health_degraded';
           const dedupeKey = `health:${family.id}:${req.uid}:${alertType}`;
           const sinceIso = new Date(Date.now() - COOLDOWN_MS).toISOString();
-          const recent = await repos.families.findRecentAlert?.({ dedupeKey, sinceIso });
+          const recent = await repos.families.findRecentAlert?.({
+            dedupeKey,
+            sinceIso,
+            activeOnly: true,
+          });
 
           if (!recent) {
             const title = !snapshot.gpsEnabled
@@ -121,6 +125,7 @@ export function createProtectionHealthRouter({
               familyId: family.id,
               childUid: req.uid,
               type: alertType,
+              notifyScope: 'parents_only',
               title,
               body: detail,
               metadata: {

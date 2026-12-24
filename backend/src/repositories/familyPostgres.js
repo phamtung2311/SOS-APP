@@ -879,7 +879,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       const target = await memberRow(db, familyId, targetUid);
       const callerIsGuardian = (target.guardianUid === guardianUid
           && ['pending', 'accepted'].includes(target.guardianStatus))
-        || (guardian.role === 'parent' && target.role === 'child');
+        || (guardian.role === 'parent' && (target.role === 'child' || target.role === 'elder'));
       if (!callerIsGuardian) {
         if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
           return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
@@ -932,7 +932,9 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       }
       const notifyScope = ['parents_only', 'family_group', 'both'].includes(alert.notifyScope)
         ? alert.notifyScope
-        : (dbType === 'protection_health_degraded' ? 'parents_only' : 'both');
+        : (dbType === 'protection_health_degraded' || dbType === 'gps_disabled'
+          ? 'parents_only'
+          : 'both');
       const rows = await db.query(
         `INSERT INTO family_alerts
            (alert_id, family_id, subject_uid, alert_type, severity, notify_scope,
@@ -950,10 +952,13 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       return pub;
     },
 
-    async listAlerts(familyId, { limit = 50 } = {}) {
+    async listAlerts(familyId, { limit = 50, viewerRole = null } = {}) {
       const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+      const hideParentsOnly = Boolean(viewerRole && viewerRole !== 'parent');
       const rows = await db.query(
-        'SELECT * FROM family_alerts WHERE family_id = $1 ORDER BY created_at DESC LIMIT $2',
+        `SELECT * FROM family_alerts
+         WHERE family_id = $1${hideParentsOnly ? " AND notify_scope <> 'parents_only'" : ''}
+         ORDER BY created_at DESC LIMIT $2`,
         [familyId, safeLimit],
       );
       return rows.map(mapAlertRow);
@@ -983,11 +988,12 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       return rows.length ? mapAlertRow(rows[0]) : null;
     },
 
-    async findRecentAlert({ dedupeKey, sinceIso }) {
+    async findRecentAlert({ dedupeKey, sinceIso, activeOnly = false }) {
       if (!dedupeKey) return null;
       const rows = await db.query(
         `SELECT * FROM family_alerts
          WHERE dedupe_key = $1 AND created_at >= $2::timestamptz
+           ${activeOnly ? "AND status NOT IN ('resolved', 'dismissed')" : ''}
          ORDER BY created_at DESC LIMIT 1`,
         [dedupeKey, sinceIso],
       );

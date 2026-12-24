@@ -127,6 +127,8 @@ class _FakeExternalTriggerTransport implements ExternalTriggerTransport {
   );
 
   bool pinWidgetCalled = false;
+  bool requestBluetoothPermissionsCalled = false;
+  bool bluetoothPermissionsResult = true;
   bool? lastBluetoothEnabled;
   bool? lastHidTriplePressEnabled;
   String? lastBleAddress;
@@ -153,6 +155,22 @@ class _FakeExternalTriggerTransport implements ExternalTriggerTransport {
   Future<bool> requestPinWidget() async {
     pinWidgetCalled = true;
     return true;
+  }
+
+  @override
+  Future<bool> requestBluetoothPermissions() async {
+    requestBluetoothPermissionsCalled = true;
+    if (bluetoothPermissionsResult) {
+      capabilities = ExternalTriggerCapabilities(
+        supportsWidget: capabilities.supportsWidget,
+        supportsQuickTile: capabilities.supportsQuickTile,
+        supportsBleKeyfob: capabilities.supportsBleKeyfob,
+        supportsWearable: capabilities.supportsWearable,
+        bluetoothPermissionsGranted: true,
+        isTileSupported: capabilities.isTileSupported,
+      );
+    }
+    return bluetoothPermissionsResult;
   }
 
   @override
@@ -489,6 +507,70 @@ void main() {
           (c) => c.method == 'POST' && c.path == '/api/sos-events',
         ),
         isFalse,
+      );
+
+      appState.dispose();
+      await transport.dispose();
+    });
+
+    testWidgets('shows Bluetooth permission request button when denied and updates capabilities on grant', (
+      WidgetTester tester,
+    ) async {
+      final store = FakeBackendStore();
+      final api = store.clientFor(uid: 'demo_m1', email: 'm1@gmail.com');
+      final transport = _FakeExternalTriggerTransport()
+        ..capabilities = const ExternalTriggerCapabilities(
+          supportsWidget: true,
+          supportsQuickTile: true,
+          supportsBleKeyfob: true,
+          supportsWearable: true,
+          bluetoothPermissionsGranted: false,
+          isTileSupported: true,
+        );
+      final appState = buildAppState(
+        store: store,
+        api: api,
+        transport: transport,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            state: appState,
+            child: const QuickTriggerSettingsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final mainScrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('request_bluetooth_permissions_btn')),
+        200,
+        scrollable: mainScrollable,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('request_bluetooth_permissions_btn')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('request_bluetooth_permissions_btn')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('request_bluetooth_permissions_btn')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(transport.requestBluetoothPermissionsCalled, isTrue);
+      expect(
+        appState.externalSosTriggerService.capabilities
+            .bluetoothPermissionsGranted,
+        isTrue,
+      );
+      expect(
+        find.byKey(const Key('request_bluetooth_permissions_btn')),
+        findsNothing,
       );
 
       appState.dispose();

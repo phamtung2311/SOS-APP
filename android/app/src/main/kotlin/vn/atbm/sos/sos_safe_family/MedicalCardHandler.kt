@@ -100,9 +100,9 @@ class MedicalCardHandler(private val context: Context) {
             val json = JSONObject().apply {
                 put("fullName", cardData["fullName"]?.toString()?.trim().orEmpty())
                 put("bloodType", cardData["bloodType"]?.toString()?.trim().orEmpty())
-                put("allergies", cardData["allergies"]?.toString()?.trim().orEmpty())
-                put("chronicConditions", cardData["chronicConditions"]?.toString()?.trim().orEmpty())
-                put("medications", cardData["medications"]?.toString()?.trim().orEmpty())
+                put("allergies", formatStringList(cardData["allergies"]))
+                put("chronicConditions", formatStringList(cardData["chronicConditions"]))
+                put("medications", formatStringList(cardData["medications"]))
                 put("notes", cardData["notes"]?.toString()?.trim().orEmpty())
                 put("emergencyContacts", serializeContacts(cardData["emergencyContacts"]))
             }
@@ -235,9 +235,36 @@ class MedicalCardHandler(private val context: Context) {
             return keyGen.generateKey()
         }
 
+        private fun formatStringList(raw: Any?): String {
+            return when (raw) {
+                null -> ""
+                is Iterable<*> -> raw
+                    .mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                    .joinToString(", ")
+
+                is Array<*> -> raw
+                    .mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                    .joinToString(", ")
+
+                is JSONArray -> {
+                    val items = ArrayList<String>(raw.length())
+                    for (i in 0 until raw.length()) {
+                        val item = raw.opt(i)?.toString()?.trim().orEmpty()
+                        if (item.isNotEmpty()) items.add(item)
+                    }
+                    items.joinToString(", ")
+                }
+
+                else -> {
+                    val s = raw.toString().trim()
+                    if (s == "[]") "" else s
+                }
+            }
+        }
+
         private fun serializeContacts(raw: Any?): JSONArray {
             val out = JSONArray()
-            if (raw is List<*>) {
+            if (raw is Iterable<*>) {
                 for (item in raw) {
                     when (item) {
                         is Map<*, *> -> {

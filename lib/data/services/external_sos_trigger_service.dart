@@ -94,6 +94,7 @@ abstract interface class ExternalTriggerTransport {
   Future<List<ExternalSosTriggerEvent>> consumePendingTriggers();
   Future<ExternalTriggerCapabilities> getTriggerCapabilities();
   Future<bool> requestPinWidget();
+  Future<bool> requestBluetoothPermissions();
   Future<bool> configureBluetoothTrigger({
     required bool enabled,
     required bool hidTriplePressEnabled,
@@ -167,6 +168,21 @@ class MethodChannelExternalTriggerTransport
   }
 
   @override
+  Future<bool> requestBluetoothPermissions() async {
+    try {
+      final res = await _methodChannel.invokeMethod<bool>(
+        'requestBluetoothPermissions',
+      );
+      return res == true;
+    } catch (e) {
+      debugPrint(
+        '[ExternalTriggerTransport] requestBluetoothPermissions skipped: $e',
+      );
+      return false;
+    }
+  }
+
+  @override
   Future<bool> configureBluetoothTrigger({
     required bool enabled,
     required bool hidTriplePressEnabled,
@@ -229,7 +245,13 @@ class MethodChannelExternalTriggerTransport
 
   @override
   Stream<ExternalSosTriggerEvent> get triggerEvents {
-    _broadcastStream ??= _eventChannel
+    if (_broadcastStream != null) return _broadcastStream!;
+    try {
+      ServicesBinding.instance;
+    } catch (_) {
+      return const Stream<ExternalSosTriggerEvent>.empty();
+    }
+    _broadcastStream = _eventChannel
         .receiveBroadcastStream()
         .where((event) => event is Map<dynamic, dynamic>)
         .map(
@@ -303,16 +325,24 @@ class ExternalSosTriggerService extends ChangeNotifier {
     if (!_initialized) {
       _initialized = true;
       await _loadSettings();
-      _streamSub = _transport.triggerEvents.listen(
-        (event) {
-          unawaited(_processIncomingEvent(event));
-        },
-        onError: (Object err) {
-          debugPrint('[ExternalSosTriggerService] stream error: $err');
-        },
-      );
-      await _pushSavedConfigToTransport();
-      await refreshCapabilities();
+      try {
+        _streamSub = _transport.triggerEvents.listen(
+          (event) {
+            unawaited(_processIncomingEvent(event));
+          },
+          onError: (Object err) {
+            debugPrint('[ExternalSosTriggerService] stream error: $err');
+          },
+        );
+      } catch (e) {
+        debugPrint('[ExternalSosTriggerService] triggerEvents skipped: $e');
+      }
+      try {
+        await _pushSavedConfigToTransport();
+      } catch (_) {}
+      try {
+        await refreshCapabilities();
+      } catch (_) {}
     }
     await consumePendingTriggers();
   }
@@ -345,21 +375,30 @@ class ExternalSosTriggerService extends ChangeNotifier {
 
   Future<void> refreshCapabilities() async {
     if (_isDisposed) return;
-    _capabilities = await _transport.getTriggerCapabilities();
+    try {
+      _capabilities = await _transport.getTriggerCapabilities();
+    } catch (e) {
+      debugPrint('[ExternalSosTriggerService] refreshCapabilities skipped: $e');
+    }
     if (!_isDisposed) notifyListeners();
   }
 
   /// Tiêu thụ các sự kiện kích hoạt chờ sẵn (cold-start) trước khi lắng nghe trực tiếp.
   Future<int> consumePendingTriggers() async {
     if (_isDisposed) return 0;
-    final pending = await _transport.consumePendingTriggers();
-    var dispatched = 0;
-    for (final event in pending) {
-      if (await _processIncomingEvent(event)) {
-        dispatched++;
+    try {
+      final pending = await _transport.consumePendingTriggers();
+      var dispatched = 0;
+      for (final event in pending) {
+        if (await _processIncomingEvent(event)) {
+          dispatched++;
+        }
       }
+      return dispatched;
+    } catch (e) {
+      debugPrint('[ExternalSosTriggerService] consumePendingTriggers skipped: $e');
+      return 0;
     }
-    return dispatched;
   }
 
   bool _isDuplicateAndRecord(ExternalSosTriggerEvent event) {
@@ -408,6 +447,12 @@ class ExternalSosTriggerService extends ChangeNotifier {
   }
 
   Future<bool> requestPinWidget() => _transport.requestPinWidget();
+
+  Future<bool> requestBluetoothPermissions() async {
+    final granted = await _transport.requestBluetoothPermissions();
+    await refreshCapabilities();
+    return granted;
+  }
 
   Future<bool> updateBluetoothConfig({
     required bool hidTriplePressEnabled,

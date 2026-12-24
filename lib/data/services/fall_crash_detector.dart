@@ -253,7 +253,7 @@ class FallCrashDetector {
           recentSpeed >= FallCrashThresholds.crashPreSpeedMinKmh &&
           aMagG >= FallCrashThresholds.crashAssistedMinG;
       if (aMagG >= FallCrashThresholds.fallImpactMinG || crashThresholdTrigger) {
-        _startImpactCollection(ts, aMagG, omega, speedKmh);
+        _startImpactCollection(ts, dtMs, aMagG, omega, speedKmh);
       }
       return null;
     }
@@ -287,6 +287,7 @@ class FallCrashDetector {
 
   void _startImpactCollection(
     int ts,
+    int dtMs,
     double aMagG,
     double omega,
     double? speedKmh,
@@ -321,7 +322,44 @@ class FallCrashDetector {
         maxFfDuration >= FallCrashThresholds.freeFallMinDurationMs;
     _preOmegaPeak = preOmega;
 
-    _updatePulseMetrics(ts, _sampleIntervalFallbackMs, aMagG);
+    // Tính cả các mẫu liền kề ngay trước thời điểm kích hoạt đạt ngưỡng >= 1.8g / >= 2.0g
+    // (ví dụ chuỗi ramp [1.80g, 2.60g, 1.80g] = 60 ms).
+    if (_preBuffer.isNotEmpty) {
+      if (aMagG >= FallCrashThresholds.fallPulseThresholdG) {
+        var pulse18Start = ts;
+        var prevTs18 = ts;
+        for (var i = _preBuffer.length - 1; i >= 0; i--) {
+          final p = _preBuffer[i];
+          if (p.tsMs >= ts) continue;
+          if (p.aMagG >= FallCrashThresholds.fallPulseThresholdG &&
+              (prevTs18 - p.tsMs) <= 60) {
+            pulse18Start = p.tsMs;
+            prevTs18 = p.tsMs;
+          } else {
+            break;
+          }
+        }
+        _curPulse18StartMs = pulse18Start;
+      }
+      if (aMagG >= FallCrashThresholds.rigidDropPulseThresholdG) {
+        var pulse20Start = ts;
+        var prevTs20 = ts;
+        for (var i = _preBuffer.length - 1; i >= 0; i--) {
+          final p = _preBuffer[i];
+          if (p.tsMs >= ts) continue;
+          if (p.aMagG >= FallCrashThresholds.rigidDropPulseThresholdG &&
+              (prevTs20 - p.tsMs) <= 60) {
+            pulse20Start = p.tsMs;
+            prevTs20 = p.tsMs;
+          } else {
+            break;
+          }
+        }
+        _curPulse20StartMs = pulse20Start;
+      }
+    }
+
+    _updatePulseMetrics(ts, dtMs, aMagG);
   }
 
   void _updateImpactCollection(
@@ -359,9 +397,12 @@ class FallCrashDetector {
     }
 
     // Phát hiện đỉnh nảy đàn hồi thứ cấp (rơi điện thoại xuống sàn gạch/bê tông)
-    if (_sawPrimaryPeak20 &&
-        !_sawPostPeakDip13 &&
-        aMagG < FallCrashThresholds.rigidDropElasticDipMaxG) {
+    _updateElasticRebound(ts, aMagG);
+  }
+
+  void _updateElasticRebound(int ts, double aMagG) {
+    if (!_sawPrimaryPeak20 || _hasElasticRebound) return;
+    if (aMagG < FallCrashThresholds.rigidDropElasticDipMaxG) {
       _sawPostPeakDip13 = true;
       _dipTsMs = ts;
     } else if (_sawPostPeakDip13 &&
@@ -379,6 +420,9 @@ class FallCrashDetector {
     double? speedKmh,
   ) {
     final elapsedSincePeak = ts - _impactPeakTsMs;
+    if (elapsedSincePeak <= 450) {
+      _updateElasticRebound(ts, aMagG);
+    }
     if (speedKmh != null && elapsedSincePeak >= 1000) {
       _postSpeedKmh = speedKmh;
     }
@@ -455,11 +499,12 @@ class FallCrashDetector {
     final postV = _postSpeedKmh;
 
     // 1. Bộ lọc ổ gà / gờ giảm tốc: xe vẫn tiếp tục di chuyển > 8 km/h
-    if (preV != null &&
+    final continuingToRide =
+        preV != null &&
         preV >= FallCrashThresholds.crashPreSpeedMinKmh &&
-        _peakG < FallCrashThresholds.crashImpactMinG &&
         postV != null &&
-        postV > FallCrashThresholds.potholePostSpeedMinKmh) {
+        postV > FallCrashThresholds.potholePostSpeedMinKmh;
+    if (continuingToRide) {
       return null;
     }
 
@@ -488,12 +533,11 @@ class FallCrashDetector {
 
     // 4. Bộ lọc rơi điện thoại xuống nền cứng nằm yên 5s:
     //    (a) xung va chạm rất hẹp < 60ms trên 1.8g (sàn cứng nảy sắc)
-    //    hoặc (b) xung >= 2.0g hẹp < 45ms + nảy đàn hồi phụ + xoay trước rơi thấp
+    //    hoặc (b) xung >= 2.0g hẹp < 45ms + nảy đàn hồi phụ (kể cả fumble-drop có xoay nhẹ)
     final isRigidFloorPhoneDrop =
         _maxPulse18Ms < FallCrashThresholds.fallMinPulseWidthMs ||
         (_maxPulse20Ms < FallCrashThresholds.rigidDropMaxPulseWidthMs &&
-            _hasElasticRebound &&
-            _preOmegaPeak < FallCrashThresholds.rigidDropMaxPreOmegaRadS);
+            _hasElasticRebound);
 
     // 5. Va chạm xe máy
     final hasRidingSpeed =
@@ -505,6 +549,7 @@ class FallCrashDetector {
         postV <= FallCrashThresholds.crashPostSpeedMaxKmh;
 
     if (hasRidingSpeed &&
+        !continuingToRide &&
         (_peakG >= FallCrashThresholds.crashImpactMinG ||
             (_peakG >= FallCrashThresholds.crashAssistedMinG && hasRapidStop))) {
       return FallCrashDetectionEvent(
@@ -536,9 +581,7 @@ class FallCrashDetector {
     // 6. Ngã người (damped body impact >= 60ms, >= 2.6g, >= 2.4 rad/s, bất động >= 2.5s)
     if (_peakG >= FallCrashThresholds.fallImpactMinG &&
         _peakOmega >= FallCrashThresholds.fallImpactMinOmegaRadS &&
-        (_hadFreeFall ||
-            _preOmegaPeak >= 1.4 ||
-            _peakOmega >= FallCrashThresholds.fallImpactMinOmegaRadS)) {
+        (_hadFreeFall || _preOmegaPeak >= 1.4)) {
       return FallCrashDetectionEvent(
         kind: 'fall_detection',
         detectedAtMs: ts,

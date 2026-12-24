@@ -71,13 +71,17 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
       builder: (context, _) {
         final family = appState.myFamily;
         final isParent = family?.iAmParent ?? false;
-        final children = family?.children ?? const <FamilyMember>[];
+        final monitoredMembers = family == null
+            ? const <FamilyMember>[]
+            : family.members
+                  .where((m) => m.isMonitoredRole)
+                  .toList(growable: false);
         final me = family?.memberByUid(appState.currentUserUid ?? '');
         final myName = me?.displayName.trim();
 
-        // Nếu đứa trẻ đang chọn không còn trong danh sách thì reset.
+        // Nếu thành viên đang chọn không còn trong danh sách thì reset.
         if (_selectedChildUid != null &&
-            !children.any((c) => c.uid == _selectedChildUid)) {
+            !monitoredMembers.any((c) => c.uid == _selectedChildUid)) {
           _selectedChildUid = null;
         }
 
@@ -107,7 +111,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
             elevation: 0,
             scrolledUnderElevation: 0,
           ),
-          floatingActionButton: isParent && children.isNotEmpty
+          floatingActionButton: isParent && monitoredMembers.isNotEmpty
               ? FloatingActionButton.extended(
                   key: const Key('create_task_fab'),
                   onPressed: () => _showCreateTaskSheet(appState),
@@ -151,7 +155,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                     ),
                   ),
                 ],
-                if (isParent && children.isEmpty) ...[
+                if (isParent && monitoredMembers.isEmpty) ...[
                   const SizedBox(height: 14),
                   _emptyCard(
                     icon: Icons.child_care_rounded,
@@ -161,9 +165,9 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                         'Thêm con bằng mã mời ở mục Gia đình để bắt đầu gửi lời nhắc việc nhà cho con nhé.',
                   ),
                 ],
-                if (isParent && children.length > 1) ...[
+                if (isParent && monitoredMembers.length > 1) ...[
                   const SizedBox(height: 14),
-                  _childFilterRow(children),
+                  _childFilterRow(monitoredMembers),
                 ],
                 const SizedBox(height: 10),
                 _filterRow(isParent: isParent),
@@ -906,7 +910,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                 ),
               ),
               const Spacer(),
-              if (actionBar != null) actionBar,
+              ?actionBar,
             ],
           ),
         ],
@@ -966,7 +970,11 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
     FamilyTask? existing,
   }) async {
     final family = appState.myFamily;
-    if (family == null || family.children.isEmpty) return;
+    if (family == null) return;
+    final monitoredMembers = family.members
+        .where((m) => m.isMonitoredRole)
+        .toList(growable: false);
+    if (monitoredMembers.isEmpty) return;
 
     final now = DateTime.now();
     final initialDate = (existing?.remindAt ?? existing?.dueAt)?.toLocal() ?? now;
@@ -975,7 +983,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
       initialDate.month,
       initialDate.day,
     );
-    var assigneeUid = existing?.assigneeUid ?? family.children.first.uid;
+    var assigneeUid = existing?.assigneeUid ?? monitoredMembers.first.uid;
     final titleCtrl = TextEditingController(text: existing?.title ?? 'Ăn trưa');
     final descriptionCtrl = TextEditingController(
       text: existing?.description ?? '',
@@ -1047,7 +1055,11 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    existing == null ? 'Giao việc cho con' : 'Sửa lời nhắn',
+                    existing == null
+                        ? (family.elders.isNotEmpty
+                              ? 'Giao việc / Nhắc uống thuốc'
+                              : 'Giao việc cho con')
+                        : 'Sửa lời nhắn',
                     style: const TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.w800,
@@ -1056,7 +1068,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Gửi một lời nhắn nhẹ nhàng kèm giờ nhắc để đồng hành cùng con nhé.',
+                    'Gửi một lời nhắn nhẹ nhàng kèm giờ nhắc để đồng hành cùng người thân nhé.',
                     style: TextStyle(
                       fontSize: 13,
                       color: AppColors.textSecondary,
@@ -1067,14 +1079,18 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                     key: const Key('task_assignee_field'),
                     initialValue: assigneeUid,
                     decoration: const InputDecoration(
-                      labelText: 'Gửi tới con',
+                      labelText: 'Gửi tới thành viên',
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      for (final child in family.children)
+                      for (final member in monitoredMembers)
                         DropdownMenuItem(
-                          value: child.uid,
-                          child: Text(child.displayName),
+                          value: member.uid,
+                          child: Text(
+                            member.isElder
+                                ? '${member.displayName} (Ông/Bà)'
+                                : member.displayName,
+                          ),
                         ),
                     ],
                     onChanged: (value) {
@@ -1263,32 +1279,40 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                               return;
                             }
                             setSheetState(() => saving = true);
-                            final error = existing == null
-                                ? await appState.createFamilyTask(
-                                    assigneeUid: assigneeUid,
-                                    title: title,
-                                    description:
-                                        descriptionCtrl.text.trim().isEmpty
-                                        ? null
-                                        : descriptionCtrl.text.trim(),
-                                    remindAt: remindDateTime,
-                                    dueAt: dueDateTime,
-                                    repeat: repeat,
-                                    category: category,
-                                  )
-                                : await appState.updateFamilyTask(
-                                    existing,
-                                    assigneeUid: assigneeUid,
-                                    title: title,
-                                    description:
-                                        descriptionCtrl.text.trim().isEmpty
-                                        ? null
-                                        : descriptionCtrl.text.trim(),
-                                    remindAt: remindDateTime,
-                                    dueAt: dueDateTime,
-                                    repeat: repeat,
-                                    category: category,
-                                  );
+                            final desc = descriptionCtrl.text.trim();
+                            final timeOfDayStr =
+                                '${remindTime.hour.toString().padLeft(2, '0')}:${remindTime.minute.toString().padLeft(2, '0')}';
+                            final String? error;
+                            if (existing == null && category == 'medicine') {
+                              error = await appState.createMedicationReminder(
+                                targetUid: assigneeUid,
+                                medicationName: title,
+                                dosage: desc.isEmpty ? null : desc,
+                                timeOfDay: timeOfDayStr,
+                                dueAt: dueDateTime,
+                              );
+                            } else if (existing == null) {
+                              error = await appState.createFamilyTask(
+                                assigneeUid: assigneeUid,
+                                title: title,
+                                description: desc.isEmpty ? null : desc,
+                                remindAt: remindDateTime,
+                                dueAt: dueDateTime,
+                                repeat: repeat,
+                                category: category,
+                              );
+                            } else {
+                              error = await appState.updateFamilyTask(
+                                existing,
+                                assigneeUid: assigneeUid,
+                                title: title,
+                                description: desc.isEmpty ? null : desc,
+                                remindAt: remindDateTime,
+                                dueAt: dueDateTime,
+                                repeat: repeat,
+                                category: category,
+                              );
+                            }
                             if (!sheetContext.mounted) return;
                             if (error == null) Navigator.of(sheetContext).pop();
                             _snack(

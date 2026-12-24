@@ -582,7 +582,12 @@ class FakeBackendApiClient implements BackendApiClient {
         if (segs.length == 4 && segs[3] == 'alerts') {
           final isParent = _isParent(f);
           final list = (store.familyAlerts[segs[2]] ?? const [])
-              .where((a) => isParent || a['type'] != 'pickup_request')
+              .where(
+                (a) =>
+                    isParent ||
+                    (a['type'] != 'pickup_request' &&
+                        a['type'] != 'gps_disabled'),
+              )
               .map((a) => Map<String, dynamic>.from(a))
               .toList();
           return {'alerts': list};
@@ -1860,6 +1865,21 @@ class FakeBackendApiClient implements BackendApiClient {
       if (subjectUid == actingUid) {
         return const <String, dynamic>{'ok': true, 'ignored': true};
       }
+      final providedFamilyId = (data['familyId'] ?? '').toString().trim();
+      if (providedFamilyId.isNotEmpty) {
+        final fam = store.families[providedFamilyId];
+        final members =
+            (fam?['members'] as List<Map<String, dynamic>>?) ?? const [];
+        final viewerInFam = members.any((m) => m['uid'] == actingUid);
+        final subjectInFam = members.any((m) => m['uid'] == subjectUid);
+        if (fam == null || !viewerInFam || !subjectInFam) {
+          throw const BackendApiException(
+            403,
+            'Family mismatch for location access log',
+            code: 'NOT_SAME_FAMILY',
+          );
+        }
+      }
       final log = store.recordLocationAccessLog(
         viewerUid: actingUid,
         subjectUid: subjectUid,
@@ -2069,8 +2089,12 @@ class FakeBackendApiClient implements BackendApiClient {
       _requireParent(family);
       final members = family['members'] as List<Map<String, dynamic>>;
       final target = members.where((m) => m['uid'] == segs[4]).firstOrNull;
-      if (target == null || target['role'] != 'child') {
-        throw const BackendApiException(400, 'Target must be child');
+      if (target == null ||
+          (target['role'] != 'child' && target['role'] != 'elder')) {
+        throw const BackendApiException(
+          400,
+          'Target must be child or elder',
+        );
       }
       target['signalThresholdMinutes'] = data['thresholdMinutes'];
       return {'ok': true, 'thresholdMinutes': data['thresholdMinutes']};
@@ -2278,8 +2302,9 @@ class FakeBackendApiClient implements BackendApiClient {
       _requireParent(family);
       final members = family['members'] as List<Map<String, dynamic>>;
       final target = members.where((m) => m['uid'] == segs[4]).firstOrNull;
-      if (target == null)
+      if (target == null) {
         throw const NotFoundException(404, 'Member not found');
+      }
       if (data['role'] == 'child' &&
           target['role'] == 'parent' &&
           members.where((m) => m['role'] == 'parent').length <= 1) {
@@ -2441,8 +2466,9 @@ class FakeBackendApiClient implements BackendApiClient {
       final members = family['members'] as List<Map<String, dynamic>>;
       final targetUid = segs[4] == 'me' ? actingUid : segs[4];
       final target = members.where((m) => m['uid'] == targetUid).firstOrNull;
-      if (target == null)
+      if (target == null) {
         throw const NotFoundException(404, 'Member not found');
+      }
       if (targetUid != actingUid) _requireParent(family);
       if (target['guardianLocked'] == true && targetUid == actingUid) {
         throw const BackendApiException(

@@ -145,6 +145,9 @@ class _NoopExternalTriggerTransport implements ExternalTriggerTransport {
   Future<bool> requestPinWidget() async => false;
 
   @override
+  Future<bool> requestBluetoothPermissions() async => false;
+
+  @override
   Future<bool> simulateExternalTrigger({required String source}) async => true;
 }
 

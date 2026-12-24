@@ -1646,21 +1646,41 @@ export function createPostgresRepositories(db) {
            WHERE user_id = $1 AND status = 'armed'`,
           [input.userId],
         );
-        const rows = await tx.query(
-          `INSERT INTO dead_man_switches
-             (id, family_id, user_id, status, duration_sec, grace_period_sec,
-              expires_at, encrypted_location, encrypted_note, recipient_keys_json,
-              trust_circle_keys_json)
-           VALUES ($1,$2,$3,'armed',$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb) RETURNING *`,
-          [
-            input.id, familyId, input.userId, Number(input.durationSec),
-            Number(input.gracePeriodSec ?? 60), toIso(input.expiresAt),
-            input.encryptedLocation ?? null, noteValue,
-            JSON.stringify(input.recipientKeys ?? {}),
-            JSON.stringify(input.trustCircleKeys ?? {}),
-          ],
-        );
-        return mapDmsRow(rows[0]);
+        try {
+          const rows = await tx.query(
+            `INSERT INTO dead_man_switches
+               (id, family_id, user_id, status, duration_sec, grace_period_sec,
+                expires_at, encrypted_location, encrypted_note, recipient_keys_json,
+                trust_circle_keys_json)
+             VALUES ($1,$2,$3,'armed',$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)
+             ON CONFLICT (id) DO NOTHING
+             RETURNING *`,
+            [
+              input.id, familyId, input.userId, Number(input.durationSec),
+              Number(input.gracePeriodSec ?? 60), toIso(input.expiresAt),
+              input.encryptedLocation ?? null, noteValue,
+              JSON.stringify(input.recipientKeys ?? {}),
+              JSON.stringify(input.trustCircleKeys ?? {}),
+            ],
+          );
+          if (!rows.length) {
+            const conflict = new Error('Dead man switch id already exists');
+            conflict.status = 409;
+            conflict.statusCode = 409;
+            conflict.code = 'DMS_ID_CONFLICT';
+            throw conflict;
+          }
+          return mapDmsRow(rows[0]);
+        } catch (err) {
+          if (err?.code === '23505') {
+            const conflict = new Error('Dead man switch id already exists');
+            conflict.status = 409;
+            conflict.statusCode = 409;
+            conflict.code = 'DMS_ID_CONFLICT';
+            throw conflict;
+          }
+          throw err;
+        }
       });
     },
     async getById(id) {
@@ -1742,7 +1762,8 @@ export function createPostgresRepositories(db) {
       );
       return rows.length ? mapDmsRow(rows[0]) : { notArmed: true, record: await deadManSwitches.getById(id) };
     },
-    async triggerAtomic(timerId, buildSosInput) {
+    async triggerAtomic(timerId, buildSosInput, options = {}) {
+      const { enforceExpired = false, now: nowInput = new Date() } = options ?? {};
       return db.withTransaction(async (tx) => {
         const lockedRows = await tx.query(
           'SELECT * FROM dead_man_switches WHERE id = $1 FOR UPDATE',
@@ -1754,6 +1775,19 @@ export function createPostgresRepositories(db) {
         const isArmed = row.status === 'armed';
         const isOrphan = row.status === 'triggered' && !row.triggered_sos_id;
         if (!isArmed && !isOrphan) return null;
+
+        if (isArmed && enforceExpired) {
+          const checkNowMs =
+            nowInput instanceof Date ? nowInput.getTime() : new Date(nowInput).getTime();
+          const expiresMs = new Date(row.expires_at).getTime();
+          if (
+            Number.isFinite(checkNowMs) &&
+            Number.isFinite(expiresMs) &&
+            expiresMs > checkNowMs
+          ) {
+            return null;
+          }
+        }
 
         let claimedRow = row;
         if (isArmed) {
@@ -2345,47 +2379,55 @@ export function createPostgresRepositories(db) {
 
       const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
       const windowSec = Math.max(0, Number(dedupeWindowSeconds) || 0);
-      if (windowSec > 0) {
-        const sinceIso = new Date(nowMs - windowSec * 1000).toISOString();
-        const recent = await db.query(
-          `${ACCESS_LOG_SELECT}
-           WHERE l.viewer_uid = $1
-             AND l.subject_uid = $2
-             AND l.access_type = $3
-             AND l.created_at >= $4::timestamptz
-           ORDER BY l.created_at DESC LIMIT 1`,
-          [viewerUid, subjectUid, accessType, sinceIso],
-        );
-        if (recent.length) {
-          return mapLocationAccessLogRow(recent[0]);
-        }
-      }
 
-      const logId = `lalog_${crypto.randomUUID()}`;
-      const createdAtIso = new Date(nowMs).toISOString();
-      await db.query(
-        `INSERT INTO location_access_logs
-           (log_id, family_id, viewer_uid, subject_uid, access_type, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6::timestamptz)`,
-        [logId, resolvedFamilyId, viewerUid, subjectUid, accessType, createdAtIso],
-      );
-      const inserted = await db.query(
-        `${ACCESS_LOG_SELECT} WHERE l.log_id = $1 LIMIT 1`,
-        [logId],
-      );
-      return inserted.length
-        ? mapLocationAccessLogRow(inserted[0])
-        : {
-            logId,
-            familyId: resolvedFamilyId,
-            viewerUid,
-            viewerName: 'Người thân',
-            viewerRelation: null,
-            viewerRole: null,
-            viewerPhotoUrl: null,
-            accessType,
-            createdAt: createdAtIso,
-          };
+      return db.withTransaction(async (tx) => {
+        await tx.query(
+          "SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2 || ':' || $3))",
+          [viewerUid, subjectUid, accessType],
+        );
+
+        if (windowSec > 0) {
+          const sinceIso = new Date(nowMs - windowSec * 1000).toISOString();
+          const recent = await tx.query(
+            `${ACCESS_LOG_SELECT}
+             WHERE l.viewer_uid = $1
+               AND l.subject_uid = $2
+               AND l.access_type = $3
+               AND l.created_at >= $4::timestamptz
+             ORDER BY l.created_at DESC LIMIT 1`,
+            [viewerUid, subjectUid, accessType, sinceIso],
+          );
+          if (recent.length) {
+            return mapLocationAccessLogRow(recent[0]);
+          }
+        }
+
+        const logId = `lalog_${crypto.randomUUID()}`;
+        const createdAtIso = new Date(nowMs).toISOString();
+        await tx.query(
+          `INSERT INTO location_access_logs
+             (log_id, family_id, viewer_uid, subject_uid, access_type, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6::timestamptz)`,
+          [logId, resolvedFamilyId, viewerUid, subjectUid, accessType, createdAtIso],
+        );
+        const inserted = await tx.query(
+          `${ACCESS_LOG_SELECT} WHERE l.log_id = $1 LIMIT 1`,
+          [logId],
+        );
+        return inserted.length
+          ? mapLocationAccessLogRow(inserted[0])
+          : {
+              logId,
+              familyId: resolvedFamilyId,
+              viewerUid,
+              viewerName: 'Người thân',
+              viewerRelation: null,
+              viewerRole: null,
+              viewerPhotoUrl: null,
+              accessType,
+              createdAt: createdAtIso,
+            };
+      });
     },
 
     async listForSubject(subjectUid, { limit = 50 } = {}) {

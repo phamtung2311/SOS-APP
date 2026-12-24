@@ -64,7 +64,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         encryptedDbHelper = EncryptedLocalDatabaseHelper(applicationContext)
-        sosTriggerBridge = SosTriggerBridge(applicationContext).apply {
+        sosTriggerBridge = SosTriggerBridge(this).apply {
             attach(flutterEngine)
         }
         offlineSmsHandler = OfflineSmsHandler(this).apply {
@@ -434,6 +434,9 @@ class MainActivity : FlutterFragmentActivity() {
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
+        if (sosTriggerBridge?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
         if (offlineSmsHandler?.onRequestPermissionsResult(requestCode, grantResults) == true) {
             return
         }

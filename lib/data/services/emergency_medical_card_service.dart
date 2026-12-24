@@ -32,9 +32,13 @@ class MethodChannelMedicalCardLockTransport
   @override
   Future<bool> syncLockScreenCard(Map<String, dynamic> cardSummary) async {
     try {
+      final payload = <String, dynamic>{
+        ...cardSummary,
+        'showOnLockScreen': cardSummary['showOnLockScreen'] == true,
+      };
       return (await _channel.invokeMethod<bool>(
             'syncLockScreenCard',
-            cardSummary,
+            payload,
           )) ==
           true;
     } catch (e) {

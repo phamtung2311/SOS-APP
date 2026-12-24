@@ -129,8 +129,23 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
       }
       const expiresAt = new Date(Date.now() + durationSec * 1000).toISOString();
       const rawNote = body.encryptedNote !== undefined ? body.encryptedNote : body.encryptedEvent;
+      const rawId =
+        typeof body.id === 'string'
+          ? body.id.trim()
+          : body.id != null
+            ? String(body.id).trim()
+            : '';
+      const timerId = rawId || `dms_${crypto.randomUUID()}`;
+      if (rawId) {
+        const existing = await repos.deadManSwitches.getById(timerId);
+        if (existing) {
+          return next(
+            httpError(409, 'DMS_ID_CONFLICT', 'Dead man switch id already exists'),
+          );
+        }
+      }
       const timer = await repos.deadManSwitches.create({
-        id: String(body.id ?? `dms_${crypto.randomUUID()}`).trim(),
+        id: timerId,
         familyId,
         userId: req.uid,
         durationSec,
@@ -150,6 +165,11 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
 
       res.status(201).json({ timer });
     } catch (err) {
+      if (err?.code === 'DMS_ID_CONFLICT' || err?.code === '23505') {
+        return next(
+          httpError(409, 'DMS_ID_CONFLICT', 'Dead man switch id already exists'),
+        );
+      }
       next(err);
     }
   });

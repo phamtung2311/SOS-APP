@@ -8653,7 +8653,9 @@ class AppState extends ChangeNotifier {
     _disasterModeService.clearSession();
     _trustCircleService.clearSession();
     _sosDrillService.clearSession();
-    unawaited(_emergencyMedicalCardService.wipe());
+    try {
+      await _emergencyMedicalCardService.wipe();
+    } catch (_) {}
     unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
     _clearCurrentUserInvitationState();

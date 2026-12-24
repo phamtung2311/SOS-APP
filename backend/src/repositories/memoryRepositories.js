@@ -1072,6 +1072,19 @@ export function createMemoryRepositories() {
     },
   };
 
+  const locationAccessLocks = new Map();
+  const withLocationAccessLock = async (lockKey, fn) => {
+    const prev = locationAccessLocks.get(lockKey) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const cleanup = run.catch(() => undefined).finally(() => {
+      if (locationAccessLocks.get(lockKey) === cleanup) {
+        locationAccessLocks.delete(lockKey);
+      }
+    });
+    locationAccessLocks.set(lockKey, cleanup);
+    return run;
+  };
+
   const dmsTriggerLocks = new Map();
   const withDmsTimerLock = async (timerId, fn) => {
     const prev = dmsTriggerLocks.get(timerId) ?? Promise.resolve();
@@ -1094,6 +1107,13 @@ export function createMemoryRepositories() {
       ensureUser(input.userId);
       const familyId = input.familyId ?? await families.resolveFamilyId(input.userId, null);
       if (!familyId) throw familyRequiredError();
+      if (deadManSwitchesMap.has(input.id)) {
+        const err = new Error('Dead man switch id already exists');
+        err.status = 409;
+        err.statusCode = 409;
+        err.code = 'DMS_ID_CONFLICT';
+        throw err;
+      }
       const now = new Date().toISOString();
       for (const existing of deadManSwitchesMap.values()) {
         if (existing.userId === input.userId && existing.status === 'armed') {
@@ -1161,15 +1181,17 @@ export function createMemoryRepositories() {
       return structuredClone(rec);
     },
     async extend(id, userId, addSeconds) {
-      const rec = deadManSwitchesMap.get(id);
-      if (!rec) return null;
-      if (rec.userId !== userId) return { forbidden: true };
-      if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
-      const baseMs = Math.max(Date.now(), new Date(rec.expiresAt).getTime());
-      rec.expiresAt = new Date(baseMs + Number(addSeconds) * 1000).toISOString();
-      rec.durationSec = Number(rec.durationSec) + Number(addSeconds);
-      rec.updatedAt = new Date().toISOString();
-      return structuredClone(rec);
+      return withDmsTimerLock(id, async () => {
+        const rec = deadManSwitchesMap.get(id);
+        if (!rec) return null;
+        if (rec.userId !== userId) return { forbidden: true };
+        if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
+        const baseMs = Math.max(Date.now(), new Date(rec.expiresAt).getTime());
+        rec.expiresAt = new Date(baseMs + Number(addSeconds) * 1000).toISOString();
+        rec.durationSec = Number(rec.durationSec) + Number(addSeconds);
+        rec.updatedAt = new Date().toISOString();
+        return structuredClone(rec);
+      });
     },
     async transition(id, userId, status) {
       const rec = deadManSwitchesMap.get(id);
@@ -1184,7 +1206,8 @@ export function createMemoryRepositories() {
     },
     async markCheckedIn(id, userId) { return deadManSwitches.transition(id, userId, 'checked_in'); },
     async markCancelled(id, userId) { return deadManSwitches.transition(id, userId, 'cancelled'); },
-    async triggerAtomic(timerId, buildSosInput) {
+    async triggerAtomic(timerId, buildSosInput, options = {}) {
+      const { enforceExpired = false, now: nowInput = new Date() } = options ?? {};
       return withDmsTimerLock(timerId, async () => {
         const current = deadManSwitchesMap.get(timerId);
         if (!current) return null;
@@ -1192,6 +1215,19 @@ export function createMemoryRepositories() {
         const isArmed = current.status === 'armed';
         const isOrphan = current.status === 'triggered' && !current.triggeredSosId;
         if (!isArmed && !isOrphan) return null;
+
+        if (isArmed && enforceExpired) {
+          const checkNowMs =
+            nowInput instanceof Date ? nowInput.getTime() : new Date(nowInput).getTime();
+          const expiresMs = new Date(current.expiresAt).getTime();
+          if (
+            Number.isFinite(checkNowMs) &&
+            Number.isFinite(expiresMs) &&
+            expiresMs > checkNowMs
+          ) {
+            return null;
+          }
+        }
 
         const prevSnapshot = structuredClone(current);
         const now = new Date().toISOString();
@@ -1629,40 +1665,50 @@ export function createMemoryRepositories() {
       if (!viewerUid || !subjectUid || viewerUid === subjectUid) return null;
       if (!VALID_LOCATION_ACCESS_TYPES.has(accessType)) return null;
 
-      const resolvedFamilyId =
-        familyId ?? (await families.resolveSharedFamilyId(viewerUid, subjectUid));
-      if (!resolvedFamilyId) return null;
+      const lockKey = `${viewerUid}:${subjectUid}:${accessType}`;
+      return withLocationAccessLock(lockKey, async () => {
+        const resolvedFamilyId =
+          familyId ?? (await families.resolveSharedFamilyId(viewerUid, subjectUid));
+        if (!resolvedFamilyId) return null;
 
-      const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-      const windowMs = Math.max(0, Number(dedupeWindowSeconds) || 0) * 1000;
-      if (windowMs > 0) {
-        const cutoffMs = nowMs - windowMs;
-        const recent = locationAccessLogsList.find(
-          (l) =>
-            l.viewerUid === viewerUid &&
-            l.subjectUid === subjectUid &&
-            l.accessType === accessType &&
-            new Date(l.createdAt).getTime() >= cutoffMs,
-        );
-        if (recent) return structuredClone(recent);
-      }
+        const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+        const windowMs = Math.max(0, Number(dedupeWindowSeconds) || 0) * 1000;
+        const findRecent = () => {
+          if (windowMs <= 0) return null;
+          const cutoffMs = nowMs - windowMs;
+          return locationAccessLogsList.find(
+            (l) =>
+              l.viewerUid === viewerUid &&
+              l.subjectUid === subjectUid &&
+              l.accessType === accessType &&
+              new Date(l.createdAt).getTime() >= cutoffMs,
+          );
+        };
 
-      const viewerUser = usersMap.get(viewerUid) ?? {};
-      const viewerMember = await families.getMember(resolvedFamilyId, viewerUid);
-      const record = {
-        logId: `lalog_${crypto.randomUUID()}`,
-        familyId: resolvedFamilyId,
-        viewerUid,
-        subjectUid,
-        viewerName: viewerUser.displayName ?? 'Người thân',
-        viewerRelation: viewerMember?.relation ?? null,
-        viewerRole: viewerMember?.role ?? null,
-        viewerPhotoUrl: viewerUser.photoUrl ?? null,
-        accessType,
-        createdAt: new Date(nowMs).toISOString(),
-      };
-      locationAccessLogsList.unshift(record);
-      return structuredClone(record);
+        const recentBefore = findRecent();
+        if (recentBefore) return structuredClone(recentBefore);
+
+        const viewerUser = usersMap.get(viewerUid) ?? {};
+        const viewerMember = await families.getMember(resolvedFamilyId, viewerUid);
+
+        const recentAfter = findRecent();
+        if (recentAfter) return structuredClone(recentAfter);
+
+        const record = {
+          logId: `lalog_${crypto.randomUUID()}`,
+          familyId: resolvedFamilyId,
+          viewerUid,
+          subjectUid,
+          viewerName: viewerUser.displayName ?? 'Người thân',
+          viewerRelation: viewerMember?.relation ?? null,
+          viewerRole: viewerMember?.role ?? null,
+          viewerPhotoUrl: viewerUser.photoUrl ?? null,
+          accessType,
+          createdAt: new Date(nowMs).toISOString(),
+        };
+        locationAccessLogsList.unshift(record);
+        return structuredClone(record);
+      });
     },
 
     async listForSubject(subjectUid, { limit = 50 } = {}) {

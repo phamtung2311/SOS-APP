@@ -538,6 +538,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
     'task_done',
     'task_overdue',
     'protection_health_degraded',
+    'gps_disabled',
     'pickup_request',
   ]);
 
@@ -546,9 +547,11 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const { family, me } = await requireMember(req.params.familyId, req.uid);
       let alerts = await repos.families.listAlerts(family.id, {
         limit: Number(req.query.limit ?? 50),
+        viewerRole: me.role,
       });
       if (me.role !== 'parent') {
         alerts = alerts.filter((a) => {
+          if (a.notifyScope === 'parents_only') return false;
           if (PARENT_ONLY_ALERT_TYPES.has(a.type)) return false;
           if (
             (a.type === 'signal_lost' || a.type === 'signal_recovered') &&

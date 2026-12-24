@@ -80,6 +80,18 @@ export function createJourneysRouter({ repos, realtime }) {
       if (isExpired) {
         return next(httpError(410, 'JOURNEY_EXPIRED', 'Journey share code has expired'));
       }
+      if (req.uid !== journey.userId && journey.familyId) {
+        try {
+          await repos.locationAccessLogs?.recordAccess?.({
+            familyId: journey.familyId,
+            viewerUid: req.uid,
+            subjectUid: journey.userId,
+            accessType: 'journey_view',
+          });
+        } catch {
+          // Best-effort access log
+        }
+      }
       res.json({ journey });
     } catch (err) {
       next(err);
@@ -92,6 +104,18 @@ export function createJourneysRouter({ repos, realtime }) {
       if (!journey) return next(httpError(404, 'NOT_FOUND', 'Journey not found'));
       const allowed = await repos.users.isCircleMember(journey.userId, req.uid);
       if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in the same family'));
+      if (req.uid !== journey.userId && journey.familyId) {
+        try {
+          await repos.locationAccessLogs?.recordAccess?.({
+            familyId: journey.familyId,
+            viewerUid: req.uid,
+            subjectUid: journey.userId,
+            accessType: 'journey_view',
+          });
+        } catch {
+          // Best-effort access log
+        }
+      }
       res.json({ journey });
     } catch (err) {
       next(err);

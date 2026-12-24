@@ -119,6 +119,23 @@ class _QuickTriggerSettingsScreenState
     }
   }
 
+  Future<void> _requestBluetoothPermissions(
+    ExternalSosTriggerService svc,
+  ) async {
+    setState(() => _busy = true);
+    try {
+      final granted = await svc.requestBluetoothPermissions();
+      _showFeedback(
+        granted
+            ? 'Đã cấp quyền Bluetooth cho kích hoạt nút BLE.'
+            : 'Chưa được cấp quyền Bluetooth. Vui lòng cho phép trong Cài đặt ứng dụng.',
+        isError: !granted,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _runSafeDryRun(ExternalSosTriggerService svc) async {
     setState(() => _busy = true);
     try {
@@ -373,6 +390,17 @@ class _QuickTriggerSettingsScreenState
                             ),
                           ],
                         ),
+                        if (!caps.bluetoothPermissionsGranted) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            key: const Key('request_bluetooth_permissions_btn'),
+                            onPressed: _busy
+                                ? null
+                                : () => _requestBluetoothPermissions(svc),
+                            icon: const Icon(Icons.bluetooth_searching_rounded),
+                            label: const Text('Cấp quyền Bluetooth'),
+                          ),
+                        ],
                       ],
                     ),
                   ),

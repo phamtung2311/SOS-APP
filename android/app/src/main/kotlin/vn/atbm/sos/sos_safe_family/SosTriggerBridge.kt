@@ -1,6 +1,7 @@
 package vn.atbm.sos.sos_safe_family
 
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,6 +17,7 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -43,8 +45,10 @@ import java.util.UUID
 class SosTriggerBridge(private val context: Context) {
 
     private val appContext: Context = context.applicationContext
+    private val hostActivity: Activity? = context as? Activity
     private var methodChannel: MethodChannel? = null
     private var eventChannel: EventChannel? = null
+    private var pendingBluetoothPermissionResult: MethodChannel.Result? = null
 
     fun attach(flutterEngine: FlutterEngine) {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -62,6 +66,10 @@ class SosTriggerBridge(private val context: Context) {
 
                     "requestPinWidget" -> {
                         result.success(requestPinWidget(appContext))
+                    }
+
+                    "requestBluetoothPermissions" -> {
+                        requestBluetoothPermissions(result)
                     }
 
                     "configureBluetoothTrigger" -> {
@@ -121,9 +129,45 @@ class SosTriggerBridge(private val context: Context) {
         methodChannel = null
         eventChannel?.setStreamHandler(null)
         eventChannel = null
+        pendingBluetoothPermissionResult = null
         synchronized(sinkLock) {
             activeEventSink = null
         }
+    }
+
+    fun onRequestPermissionsResult(
+        requestCode: Int,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode != REQUEST_CODE_BLUETOOTH_PERMISSIONS) return false
+        val pending = pendingBluetoothPermissionResult
+        pendingBluetoothPermissionResult = null
+        val granted = hasBluetoothPermissions(appContext) ||
+            (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED })
+        pending?.success(granted)
+        return true
+    }
+
+    private fun requestBluetoothPermissions(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBluetoothPermissions(appContext)) {
+            result.success(true)
+            return
+        }
+        val activity = hostActivity
+        if (activity == null) {
+            result.success(false)
+            return
+        }
+        pendingBluetoothPermissionResult?.success(false)
+        pendingBluetoothPermissionResult = result
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ),
+            REQUEST_CODE_BLUETOOTH_PERMISSIONS,
+        )
     }
 
     companion object {
@@ -145,7 +189,9 @@ class SosTriggerBridge(private val context: Context) {
         const val EXTRA_SOURCE = "sos_trigger_source"
         const val EXTRA_REQUEST_ID = "sos_trigger_request_id"
         const val EXTRA_TRIGGERED_AT_MS = "sos_triggered_at_ms"
+        const val EXTRA_ALREADY_DISPATCHED = "sos_already_dispatched"
 
+        private const val REQUEST_CODE_BLUETOOTH_PERMISSIONS = 4105
         private const val FULL_SCREEN_CHANNEL_ID = "sos_quick_trigger_alert_v1"
         private const val FULL_SCREEN_NOTIFICATION_ID = 4109
 
@@ -177,6 +223,7 @@ class SosTriggerBridge(private val context: Context) {
             source: String,
             requestId: String = UUID.randomUUID().toString(),
             triggeredAtMs: Long = System.currentTimeMillis(),
+            alreadyDispatched: Boolean = false,
         ): Intent {
             return Intent(context, SosQuickTriggerActivity::class.java).apply {
                 addFlags(
@@ -187,6 +234,7 @@ class SosTriggerBridge(private val context: Context) {
                 putExtra(EXTRA_SOURCE, normalizeSource(source))
                 putExtra(EXTRA_REQUEST_ID, requestId)
                 putExtra(EXTRA_TRIGGERED_AT_MS, triggeredAtMs)
+                putExtra(EXTRA_ALREADY_DISPATCHED, alreadyDispatched)
             }
         }
 
@@ -405,7 +453,7 @@ class SosTriggerBridge(private val context: Context) {
             }
             return try {
                 if (enabled) {
-                    context.startService(serviceIntent)
+                    ContextCompat.startForegroundService(context, serviceIntent)
                 } else {
                     context.stopService(serviceIntent)
                 }
@@ -496,7 +544,13 @@ class SosTriggerBridge(private val context: Context) {
                     manager.createNotificationChannel(channel)
                 }
 
-                val launchIntent = buildQuickTriggerIntent(context, source, requestId, triggeredAtMs)
+                val launchIntent = buildQuickTriggerIntent(
+                    context,
+                    source,
+                    requestId,
+                    triggeredAtMs,
+                    alreadyDispatched = true,
+                )
                 val fullScreenPi = PendingIntent.getActivity(
                     context,
                     requestId.hashCode(),
@@ -513,8 +567,8 @@ class SosTriggerBridge(private val context: Context) {
 
                 val notification = NotificationCompat.Builder(context, FULL_SCREEN_CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                    .setContentTitle("Đang kích hoạt SOS khẩn cấp")
-                    .setContentText("Nguồn: $sourceLabel — Chạm để kiểm tra hoặc hủy")
+                    .setContentTitle("SOS đã được kích hoạt")
+                    .setContentText("Nguồn: $sourceLabel — Chạm để mở ứng dụng")
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

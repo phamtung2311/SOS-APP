@@ -25,6 +25,8 @@ export function createDeadManWatchdogService({
     overrideRecipientKeys = undefined,
     overrideTrustCircleKeys = undefined,
     ipAddress = null,
+    enforceExpired = false,
+    now = undefined,
   }) {
     if (!timer || !repos?.deadManSwitches || !repos?.sosEvents) return null;
 
@@ -73,6 +75,7 @@ export function createDeadManWatchdogService({
           recipientKeys,
         };
       },
+      { enforceExpired, now: now ?? new Date() },
     );
 
     if (!triggerResult) {
@@ -245,6 +248,8 @@ export function createDeadManWatchdogService({
       const result = await triggerTimer({
         timer,
         triggerSource: 'dead_man_switch',
+        enforceExpired: true,
+        now,
       });
       if (result) {
         triggered.push(result);

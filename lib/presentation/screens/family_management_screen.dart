@@ -1191,7 +1191,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                             : 'Đổi vai trò Phụ huynh/Con',
                       ),
                     ),
-                    if (canManage && member.isChild)
+                    if (canManage && member.isMonitoredRole)
                       const PopupMenuItem(
                         value: 'signal',
                         child: Text('Cài ngưỡng mất tín hiệu'),
@@ -1232,7 +1232,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                     ? AppColors.danger
                     : const Color(0xFF059669),
               ),
-              if (member.isChild && threshold != null)
+              if (member.isMonitoredRole && threshold != null)
                 _infoChip(
                   icon: threshold == 0
                       ? Icons.notifications_off_rounded
@@ -1665,6 +1665,11 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                       label: Text('Con'),
                     ),
                     ButtonSegment(
+                      value: FamilyRole.elder,
+                      icon: Icon(Icons.elderly_rounded),
+                      label: Text('Ông/Bà'),
+                    ),
+                    ButtonSegment(
                       value: FamilyRole.parent,
                       icon: Icon(Icons.family_restroom_rounded),
                       label: Text('Phụ huynh'),
@@ -1681,7 +1686,9 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                     scrollDirection: Axis.horizontal,
                     children: [
                       for (final rel in role == FamilyRole.parent
-                          ? const ['Mẹ', 'Bố', 'Vợ', 'Chồng', 'Ông', 'Bà']
+                          ? const ['Mẹ', 'Bố', 'Vợ', 'Chồng']
+                          : role == FamilyRole.elder
+                          ? const ['Ông', 'Bà', 'Người cao tuổi']
                           : const [
                               'Chị gái',
                               'Anh trai',
@@ -1882,6 +1889,10 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 segments: const [
                   ButtonSegment(value: FamilyRole.child, label: Text('Con')),
                   ButtonSegment(
+                    value: FamilyRole.elder,
+                    label: Text('Ông/Bà'),
+                  ),
+                  ButtonSegment(
                     value: FamilyRole.parent,
                     label: Text('Phụ huynh'),
                   ),
@@ -1890,14 +1901,25 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 onSelectionChanged: (values) => setDialogState(() {
                   role = values.first;
                   if (role == FamilyRole.parent &&
-                      !const ['Bố', 'Mẹ', 'Vợ', 'Chồng', 'Ông', 'Bà'].contains(
+                      !const ['Bố', 'Mẹ', 'Vợ', 'Chồng'].contains(
                         relationCtrl.text.trim(),
                       )) {
                     relationCtrl.text = 'Mẹ';
-                  } else if (role == FamilyRole.child &&
-                      const ['Bố', 'Mẹ', 'Vợ', 'Chồng', 'Bố/Mẹ'].contains(
+                  } else if (role == FamilyRole.elder &&
+                      !const ['Ông', 'Bà', 'Người cao tuổi'].contains(
                         relationCtrl.text.trim(),
                       )) {
+                    relationCtrl.text = 'Ông';
+                  } else if (role == FamilyRole.child &&
+                      const [
+                        'Bố',
+                        'Mẹ',
+                        'Vợ',
+                        'Chồng',
+                        'Bố/Mẹ',
+                        'Ông',
+                        'Bà',
+                      ].contains(relationCtrl.text.trim())) {
                     relationCtrl.text = 'Chị gái';
                   }
                 }),
@@ -1908,7 +1930,9 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 runSpacing: 6,
                 children: [
                   for (final rel in role == FamilyRole.parent
-                      ? const ['Bố', 'Mẹ', 'Vợ', 'Chồng', 'Ông', 'Bà']
+                      ? const ['Bố', 'Mẹ', 'Vợ', 'Chồng']
+                      : role == FamilyRole.elder
+                      ? const ['Ông', 'Bà', 'Người cao tuổi']
                       : const [
                           'Chị gái',
                           'Anh trai',

@@ -1,6 +1,10 @@
 package vn.atbm.sos.sos_safe_family
 
 import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -11,11 +15,13 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
 import java.util.UUID
 
 /**
@@ -35,9 +41,15 @@ class SosBluetoothTriggerService : Service() {
     private val pressTimestamps = ArrayDeque<Long>()
     private var lastTriggeredAtMs: Long = 0L
 
+    override fun onCreate() {
+        super.onCreate()
+        promoteToForeground()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        promoteToForeground()
         val prefs = getSharedPreferences(SosTriggerBridge.PREFS_CONFIG, Context.MODE_PRIVATE)
         val hidEnabled = intent?.getBooleanExtra(
             SosTriggerBridge.KEY_BT_HID_TRIPLE,
@@ -70,7 +82,97 @@ class SosBluetoothTriggerService : Service() {
     override fun onDestroy() {
         releaseMediaSession()
         disconnectBleGatt()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {
+        }
         super.onDestroy()
+    }
+
+    private fun promoteToForeground() {
+        try {
+            val notification = buildForegroundNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val hasBtPerms = SosTriggerBridge.hasBluetoothPermissions(this)
+                if (hasBtPerms) {
+                    try {
+                        startForeground(
+                            FOREGROUND_NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                        )
+                        return
+                    } catch (_: SecurityException) {
+                    }
+                }
+                startForeground(
+                    FOREGROUND_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val fgsType = if (SosTriggerBridge.hasBluetoothPermissions(this)) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                }
+                try {
+                    startForeground(FOREGROUND_NOTIFICATION_ID, notification, fgsType)
+                } catch (_: SecurityException) {
+                    startForeground(
+                        FOREGROUND_NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                    )
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForeground(FOREGROUND_NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun buildForegroundNotification(): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val channel = NotificationChannel(
+                FOREGROUND_CHANNEL_ID,
+                "Kích hoạt SOS qua nút Bluetooth",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Lắng nghe nút bấm Bluetooth / BLE Keyfob để phát SOS khẩn cấp"
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
+            manager?.createNotificationChannel(channel)
+        }
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            FOREGROUND_NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(this, FOREGROUND_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("Nút SOS Bluetooth đang sẵn sàng")
+            .setContentText("Đang lắng nghe phím bấm khẩn cấp ngoại vi")
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(contentIntent)
+            .build()
     }
 
     private fun ensureMediaSession() {
@@ -260,6 +362,8 @@ class SosBluetoothTriggerService : Service() {
     }
 
     companion object {
+        private const val FOREGROUND_CHANNEL_ID = "sos_bluetooth_trigger_v1"
+        private const val FOREGROUND_NOTIFICATION_ID = 4108
         private const val TRIPLE_PRESS_WINDOW_MS = 1500L
         private const val TRIGGER_COOLDOWN_MS = 3000L
 

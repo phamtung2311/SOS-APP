@@ -26,11 +26,7 @@ class SosAppWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_WIDGET_SOS) {
-            val launchIntent = SosTriggerBridge.buildQuickTriggerIntent(
-                context,
-                source = "widget",
-            )
-            context.startActivity(launchIntent)
+            SosTriggerBridge.triggerFromBackground(context.applicationContext, "widget")
         }
     }
 

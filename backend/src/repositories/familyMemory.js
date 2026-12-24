@@ -569,7 +569,9 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         type: alert.type,
         notifyScope:
           alert.notifyScope ??
-          (alert.type === 'protection_health_degraded' ? 'parents_only' : 'both'),
+          (alert.type === 'protection_health_degraded' || alert.type === 'gps_disabled'
+            ? 'parents_only'
+            : 'both'),
         title: alert.title,
         body: alert.body ?? '',
         metadata: alert.metadata ?? {},
@@ -583,10 +585,14 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       return structuredClone(pub);
     },
 
-    async listAlerts(familyId, { limit = 50 } = {}) {
+    async listAlerts(familyId, { limit = 50, viewerRole = null } = {}) {
       const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
       return alertsList
-        .filter((a) => a.familyId === familyId)
+        .filter(
+          (a) =>
+            a.familyId === familyId &&
+            (!viewerRole || viewerRole === 'parent' || a.notifyScope !== 'parents_only'),
+        )
         .slice(0, safeLimit)
         .map(({ dedupeKey, ...pub }) => structuredClone(pub));
     },
@@ -607,11 +613,14 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       return structuredClone(pub);
     },
 
-    async findRecentAlert({ dedupeKey, sinceIso }) {
+    async findRecentAlert({ dedupeKey, sinceIso, activeOnly = false }) {
       if (!dedupeKey) return null;
       const sinceMs = new Date(sinceIso).getTime();
       const a = alertsList.find(
-        (x) => x.dedupeKey === dedupeKey && new Date(x.createdAt).getTime() >= sinceMs,
+        (x) =>
+          x.dedupeKey === dedupeKey &&
+          new Date(x.createdAt).getTime() >= sinceMs &&
+          (!activeOnly || (x.status !== 'resolved' && x.status !== 'dismissed')),
       );
       if (!a) return null;
       const { dedupeKey: _ignored, ...pub } = a;

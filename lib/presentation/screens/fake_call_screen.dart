@@ -64,15 +64,27 @@ class _FakeCallScreenState extends State<FakeCallScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(widget.ringtonePlayer.startIncomingRingtone());
+    unawaited(_safeStartRingtone());
   }
 
   @override
   void dispose() {
     _callTimer?.cancel();
     _callTimer = null;
-    unawaited(widget.ringtonePlayer.stop());
+    unawaited(_safeStopRingtone());
     super.dispose();
+  }
+
+  Future<void> _safeStartRingtone() async {
+    try {
+      await widget.ringtonePlayer.startIncomingRingtone();
+    } catch (_) {}
+  }
+
+  Future<void> _safeStopRingtone() async {
+    try {
+      await widget.ringtonePlayer.stop();
+    } catch (_) {}
   }
 
   String _formatDuration(int totalSeconds) {
@@ -82,7 +94,7 @@ class _FakeCallScreenState extends State<FakeCallScreen> {
   }
 
   Future<void> _acceptCall() async {
-    await widget.ringtonePlayer.stop();
+    await _safeStopRingtone();
     if (!mounted) return;
     setState(() {
       _phase = _FakeCallPhase.connected;
@@ -98,7 +110,7 @@ class _FakeCallScreenState extends State<FakeCallScreen> {
   Future<void> _endCall() async {
     _callTimer?.cancel();
     _callTimer = null;
-    await widget.ringtonePlayer.stop();
+    await _safeStopRingtone();
     widget.onEnded?.call();
     if (mounted && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();

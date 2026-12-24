@@ -111,6 +111,7 @@ class MedicalCard {
         'emergencyContacts':
             emergencyContacts.map((c) => c.toJson()).toList(growable: false),
         'notes': notes,
+        'showOnLockScreen': showOnLockScreen,
         if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
       };
 

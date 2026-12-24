@@ -286,13 +286,18 @@ class DeadManSwitchService extends ChangeNotifier {
         throw StateError('Backend trả về định dạng Dead Man Switch không hợp lệ.');
       }
       timer = DeadManTimerState.fromJson(Map<String, dynamic>.from(rawTimer));
+      final serverNow = _parseOptionalDate(resp['serverNow']);
+      if (serverNow != null) {
+        final remaining = timer.expiresAt.difference(serverNow);
+        timer = timer.copyWith(expiresAt: _now().add(remaining));
+      }
     } else {
       timer = DeadManTimerState(
-        id: 'dms_local_${DateTime.now().millisecondsSinceEpoch}',
+        id: 'dms_local_${_now().millisecondsSinceEpoch}',
         status: 'armed',
         durationSec: durationSec,
         gracePeriodSec: gracePeriod.inSeconds,
-        expiresAt: DateTime.now().add(duration),
+        expiresAt: _now().add(duration),
       );
     }
 
@@ -507,7 +512,15 @@ class DeadManSwitchService extends ChangeNotifier {
       );
       final raw = resp['timer'];
       if (raw is Map) {
-        _activeTimer = DeadManTimerState.fromJson(Map<String, dynamic>.from(raw));
+        var updated = DeadManTimerState.fromJson(
+          Map<String, dynamic>.from(raw),
+        );
+        final serverNow = _parseOptionalDate(resp['serverNow']);
+        if (serverNow != null) {
+          final remaining = updated.expiresAt.difference(serverNow);
+          updated = updated.copyWith(expiresAt: _now().add(remaining));
+        }
+        _activeTimer = updated;
       }
     } else {
       _activeTimer = DeadManTimerState(

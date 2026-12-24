@@ -36,7 +36,8 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
         return next(httpError(400, 'BAD_REQUEST', 'Invalid geofence action'));
       }
       const memberships = await repos.families.membershipsForUser(req.uid);
-      const ownMembership = memberships.find((m) => m.role === 'child') ?? memberships[0];
+      const ownMembership =
+        memberships.find((m) => m.role === 'child' || m.role === 'elder') ?? memberships[0];
       if (!ownMembership) {
         return next(httpError(409, 'FAMILY_REQUIRED',
           'Join or create a family before sending geofence events'));
@@ -128,7 +129,7 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
           : null;
       if (alertType && repos.families?.membershipsForUser) {
         const memberships = await repos.families.membershipsForUser(req.uid);
-        for (const m of memberships.filter((x) => x.role === 'child')) {
+        for (const m of memberships.filter((x) => x.role === 'child' || x.role === 'elder')) {
           const zoneKey = event.zoneId || event.fenceName;
           const dedupeKey = `${m.familyId}:${req.uid}:${alertType}:${zoneKey}`;
           const recent = await repos.families.findRecentAlert({

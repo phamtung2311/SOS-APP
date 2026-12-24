@@ -31,21 +31,38 @@ class SosQuickTriggerActivity : AppCompatActivity() {
     private lateinit var source: String
     private lateinit var requestId: String
     private var triggeredAtMs: Long = 0L
+    private var alreadyDispatched: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureLockScreenFlags()
+        renderFromIntent(intent)
+    }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        countDownTimer?.cancel()
+        countDownTimer = null
+        completed = false
+        renderFromIntent(intent)
+    }
+
+    private fun renderFromIntent(launchIntent: Intent?) {
         source = SosTriggerBridge.normalizeSource(
-            intent?.getStringExtra(SosTriggerBridge.EXTRA_SOURCE),
+            launchIntent?.getStringExtra(SosTriggerBridge.EXTRA_SOURCE),
         )
-        requestId = intent?.getStringExtra(SosTriggerBridge.EXTRA_REQUEST_ID)
+        requestId = launchIntent?.getStringExtra(SosTriggerBridge.EXTRA_REQUEST_ID)
             ?.takeIf { it.isNotBlank() }
             ?: UUID.randomUUID().toString()
-        triggeredAtMs = intent?.getLongExtra(
+        triggeredAtMs = launchIntent?.getLongExtra(
             SosTriggerBridge.EXTRA_TRIGGERED_AT_MS,
             System.currentTimeMillis(),
         ) ?: System.currentTimeMillis()
+        alreadyDispatched = launchIntent?.getBooleanExtra(
+            SosTriggerBridge.EXTRA_ALREADY_DISPATCHED,
+            false,
+        ) ?: false
 
         val sourceLabel = when (source) {
             "quick_tile" -> "Ô Quick Settings"
@@ -72,7 +89,7 @@ class SosQuickTriggerActivity : AppCompatActivity() {
         }
 
         val titleView = TextView(this).apply {
-            text = "KHẨN CẤP SOS"
+            text = if (alreadyDispatched) "SOS ĐÃ ĐƯỢC PHÁT" else "KHẨN CẤP SOS"
             setTextColor(Color.WHITE)
             textSize = 26f
             setTypeface(null, Typeface.BOLD)
@@ -88,7 +105,11 @@ class SosQuickTriggerActivity : AppCompatActivity() {
         }
 
         val countdownView = TextView(this).apply {
-            text = "Tự động phát SOS sau 3 giây..."
+            text = if (alreadyDispatched) {
+                "Tín hiệu khẩn cấp đã được gửi đi."
+            } else {
+                "Tự động phát SOS sau 3 giây..."
+            }
             setTextColor(Color.WHITE)
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
@@ -96,8 +117,8 @@ class SosQuickTriggerActivity : AppCompatActivity() {
             setPadding(0, 8, 0, 36)
         }
 
-        val confirmButton = Button(this).apply {
-            text = "GỬI SOS NGAY"
+        val primaryButton = Button(this).apply {
+            text = if (alreadyDispatched) "MỞ ỨNG DỤNG" else "GỬI SOS NGAY"
             setTextColor(Color.parseColor("#FFB71C1C"))
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
@@ -107,12 +128,16 @@ class SosQuickTriggerActivity : AppCompatActivity() {
                 cornerRadius = 24f
             }
             setOnClickListener {
-                confirmAndDispatchSos()
+                if (alreadyDispatched) {
+                    openMainAppWithoutRedispatch()
+                } else {
+                    confirmAndDispatchSos()
+                }
             }
         }
 
-        val cancelButton = Button(this).apply {
-            text = "HỦY BỎ"
+        val secondaryButton = Button(this).apply {
+            text = if (alreadyDispatched) "ĐÓNG" else "HỦY BỎ"
             setTextColor(Color.WHITE)
             textSize = 15f
             setPadding(32, 20, 32, 20)
@@ -135,8 +160,8 @@ class SosQuickTriggerActivity : AppCompatActivity() {
         card.addView(titleView)
         card.addView(sourceView)
         card.addView(countdownView)
-        card.addView(confirmButton, buttonParams)
-        card.addView(cancelButton, buttonParams)
+        card.addView(primaryButton, buttonParams)
+        card.addView(secondaryButton, buttonParams)
 
         root.addView(
             card,
@@ -147,19 +172,21 @@ class SosQuickTriggerActivity : AppCompatActivity() {
         )
         setContentView(root)
 
-        SosTriggerBridge.emitTripleHaptic(applicationContext)
-        SosTriggerBridge.acquireBriefWakeLock(applicationContext)
+        if (!alreadyDispatched) {
+            SosTriggerBridge.emitTripleHaptic(applicationContext)
+            SosTriggerBridge.acquireBriefWakeLock(applicationContext)
 
-        countDownTimer = object : CountDownTimer(3000L, 250L) {
-            override fun onTick(millisUntilFinished: Long) {
-                val sec = ((millisUntilFinished + 999L) / 1000L).coerceAtLeast(1L)
-                countdownView.text = "Tự động phát SOS sau $sec giây..."
-            }
+            countDownTimer = object : CountDownTimer(3000L, 250L) {
+                override fun onTick(millisUntilFinished: Long) {
+                    val sec = ((millisUntilFinished + 999L) / 1000L).coerceAtLeast(1L)
+                    countdownView.text = "Tự động phát SOS sau $sec giây..."
+                }
 
-            override fun onFinish() {
-                confirmAndDispatchSos()
-            }
-        }.start()
+                override fun onFinish() {
+                    confirmAndDispatchSos()
+                }
+            }.start()
+        }
     }
 
     private fun configureLockScreenFlags() {
@@ -191,6 +218,13 @@ class SosQuickTriggerActivity : AppCompatActivity() {
             triggeredAtMs = triggeredAtMs,
         )
 
+        openMainAppWithoutRedispatch()
+    }
+
+    private fun openMainAppWithoutRedispatch() {
+        completed = true
+        countDownTimer?.cancel()
+        countDownTimer = null
         val mainIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
