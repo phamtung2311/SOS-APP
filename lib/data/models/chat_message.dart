@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 /// Loại nội dung của một tin nhắn.
-enum MessageType { text, image }
+enum MessageType { text, image, systemAlert }
 
 /// Trạng thái gửi của tin nhắn trong khung chat.
 enum MessageStatus { sending, sent, delivered, read, failed }
@@ -143,7 +143,11 @@ class ChatMessage {
     final map = <String, dynamic>{
       'senderId': effectiveSenderId,
       'senderName': senderName,
-      'type': type == MessageType.image ? 'image' : 'text',
+      'type': switch (type) {
+        MessageType.image => 'image',
+        MessageType.systemAlert => 'system_alert',
+        MessageType.text => 'text',
+      },
       'ciphertextBase64': ciphertextBase64 ?? '',
       'nonceBase64': nonceBase64 ?? '',
       'macBase64': macBase64 ?? '',
@@ -294,9 +298,11 @@ class ChatMessage {
       senderId: isMine ? 'me' : 'other',
       senderName: isMine ? 'Tôi' : (data['senderName'] as String? ?? ''),
       timestamp: timestamp,
-      type: (data['type'] as String?) == 'image'
-          ? MessageType.image
-          : MessageType.text,
+      type: switch (data['type'] as String?) {
+        'image' => MessageType.image,
+        'system_alert' || 'task_notice' => MessageType.systemAlert,
+        _ => MessageType.text,
+      },
       plaintext: plaintext,
       ciphertextBase64: data['ciphertextBase64'] as String?,
       nonceBase64: data['nonceBase64'] as String?,

@@ -19,6 +19,7 @@ import 'package:sos_safe_family/core/theme/app_theme.dart';
 import 'package:sos_safe_family/data/models/call_session.dart';
 import 'package:sos_safe_family/data/models/chat_notification.dart';
 import 'package:sos_safe_family/data/services/directions_service.dart';
+import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
@@ -95,6 +96,21 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
           if (active != null && (active.lat != 0 || active.lng != 0)) {
             _state.focusLocation(LatLng(active.lat, active.lng));
           }
+          return;
+        }
+
+        // 2b. Nhấn thông báo lời mời gia đình -> mở thẳng tab Gia đình.
+        if (payload.startsWith('family_invite:')) {
+          navigatorKey.currentState?.popUntil((route) => route.isFirst);
+          _state.setSelectedNavIndex(1);
+          return;
+        }
+
+        // 2c. Nhấn thông báo sự kiện gia đình -> mở màn hình Thông báo gia đình.
+        if (payload.startsWith('family_alert:')) {
+          navigatorKey.currentState?.push(
+            MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
+          );
           return;
         }
 
@@ -287,6 +303,17 @@ class _MessengerNotificationOverlayState
     appState.clearChatNotification();
 
     final nav = navigatorKey.currentState;
+    if (notification.isFamilyInvitation) {
+      nav?.popUntil((route) => route.isFirst);
+      appState.setSelectedNavIndex(1);
+      return;
+    }
+    if (notification.isFamilyAlert) {
+      nav?.push(
+        MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
+      );
+      return;
+    }
     if (nav != null) {
       nav.push(
         MaterialPageRoute(
@@ -508,16 +535,29 @@ class _MessengerBannerCard extends StatelessWidget {
                                 ),
                           )
                         : Center(
-                            child: Text(
-                              notification.senderName.isNotEmpty
-                                  ? notification.senderName[0].toUpperCase()
-                                  : '?',
-                              style: const TextStyle(
-                                color: Color(0xFF0084FF),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 19,
-                              ),
-                            ),
+                            child: notification.isFamilyInvitation
+                                ? const Icon(
+                                    Icons.mark_email_unread_rounded,
+                                    color: Color(0xFF0084FF),
+                                    size: 22,
+                                  )
+                                : notification.isFamilyAlert
+                                ? const Icon(
+                                    Icons.notifications_active_rounded,
+                                    color: Color(0xFF0084FF),
+                                    size: 22,
+                                  )
+                                : Text(
+                                    notification.senderName.isNotEmpty
+                                        ? notification.senderName[0]
+                                              .toUpperCase()
+                                        : '?',
+                                    style: const TextStyle(
+                                      color: Color(0xFF0084FF),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 19,
+                                    ),
+                                  ),
                           ),
                   ),
                   Positioned(
@@ -536,8 +576,12 @@ class _MessengerBannerCard extends StatelessWidget {
                           color: Color(0xFF0084FF), // Facebook Messenger Blue
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
-                          Icons.chat_bubble,
+                        child: Icon(
+                          notification.isFamilyInvitation
+                              ? Icons.family_restroom_rounded
+                              : notification.isFamilyAlert
+                              ? Icons.notifications_rounded
+                              : Icons.chat_bubble,
                           color: Colors.white,
                           size: 9,
                         ),
@@ -738,9 +782,10 @@ class _MainScreenState extends State<MainScreen> {
         activeColor: activeColor,
         inactiveColor: inactiveColor,
         showBadge:
-            index == 2 &&
-            (appState.isSosActive ||
-                (appState.lastGeofenceAlert?.isExit ?? false)),
+            (index == 1 && appState.incomingFamilyInvitations.isNotEmpty) ||
+            (index == 2 &&
+                (appState.isSosActive ||
+                    (appState.lastGeofenceAlert?.isExit ?? false))),
         onTap: () => _handleNavTap(index, appState),
       ),
     );
@@ -867,7 +912,7 @@ class _MainScreenState extends State<MainScreen> {
                     ),
                   ),
                 ),
-              // Banner cảnh báo rời vùng an toàn toàn cục khi đang ở tab khác ngoài Bản đồ.
+              // Banner cảnh báo rời vùng an toàn toàn cục (đỏ nhấp nháy gấp gáp) khi đang ở tab khác ngoài Bản đồ.
               if (_selectedIndex != 2 &&
                   !appState.isSosActive &&
                   appState.lastGeofenceAlert != null &&
@@ -880,88 +925,21 @@ class _MainScreenState extends State<MainScreen> {
                     bottom: false,
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                      child: Material(
-                        color: const Color(0xFFFEF2F2),
-                        elevation: 4,
-                        borderRadius: BorderRadius.circular(14),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: const Color(0xFFFCA5A5),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.warning_amber_rounded,
-                                color: Color(0xFFDC2626),
-                                size: 22,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      '${appState.lastGeofenceAlert!.senderName} đã rời "${appState.lastGeofenceAlert!.fenceName}"',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 13,
-                                        color: Color(0xFF991B1B),
-                                      ),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    if (appState
-                                            .lastGeofenceAlert!
-                                            .distanceKm !=
-                                        null)
-                                      Text(
-                                        'Hiện cách ${appState.lastGeofenceAlert!.distanceKm!.toStringAsFixed(1)} km',
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          color: Color(0xFFB91C1C),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  final alert = appState.lastGeofenceAlert;
-                                  _handleNavTap(2, appState);
-                                  if (alert != null &&
-                                      (alert.lat != 0 || alert.lng != 0)) {
-                                    appState.focusLocation(
-                                      LatLng(alert.lat, alert.lng),
-                                      memberId: alert.uid,
-                                    );
-                                  }
-                                },
-                                child: const Text(
-                                  'Xem bản đồ',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  size: 18,
-                                  color: Color(0xFF991B1B),
-                                ),
-                                onPressed: appState.dismissGeofenceAlert,
-                              ),
-                            ],
-                          ),
-                        ),
+                      child: _UrgentGeofenceBanner(
+                        alert: appState.lastGeofenceAlert!,
+                        onViewMap: () {
+                          final alert = appState.lastGeofenceAlert;
+                          RingtoneService().stopSafeZoneAlarm();
+                          _handleNavTap(2, appState);
+                          if (alert != null &&
+                              (alert.lat != 0 || alert.lng != 0)) {
+                            appState.focusLocation(
+                              LatLng(alert.lat, alert.lng),
+                              memberId: alert.uid,
+                            );
+                          }
+                        },
+                        onDismiss: appState.dismissGeofenceAlert,
                       ),
                     ),
                   ),
@@ -988,7 +966,7 @@ class _MainScreenState extends State<MainScreen> {
                   appState: appState,
                 ),
                 // Chừa khoảng giữa cân đối cho nút SOS elevated 56dp + viền trắng 4dp.
-                const SizedBox(width: 76),
+                const SizedBox(width: 64),
                 _buildNavItem(
                   index: 2,
                   icon: Icons.map_outlined,
@@ -1164,6 +1142,164 @@ class _FlatBottomNavBar extends StatelessWidget {
 
 /// Một mục điều hướng trong Floating Pill Dock V2:
 /// tab đang chọn có nền viên thuốc xanh nhạt `#EFF6FF`, icon đậm `#2563EB` và chữ `w700`.
+/// Banner cảnh báo rời vùng an toàn kiểu gấp gáp: nền đỏ đậm nhấp nháy nhịp 650ms.
+class _UrgentGeofenceBanner extends StatefulWidget {
+  const _UrgentGeofenceBanner({
+    required this.alert,
+    required this.onViewMap,
+    required this.onDismiss,
+  });
+
+  final GeofenceAlertEvent alert;
+  final VoidCallback onViewMap;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_UrgentGeofenceBanner> createState() => _UrgentGeofenceBannerState();
+}
+
+class _UrgentGeofenceBannerState extends State<_UrgentGeofenceBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _pulseCtrl,
+      builder: (context, _) {
+        final t = _pulseCtrl.value;
+        final bgStart = Color.lerp(
+          const Color(0xFF991B1B),
+          const Color(0xFFDC2626),
+          t,
+        )!;
+        final bgEnd = Color.lerp(
+          const Color(0xFFDC2626),
+          const Color(0xFFEF4444),
+          t,
+        )!;
+        return Material(
+          color: Colors.transparent,
+          elevation: 8,
+          borderRadius: BorderRadius.circular(16),
+          shadowColor: const Color(0xFFDC2626).withValues(alpha: 0.45),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [bgStart, bgEnd]),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.45 + 0.45 * t),
+                width: 1.6,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'CẢNH BÁO RỜI VÙNG AN TOÀN',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 10.5,
+                          letterSpacing: 0.6,
+                          color: Color(0xFFFEE2E2),
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '${widget.alert.senderName} đã rời "${widget.alert.fenceName}"',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: Colors.white,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (widget.alert.distanceKm != null)
+                        Text(
+                          'Hiện cách ${widget.alert.distanceKm!.toStringAsFixed(1)} km',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFFECACA),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                FilledButton(
+                  onPressed: widget.onViewMap,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: const Color(0xFFB91C1C),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text(
+                    'Xem ngay',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                  onPressed: widget.onDismiss,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _BottomNavItem extends StatefulWidget {
   const _BottomNavItem({
     required this.isSelected,
@@ -1211,7 +1347,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
             decoration: BoxDecoration(
               color: selected ? Colors.white : Colors.transparent,
               borderRadius: BorderRadius.circular(20),
@@ -1255,10 +1391,10 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                   duration: const Duration(milliseconds: 180),
                   style: TextStyle(
                     fontFamily: AppTheme.fontFamily,
-                    fontSize: 10.5,
+                    fontSize: 9.5,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     color: color,
-                    letterSpacing: -0.1,
+                    letterSpacing: -0.2,
                   ),
                   child: Text(
                     widget.label,

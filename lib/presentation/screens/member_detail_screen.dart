@@ -816,7 +816,6 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
     'Con gái',
     'Bố',
     'Mẹ',
-    'Bố/Mẹ',
     'Ông',
     'Bà',
     'Ông/Bà',

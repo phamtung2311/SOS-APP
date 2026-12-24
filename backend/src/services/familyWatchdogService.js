@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { createFamilyAlert } from './familyAlerts.js';
 
 /**
@@ -6,6 +7,56 @@ import { createFamilyAlert } from './familyAlerts.js';
  * chạy interval qua `startWatchdog`.
  */
 export function createFamilyWatchdogService({ repos, realtime = null, fcmService = null } = {}) {
+  async function emitFamilyUpdated(familyId, members) {
+    if (!realtime || !repos?.families?.getFamily) return;
+    try {
+      const freshFamily = await repos.families.getFamily(familyId);
+      if (!freshFamily) return;
+      const uids = (members ?? freshFamily.members ?? []).map((m) => m.uid).filter(Boolean);
+      if (uids.length > 0) {
+        realtime.emitToUsers(uids, 'family:updated', freshFamily);
+      }
+    } catch {
+      // Best-effort realtime sync
+    }
+  }
+
+  async function postGroupSystemAlert(familyId, text, meta = {}) {
+    if (!repos?.chats?.getByFamilyId || !repos?.chats?.createMessage) return null;
+    try {
+      const groupChat = await repos.chats.getByFamilyId(familyId);
+      if (!groupChat) return null;
+      const msg = await repos.chats.createMessage(groupChat.chatId, {
+        id: `sys_${crypto.randomUUID()}`,
+        senderUid: null,
+        senderName: 'Hệ thống cảnh báo',
+        senderEmail: null,
+        senderPhotoUrl: null,
+        type: 'system_alert',
+        ciphertextBase64: Buffer.from(text, 'utf8').toString('base64'),
+        nonceBase64: 'SYSTEM_ALERT',
+        macBase64: 'SYSTEM_ALERT',
+        recipientKeys: {
+          ...meta,
+          text,
+        },
+        ephemeral: false,
+        status: 'sent',
+        readBy: [],
+      });
+      if (msg) {
+        realtime?.emitToRoom(`chat:${groupChat.chatId}`, 'chat:message', msg);
+        if (Array.isArray(groupChat.members) && groupChat.members.length > 0) {
+          realtime?.emitToUsers(groupChat.members, 'chat:message', msg);
+        }
+      }
+      return msg;
+    } catch (err) {
+      console.warn('[familyWatchdog] Failed to post group system alert:', err?.message ?? err);
+      return null;
+    }
+  }
+
   async function sweepSignal(now, onlyUid = null) {
     const lost = [];
     const recovered = [];
@@ -22,6 +73,7 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
             signalLostSince: null,
             signalAlertId: null,
           });
+          await emitFamilyUpdated(c.familyId);
           continue;
         }
         const lostMs = new Date(c.signalLostSince).getTime();
@@ -30,6 +82,10 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
             signalLostSince: null,
             signalAlertId: null,
           });
+          const members = await repos.families.listMembers(c.familyId).catch(() => []);
+          const otherUids = members
+            .filter((m) => m.uid !== c.childUid)
+            .map((m) => m.uid);
           const alert = await createFamilyAlert({
             repos,
             realtime,
@@ -40,8 +96,20 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
             title: 'Đã có lại tín hiệu định vị',
             body: `${c.displayName} đã cập nhật vị trí trở lại.`,
             metadata: { thresholdMinutes: c.thresholdMinutes },
+            recipientUids: otherUids,
             createdAt: now.toISOString(),
           });
+          await emitFamilyUpdated(c.familyId, members);
+          await postGroupSystemAlert(
+            c.familyId,
+            `✅ ĐÃ CÓ LẠI TÍN HIỆU: ${c.displayName} đã cập nhật vị trí trở lại.`,
+            {
+              alertType: 'signal_recovered',
+              childUid: c.childUid,
+              childName: c.displayName,
+              alertId: alert.id,
+            },
+          );
           recovered.push(alert);
         }
         continue;
@@ -53,6 +121,10 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
         updatedMs !== null &&
         now.getTime() - updatedMs > c.thresholdMinutes * 60 * 1000
       ) {
+        const members = await repos.families.listMembers(c.familyId).catch(() => []);
+        const otherUids = members
+          .filter((m) => m.uid !== c.childUid)
+          .map((m) => m.uid);
         const alert = await createFamilyAlert({
           repos,
           realtime,
@@ -66,12 +138,26 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
             thresholdMinutes: c.thresholdMinutes,
             lastLocationUpdatedAt: c.locationUpdatedAt,
           },
+          recipientUids: otherUids,
           createdAt: now.toISOString(),
         });
         await repos.families.setSignalState(c.familyId, c.childUid, {
           signalLostSince: now.toISOString(),
           signalAlertId: alert.id,
         });
+        await emitFamilyUpdated(c.familyId, members);
+        await postGroupSystemAlert(
+          c.familyId,
+          `⚠️ CẢNH BÁO MẤT ĐỊNH VỊ: ${c.displayName} đã mất tín hiệu định vị hơn ${c.thresholdMinutes} phút! Mọi người hãy kiểm tra vị trí cuối cùng trên bản đồ ngay.`,
+          {
+            alertType: 'signal_lost',
+            childUid: c.childUid,
+            childName: c.displayName,
+            thresholdMinutes: c.thresholdMinutes,
+            lastLocationUpdatedAt: c.locationUpdatedAt,
+            alertId: alert.id,
+          },
+        );
         lost.push(alert);
       }
     }
@@ -97,8 +183,8 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
           familyId: task.familyId,
           childUid: task.assigneeUid,
           type: 'task_reminder',
-          title: 'Nhắc việc nhà',
-          body: `Đến giờ làm việc: ${task.title}`,
+          title: 'Đến giờ rồi con ơi!',
+          body: `Bố mẹ nhắc nhẹ: đến giờ "${task.title}" rồi nhé!`,
           metadata: { taskId: task.id },
           recipientUids: [task.assigneeUid],
           createdAt: now.toISOString(),
@@ -122,8 +208,8 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
           familyId: task.familyId,
           childUid: task.assigneeUid,
           type: 'task_overdue',
-          title: 'Việc nhà quá hạn',
-          body: `${assignee?.displayName ?? 'Con'} chưa hoàn thành việc "${task.title}" đúng hạn.`,
+          title: `Nhắc nhẹ về việc của ${assignee?.displayName ?? 'con'}`,
+          body: `Hình như ${assignee?.displayName ?? 'con'} vẫn chưa xong "${task.title}", bố mẹ hỏi thăm con nhé.`,
           metadata: { taskId: task.id },
           recipientUids: parentUids,
           createdAt: now.toISOString(),

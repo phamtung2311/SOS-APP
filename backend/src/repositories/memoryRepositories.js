@@ -636,12 +636,43 @@ export function createMemoryRepositories() {
     };
   }
 
+  const directChatsMap = new Map();
   const chats = {
     async getById(chatId) {
-      if (!chatId || !String(chatId).startsWith('chat_')) return null;
-      return familyChatApi(String(chatId).slice(5));
+      if (!chatId) return null;
+      const id = String(chatId);
+      if (id.startsWith('dm_')) {
+        const direct = directChatsMap.get(id);
+        if (!direct) return null;
+        return {
+          ...direct,
+          typing: chatTypingMap.get(id) ?? null,
+        };
+      }
+      if (!id.startsWith('chat_')) return null;
+      return familyChatApi(id.slice(5));
     },
     async getByFamilyId(familyId) { return familyChatApi(familyId); },
+    async getOrCreateDirectChat(familyId, uidA, uidB) {
+      const pair = [String(uidA).trim(), String(uidB).trim()].sort();
+      const [a, b] = pair;
+      if (!a || !b || a === b) return null;
+      const chatId = `dm_${familyId}_${a}_${b}`;
+      if (!directChatsMap.has(chatId)) {
+        directChatsMap.set(chatId, {
+          chatId,
+          familyId,
+          chatType: 'direct',
+          chatName: 'Trò chuyện riêng',
+          members: [a, b],
+          typing: null,
+          lastRead: null,
+          lastMessageAt: null,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      return chats.getById(chatId);
+    },
     async isMember(chatId, uid) {
       const chat = await chats.getById(chatId);
       return Boolean(chat && chat.members.includes(uid));
@@ -681,14 +712,19 @@ export function createMemoryRepositories() {
       const chat = await chats.getById(chatId);
       if (!chat) return null;
       if (!messagesMap.has(chatId)) messagesMap.set(chatId, new Map());
-      const sender = usersMap.get(msg.senderUid) ?? {};
+      const sender = msg.senderUid ? (usersMap.get(msg.senderUid) ?? {}) : {};
       const record = {
         id: msg.id,
         chatId,
         familyId: chat.familyId,
-        senderUid: msg.senderUid,
-        senderId: msg.senderUid,
-        senderName: sender.displayName ?? msg.senderName ?? 'Thành viên',
+        senderUid: msg.senderUid ?? null,
+        senderId: msg.senderUid ?? null,
+        senderName:
+          sender.displayName ??
+          msg.senderName ??
+          (msg.type === 'system_alert' || msg.type === 'task_notice'
+            ? 'Hệ thống cảnh báo'
+            : 'Thành viên'),
         senderEmail: sender.email ?? msg.senderEmail ?? null,
         senderPhotoUrl: sender.photoUrl ?? msg.senderPhotoUrl ?? null,
         type: msg.type ?? 'text',

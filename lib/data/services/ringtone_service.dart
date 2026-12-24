@@ -17,9 +17,56 @@ class RingtoneService {
       MethodChannel('vn.atbm.sos/audio');
   final FlutterRingtonePlayer _player = FlutterRingtonePlayer();
   bool _isPlaying = false;
+  bool _isSafeZoneAlarmPlaying = false;
+  Timer? _safeZoneAlarmStopTimer;
 
   /// Đang phát âm thanh chuông hay không.
   bool get isPlaying => _isPlaying;
+
+  /// Phát hồi chuông báo động gấp gáp (4 giây) + rung dồn dập khi con rời vùng an toàn.
+  Future<void> playSafeZoneAlarmBurst({
+    Duration duration = const Duration(seconds: 4),
+  }) async {
+    // Rung dồn dập 3 nhịp cảnh báo gấp.
+    for (int i = 0; i < 3; i++) {
+      Future<void>.delayed(Duration(milliseconds: i * 380), () {
+        try {
+          HapticFeedback.heavyImpact();
+        } catch (_) {}
+      });
+    }
+    if (_isPlaying) return; // Không đè lên chuông cuộc gọi đang kêu.
+    _safeZoneAlarmStopTimer?.cancel();
+    try {
+      _isSafeZoneAlarmPlaying = true;
+      debugPrint('[RingtoneService] 🚨 Phát chuông cảnh báo rời vùng an toàn...');
+      await _player.playAlarm(
+        looping: true,
+        asAlarm: true,
+        volume: 1.0,
+      );
+      _safeZoneAlarmStopTimer = Timer(duration, () {
+        unawaited(stopSafeZoneAlarm());
+      });
+    } catch (e) {
+      _isSafeZoneAlarmPlaying = false;
+      debugPrint('[RingtoneService] Lỗi phát chuông cảnh báo vùng an toàn: $e');
+    }
+  }
+
+  /// Dừng chuông cảnh báo rời vùng an toàn.
+  Future<void> stopSafeZoneAlarm() async {
+    _safeZoneAlarmStopTimer?.cancel();
+    _safeZoneAlarmStopTimer = null;
+    if (!_isSafeZoneAlarmPlaying) return;
+    _isSafeZoneAlarmPlaying = false;
+    if (_isPlaying) return;
+    try {
+      await _player.stop();
+    } catch (e) {
+      debugPrint('[RingtoneService] Lỗi dừng chuông vùng an toàn: $e');
+    }
+  }
 
   /// Bắt đầu phát chuông cuộc gọi đến (loop liên tục, âm lượng tối đa).
   Future<void> playIncomingRingtone() async {

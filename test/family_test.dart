@@ -318,6 +318,7 @@ void main() {
       final state = await _pumpScreen(tester, const FamilyManagementScreen());
       expect(find.text('Gia đình Tùng'), findsWidgets);
       expect(find.text('Bố Tùng'), findsOneWidget);
+      expect(find.text('Phụ huynh'), findsWidgets);
       expect(find.text('Vũ'), findsOneWidget);
       expect(find.byKey(const Key('add_family_member_btn')), findsOneWidget);
       expect(find.byKey(const Key('leave_family_btn')), findsNothing);
@@ -327,8 +328,15 @@ void main() {
       await tester.scrollUntilVisible(find.text('Tuấn'), 200);
       await tester.pumpAndSettle();
       expect(find.text('Tuấn'), findsOneWidget);
-      expect(find.text('Phụ huynh'), findsWidgets);
       expect(find.text('Con'), findsWidgets);
+
+      // Phụ huynh thấy mục Vùng an toàn gia đình để setup Nhà riêng / Ông bà / Trường học.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('add_family_safe_zone_btn')),
+        200,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('add_family_safe_zone_btn')), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('add_family_member_btn')),
@@ -369,7 +377,7 @@ void main() {
       state.dispose();
     });
 
-    testWidgets('con thấy gia đình, có nút rời, không có nút thêm thành viên', (
+    testWidgets('con thấy gia đình, không có nút rời và không có nút thêm thành viên', (
       tester,
     ) async {
       final state = await _pumpScreen(
@@ -378,11 +386,12 @@ void main() {
         api: _FakeFamilyApi(myRole: 'child'),
       );
       expect(find.byKey(const Key('add_family_member_btn')), findsNothing);
+      expect(find.byKey(const Key('leave_family_btn')), findsNothing);
       await tester.scrollUntilVisible(
-        find.byKey(const Key('leave_family_btn')),
+        find.byKey(const Key('child_cannot_leave_notice')),
         200,
       );
-      expect(find.byKey(const Key('leave_family_btn')), findsOneWidget);
+      expect(find.byKey(const Key('child_cannot_leave_notice')), findsOneWidget);
       state.dispose();
     });
 

@@ -584,6 +584,23 @@ export function createSosEventsRouter({
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', updated);
       telemetry?.emitSosAlert?.(updated);
 
+      if (status === 'resolved' && existing.familyId && repos.families) {
+        const sender = await repos.users.getByUid(req.uid).catch(() => null);
+        const senderName = sender?.displayName || 'Thành viên';
+        await createFamilyAlert({
+          repos,
+          realtime,
+          fcmService,
+          familyId: existing.familyId,
+          childUid: req.uid,
+          type: 'sos_resolved',
+          title: `${senderName} đã báo an toàn`,
+          body: 'Tín hiệu khẩn cấp SOS đã được xác nhận kết thúc an toàn.',
+          metadata: { sosId: updated.sosId },
+          recipientUids: members,
+        }).catch(() => null);
+      }
+
       if (triggerSource === 'duress_pin') {
         await telemetry?.recordEvent?.({
           uid: req.uid,

@@ -9,13 +9,11 @@ import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
-import 'package:sos_safe_family/presentation/screens/dead_man_switch_screen.dart';
-import 'package:sos_safe_family/presentation/screens/emergency_medical_card_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
 import 'package:sos_safe_family/presentation/widgets/key_recovery_dialog.dart';
 
-/// Chọn ảnh từ thư viện, trả bytes đã nén. Tách typedef để test tiêm mock.
+/// Chọn/chụp ảnh đại diện, trả bytes đã nén. Tách typedef để test tiêm mock.
 typedef AvatarImagePicker = Future<Uint8List?> Function();
 
 Future<Uint8List?> pickAvatarImageFromGallery() async {
@@ -28,7 +26,18 @@ Future<Uint8List?> pickAvatarImageFromGallery() async {
   return picked?.readAsBytes();
 }
 
-/// Avatar hồ sơ chạm để đổi ảnh: chọn từ thư viện → xem trước → tải lên;
+Future<Uint8List?> pickAvatarImageFromCamera() async {
+  final picked = await ImagePicker().pickImage(
+    source: ImageSource.camera,
+    maxWidth: 512,
+    maxHeight: 512,
+    imageQuality: 85,
+    preferredCameraDevice: CameraDevice.front,
+  );
+  return picked?.readAsBytes();
+}
+
+/// Avatar hồ sơ chạm để đổi ảnh: chụp ảnh mới hoặc chọn từ thư viện → xem trước → tải lên;
 /// hoặc xóa ảnh tự tải lên. [onUpload]/[onDelete] trả null khi thành công,
 /// chuỗi lỗi khi thất bại (khớp AppState.updateAvatar/deleteAvatar).
 class ProfileAvatarEditor extends StatefulWidget {
@@ -39,6 +48,7 @@ class ProfileAvatarEditor extends StatefulWidget {
     required this.onUpload,
     required this.onDelete,
     this.picker = pickAvatarImageFromGallery,
+    this.cameraPicker = pickAvatarImageFromCamera,
     this.radius = 30,
   });
 
@@ -47,6 +57,7 @@ class ProfileAvatarEditor extends StatefulWidget {
   final Future<String?> Function(Uint8List bytes) onUpload;
   final Future<String?> Function() onDelete;
   final AvatarImagePicker picker;
+  final AvatarImagePicker cameraPicker;
   final double radius;
 
   @override
@@ -66,12 +77,15 @@ class _ProfileAvatarEditorState extends State<ProfileAvatarEditor> {
     );
   }
 
-  Future<void> _pickAndPreview() async {
+  Future<void> _pickAndPreview({bool fromCamera = false}) async {
     Uint8List? bytes;
     try {
-      bytes = await widget.picker();
+      bytes = fromCamera ? await widget.cameraPicker() : await widget.picker();
     } catch (_) {
-      _snack('Không mở được thư viện ảnh', error: true);
+      _snack(
+        fromCamera ? 'Không mở được máy ảnh' : 'Không mở được thư viện ảnh',
+        error: true,
+      );
       return;
     }
     if (bytes == null || !mounted) return;
@@ -133,11 +147,21 @@ class _ProfileAvatarEditorState extends State<ProfileAvatarEditor> {
           children: [
             const SizedBox(height: 12),
             ListTile(
+              key: const Key('avatar_take_photo_tile'),
+              leading: const Icon(Icons.camera_alt_rounded),
+              title: const Text('Chụp ảnh mới'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickAndPreview(fromCamera: true);
+              },
+            ),
+            ListTile(
+              key: const Key('avatar_pick_gallery_tile'),
               leading: const Icon(Icons.photo_library_rounded),
               title: const Text('Chọn ảnh từ thư viện'),
               onTap: () {
                 Navigator.pop(ctx);
-                _pickAndPreview();
+                _pickAndPreview(fromCamera: false);
               },
             ),
             if (widget.photoUrl != null && widget.photoUrl!.isNotEmpty)
@@ -750,57 +774,7 @@ class ProfileScreen extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-
-            // Dải 3 nút lối tắt nhanh (Quick Action Bento Grid)
-            Row(
-              children: [
-                Expanded(
-                  child: _QuickBentoTile(
-                    icon: Icons.medical_services_rounded,
-                    label: 'Thẻ Y tế QR',
-                    iconColor: AppColors.danger,
-                    bgStart: const Color(0xFFFEF2F2),
-                    bgEnd: const Color(0xFFFEE2E2),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            EmergencyMedicalCardScreen(appState: state),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _QuickBentoTile(
-                    icon: Icons.timer_rounded,
-                    label: 'Hẹn giờ\nan toàn',
-                    iconColor: AppColors.accentBlue,
-                    bgStart: const Color(0xFFEFF6FF),
-                    bgEnd: const Color(0xFFDBEAFE),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => DeadManSwitchScreen(appState: state),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _QuickBentoTile(
-                    icon: Icons.history_rounded,
-                    label: 'Nhật ký\nSOS',
-                    iconColor: const Color(0xFF7C3AED),
-                    bgStart: const Color(0xFFF5F3FF),
-                    bgEnd: const Color(0xFFEDE9FE),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const AuditLogScreen()),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 18),
 
             // Nhóm Cài đặt & Bảo mật
             const SectionHeader('CÀI ĐẶT & BẢO MẬT'),
@@ -927,40 +901,6 @@ class ProfileScreen extends StatelessWidget {
                             ),
                           );
                         },
-                ),
-                ListTile(
-                  leading: const AppIconBox(
-                    icon: Icons.medical_services_outlined,
-                    iconColor: AppColors.danger,
-                    backgroundColor: AppColors.dangerBg,
-                  ),
-                  title: const Text(
-                    'Thẻ Y tế Khẩn cấp & Mã QR',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  subtitle: const Text(
-                    'Lưu riêng trên thiết bị • Mã QR cứu hộ ngoại tuyến',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  trailing: const Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppColors.iconInactive,
-                  ),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            EmergencyMedicalCardScreen(appState: state),
-                      ),
-                    );
-                  },
                 ),
                 ListTile(
                   leading: const AppIconBox(

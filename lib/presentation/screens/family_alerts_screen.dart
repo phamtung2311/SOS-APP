@@ -22,11 +22,16 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
   bool _matchesFilter(FamilyAlert alert, String? currentUid) =>
       switch (_filter) {
         'unread' => !alert.isReadBy(currentUid),
+        'member' => alert.isMemberEvent,
         'safe_zone' => alert.isSafeZoneExit || alert.isSafeZoneEnter,
         'signal' => alert.isSignalLost || alert.isSignalRecovered,
         'task' =>
-          alert.isTaskReminder || alert.isTaskOverdue || alert.isTaskDone,
-        'sos' => alert.isSos,
+          alert.isTaskReminder ||
+              alert.isTaskOverdue ||
+              alert.isTaskDone ||
+              alert.isTaskAssigned ||
+              alert.isTaskConfirmed,
+        'sos' => alert.isSos || alert.isSosResolved,
         _ => true,
       };
 
@@ -146,6 +151,7 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
     const filters = <(String, String)>[
       ('all', 'Tất cả'),
       ('unread', 'Chưa đọc'),
+      ('member', 'Thành viên'),
       ('safe_zone', 'Vùng an toàn'),
       ('signal', 'Tín hiệu'),
       ('task', 'Việc nhà'),
@@ -221,6 +227,36 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
     'Thông tin',
   ),
   'task_done' => (const Color(0xFF059669), Icons.task_alt_rounded, 'Thông tin'),
+  'task_assigned' => (
+    AppColors.accentBlue,
+    Icons.assignment_ind_rounded,
+    'Việc nhà',
+  ),
+  'task_confirmed' => (
+    const Color(0xFF059669),
+    Icons.verified_rounded,
+    'Thông tin',
+  ),
+  'sos_resolved' => (
+    const Color(0xFF059669),
+    Icons.verified_user_rounded,
+    'An toàn',
+  ),
+  'member_joined' => (
+    const Color(0xFF059669),
+    Icons.person_add_alt_1_rounded,
+    'Thành viên',
+  ),
+  'member_removed' => (
+    const Color(0xFFD97706),
+    Icons.person_remove_rounded,
+    'Thành viên',
+  ),
+  'member_role_changed' => (
+    AppColors.accentBlue,
+    Icons.manage_accounts_rounded,
+    'Thành viên',
+  ),
   _ => (AppColors.textSecondary, Icons.notifications_rounded, 'Thông tin'),
 };
 

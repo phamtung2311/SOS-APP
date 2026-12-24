@@ -106,12 +106,17 @@ extension BackendApiClientExtensions on BackendApiClient {
     'responderName': ?responderName,
   });
 
-  /// Chat nhóm gia đình V2: mỗi gia đình một nhóm; gọi lặp lại vẫn trả
-  /// cùng chat (idempotent). peerUid phải cùng gia đình với người gọi.
+  /// Chat nội bộ gia đình V2: `direct: false` trả về nhóm chung của gia đình;
+  /// `direct: true` tạo/trả về phòng chat riêng 1-1 E2EE giữa 2 thành viên cùng gia đình.
   Future<Map<String, dynamic>> ensureFamilyChat({
     String? familyId,
     String? peerUid,
-  }) => post('/api/chats', {'familyId': ?familyId, 'peerUid': ?peerUid});
+    bool direct = false,
+  }) => post('/api/chats', {
+    'familyId': ?familyId,
+    'peerUid': ?peerUid,
+    if (direct) 'direct': true,
+  });
 
   Future<Map<String, dynamic>> getFamilyChat(String familyId) =>
       get('/api/families/$familyId/chat');

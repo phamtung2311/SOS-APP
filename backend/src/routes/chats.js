@@ -21,6 +21,23 @@ export function createChatsRouter({ repos, realtime }) {
   };
 
   async function resolveFamilyChat(body, uid) {
+    const wantsDirect = body.direct === true || body.chatType === 'direct';
+    if (wantsDirect) {
+      const peerUid = body.peerUid
+        ? String(body.peerUid).trim()
+        : (Array.isArray(body.members)
+          ? body.members.map((m) => String(m).trim()).find((m) => m && m !== uid)
+          : null);
+      if (!peerUid || peerUid === uid) {
+        throw httpError(400, 'BAD_REQUEST', 'peerUid is required for direct family chat');
+      }
+      const familyId = await repos.families.resolveSharedFamilyId(uid, peerUid);
+      if (!familyId) {
+        throw httpError(403, 'NOT_SAME_FAMILY',
+          'Direct chat is only allowed between members of the same family');
+      }
+      return repos.chats.getOrCreateDirectChat(familyId, uid, peerUid);
+    }
     if (body.familyId) {
       const familyId = String(body.familyId).trim();
       const member = await repos.families.getMember(familyId, uid);

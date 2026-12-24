@@ -312,7 +312,15 @@ class FamilyAlert {
   bool get isTaskReminder => type == 'task_reminder';
   bool get isTaskOverdue => type == 'task_overdue';
   bool get isTaskDone => type == 'task_done';
+  bool get isTaskAssigned => type == 'task_assigned';
+  bool get isTaskConfirmed => type == 'task_confirmed';
   bool get isSos => type == 'sos_emergency' || type == 'dead_man_triggered';
+  bool get isSosResolved => type == 'sos_resolved';
+  bool get isMemberJoined => type == 'member_joined';
+  bool get isMemberRemoved => type == 'member_removed';
+  bool get isMemberRoleChanged => type == 'member_role_changed';
+  bool get isMemberEvent =>
+      isMemberJoined || isMemberRemoved || isMemberRoleChanged;
 
   /// Cảnh báo cần phụ huynh chú ý ngay (đỏ), còn lại là thông tin.
   bool get isUrgent => isSafeZoneExit || isSignalLost || isTaskOverdue || isSos;
@@ -325,9 +333,15 @@ class FamilyAlert {
     'task_reminder' => 'Nhắc việc nhà',
     'task_overdue' => 'Việc nhà quá hạn',
     'task_done' => 'Con đã làm xong việc',
+    'task_assigned' => 'Giao việc nhà mới',
+    'task_confirmed' => 'Đã xác nhận việc nhà',
     'sos_emergency' => 'SOS khẩn cấp',
+    'sos_resolved' => 'Đã báo an toàn',
     'dead_man_triggered' => 'Cảnh báo không phản hồi',
-    _ => 'Cảnh báo gia đình',
+    'member_joined' => 'Thành viên mới gia nhập',
+    'member_removed' => 'Thành viên rời gia đình',
+    'member_role_changed' => 'Cập nhật vai trò',
+    _ => 'Thông báo gia đình',
   };
 
   bool isReadBy(String? uid) => uid != null && readBy.contains(uid);
@@ -430,8 +444,8 @@ class FamilyTask {
   String get statusLabel => switch (status) {
     'done' => 'Con đã làm xong',
     'confirmed' => 'Đã xác nhận',
-    'overdue' => 'Quá hạn',
-    _ => isOverdue ? 'Quá hạn' : 'Chưa làm',
+    'overdue' => 'Qua giờ một chút',
+    _ => isOverdue ? 'Qua giờ một chút' : 'Đang chờ con',
   };
 
   String get repeatLabel => switch (repeat) {
@@ -440,15 +454,19 @@ class FamilyTask {
     _ => 'Một lần',
   };
 
-  /// Giờ nhắc/hạn thuộc hôm nay (theo giờ máy) hoặc việc lặp hằng ngày.
+  /// Giờ nhắc/hạn thuộc hôm nay (theo giờ máy); nếu không có giờ cụ thể thì
+  /// việc lặp hằng ngày vẫn hiện ở hôm nay.
   bool get isForToday {
-    if (repeat == 'daily') return true;
     final now = DateTime.now();
-    bool sameDay(DateTime? d) =>
-        d != null &&
-        d.year == now.year &&
-        d.month == now.month &&
-        d.day == now.day;
+    bool sameDay(DateTime? d) {
+      if (d == null) return false;
+      final local = d.toLocal();
+      return local.year == now.year &&
+          local.month == now.month &&
+          local.day == now.day;
+    }
+
+    if (remindAt == null && dueAt == null) return repeat == 'daily';
     return sameDay(remindAt) || sameDay(dueAt);
   }
 

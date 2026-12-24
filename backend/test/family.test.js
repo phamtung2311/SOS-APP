@@ -205,10 +205,11 @@ test('Gia đình: phân quyền thêm/đổi vai trò/xóa/rời và phụ huynh
   assert.equal(await repos.users.isCircleMember('kid2', 'mom'), false);
   assert.equal((await auth(request(app).get('/api/families/me'), 'kid2')).body.families.length, 0);
 
-  // Con tự rời được.
+  // Con KHÔNG được tự rời gia đình (403 CHILD_CANNOT_LEAVE).
   const left = await auth(request(app).delete(`/api/families/${familyId}/members/me`), 'kid');
-  assert.equal(left.status, 200);
-  assert.equal(await repos.users.isCircleMember('dad', 'kid'), false);
+  assert.equal(left.status, 403);
+  assert.equal(left.body.error, 'CHILD_CANNOT_LEAVE');
+  assert.equal(await repos.users.isCircleMember('dad', 'kid'), true);
 
   // Đổi vai trò khi còn phụ huynh khác thì được.
   const demoted = await auth(request(app).patch(`/api/families/${familyId}/members/mom`), 'dad').send({
@@ -286,17 +287,17 @@ test('Cảnh báo vùng an toàn: con ra vùng -> alert + chống spam 10 phút,
   assert.ok(read.body.alert.readBy.includes('mom'));
 });
 
-test('Mất tín hiệu: ngưỡng, watchdog quét -> signal_lost, cập nhật vị trí -> signal_recovered', async () => {
+test('Mất tín hiệu: ngưỡng, watchdog quét -> signal_lost tới cả nhà + tin nhắn nhóm chat, cập nhật vị trí -> signal_recovered', async () => {
   const { app, repos, watchdog, emitted } = setupApp();
-  const familyId = await makeFamily(app);
+  const familyId = await makeFamily(app, { kids: ['kid', 'kid2'] });
 
-  // Chỉ parent đặt ngưỡng, chỉ cho con, 0 hoặc 5..1440.
+  // Chỉ parent đặt ngưỡng, chỉ cho con, 0 hoặc 1..1440.
   assert.equal(
     (await auth(request(app).put(`/api/families/${familyId}/members/kid/signal-settings`), 'kid').send({ thresholdMinutes: 15 })).status,
     403,
   );
   assert.equal(
-    (await auth(request(app).put(`/api/families/${familyId}/members/kid/signal-settings`), 'mom').send({ thresholdMinutes: 3 })).status,
+    (await auth(request(app).put(`/api/families/${familyId}/members/kid/signal-settings`), 'mom').send({ thresholdMinutes: -1 })).status,
     400,
   );
   assert.equal(
@@ -319,7 +320,24 @@ test('Mất tín hiệu: ngưỡng, watchdog quét -> signal_lost, cập nhật 
   const sweep1 = await watchdog.runOnce(new Date());
   assert.equal(sweep1.signalLost.length, 1);
   assert.equal(sweep1.signalLost[0].type, 'signal_lost');
+  // Cả phụ huynh (mom) lẫn anh/chị/em (kid2) đều nhận được cảnh báo + đồng bộ family:updated + tin nhắn nhóm chat.
   assert.ok(emitted.some((e) => e.event === 'family:alert' && e.target === 'user:mom'));
+  assert.ok(emitted.some((e) => e.event === 'family:alert' && e.target === 'user:kid2'));
+  assert.ok(!emitted.some((e) => e.event === 'family:alert' && e.target === 'user:kid' && e.payload?.type === 'signal_lost'));
+  assert.ok(emitted.some((e) => e.event === 'family:updated' && e.target === 'user:kid2'));
+  assert.ok(emitted.some((e) => e.event === 'chat:message' && e.target === 'user:mom' && e.payload?.type === 'system_alert'));
+  assert.ok(emitted.some((e) => e.event === 'chat:message' && e.target === 'user:kid2' && e.payload?.type === 'system_alert'));
+
+  // Kiểm tra tin nhắn cảnh báo đã lưu trong nhóm chat gia đình.
+  const groupChat = await repos.chats.getByFamilyId(familyId);
+  const msgs = await repos.chats.listMessages(groupChat.chatId);
+  assert.ok(msgs.some((m) => m.type === 'system_alert' && m.recipientKeys?.alertType === 'signal_lost'));
+
+  // Chị/anh (kid2) thấy cảnh báo signal_lost của em (kid), còn kid không thấy của chính mình.
+  const kid2Alerts = await auth(request(app).get(`/api/families/${familyId}/alerts`), 'kid2');
+  assert.ok(kid2Alerts.body.alerts.some((a) => a.type === 'signal_lost' && a.childUid === 'kid'));
+  const kidAlerts = await auth(request(app).get(`/api/families/${familyId}/alerts`), 'kid');
+  assert.ok(!kidAlerts.body.alerts.some((a) => a.type === 'signal_lost' && a.childUid === 'kid'));
 
   const sweep2 = await watchdog.runOnce(new Date());
   assert.equal(sweep2.signalLost.length, 0, 'không tạo cảnh báo trùng khi đang mở');

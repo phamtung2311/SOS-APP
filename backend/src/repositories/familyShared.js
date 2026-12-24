@@ -20,6 +20,7 @@ const RELATION_LABEL_TO_CODE = new Map([
   ['Ông', 'ong'], ['Bà', 'ba'], ['Ông/Bà', 'nguoi_than'], ['Cháu', 'chau'],
   ['Vợ', 'vo'], ['Chồng', 'chong'],
   ['Anh', 'anh_chi_em'], ['Chị', 'anh_chi_em'], ['Anh/Chị', 'anh_chi_em'], ['Em', 'anh_chi_em'],
+  ['Anh trai', 'anh_chi_em'], ['Chị gái', 'anh_chi_em'], ['Em trai', 'anh_chi_em'], ['Em gái', 'anh_chi_em'],
   ['Người giám hộ', 'nguoi_giam_ho'], ['Người thân', 'nguoi_than'], ['Khác', 'nguoi_than'],
 ]);
 const RELATION_CODE_TO_LABEL = new Map([
@@ -81,8 +82,14 @@ const ALERT_API_TO_DB = new Map([
   ['task_reminder', 'task_reminder'],
   ['task_overdue', 'task_overdue'],
   ['task_done', 'task_done'],
+  ['task_assigned', 'task_assigned'],
+  ['task_confirmed', 'task_confirmed'],
   ['sos_emergency', 'sos_emergency'],
+  ['sos_resolved', 'sos_resolved'],
   ['dead_man_triggered', 'dead_man_triggered'],
+  ['member_joined', 'member_joined'],
+  ['member_removed', 'member_removed'],
+  ['member_role_changed', 'member_role_changed'],
 ]);
 const ALERT_DB_TO_API = new Map([...ALERT_API_TO_DB.entries()].map(([a, b]) => [b, a]));
 export const alertTypeToDb = (type) => ALERT_API_TO_DB.get(type) ?? type;
@@ -90,7 +97,21 @@ export const alertTypeFromDb = (type) => ALERT_DB_TO_API.get(type) ?? type;
 
 export function alertSeverityForDbType(dbType) {
   if (dbType === 'sos_emergency' || dbType === 'dead_man_triggered') return 'CRITICAL';
-  if (['geofence_enter', 'signal_recovered', 'task_done'].includes(dbType)) return 'INFO';
+  if (
+    [
+      'geofence_enter',
+      'signal_recovered',
+      'task_done',
+      'task_assigned',
+      'task_confirmed',
+      'sos_resolved',
+      'member_joined',
+      'member_removed',
+      'member_role_changed',
+    ].includes(dbType)
+  ) {
+    return 'INFO';
+  }
   if (dbType === 'task_reminder') return 'WARNING';
   return 'HIGH';
 }

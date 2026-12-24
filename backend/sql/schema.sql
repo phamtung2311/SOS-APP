@@ -204,10 +204,15 @@ CREATE TRIGGER trg_family_invitations_updated_at
 -- PHẦN 3: NHÓM B — NHÓM CHAT & GỌI THOẠI NỘI BỘ GIA ĐÌNH (FAMILY-ONLY COMMS)
 -- =============================================================================
 
--- 5. Phòng chat nhóm Gia đình (Quan hệ 1-1 chặt với `families` — Xóa hoàn toàn chat 1-1 bạn bè)
+-- 5. Phòng chat nội bộ Gia đình (gồm 1 phòng nhóm chung 'group' và các phòng chat riêng 1-1 'direct' giữa thành viên cùng gia đình)
 CREATE TABLE IF NOT EXISTS family_chats (
   chat_id VARCHAR(128) PRIMARY KEY,
-  family_id VARCHAR(128) NOT NULL UNIQUE REFERENCES families(family_id) ON DELETE CASCADE,
+  family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+  chat_type VARCHAR(16) NOT NULL DEFAULT 'group'
+    CHECK (chat_type IN ('group', 'direct')),
+  direct_pair_key VARCHAR(260) NULL,
+  participant_a_uid VARCHAR(128) NULL REFERENCES users(uid) ON DELETE CASCADE,
+  participant_b_uid VARCHAR(128) NULL REFERENCES users(uid) ON DELETE CASCADE,
   chat_name VARCHAR(255) NOT NULL,
   typing_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   last_read_json JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -215,6 +220,11 @@ CREATE TABLE IF NOT EXISTS family_chats (
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_family_chats_group_unique
+  ON family_chats (family_id) WHERE chat_type = 'group';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_family_chats_direct_unique
+  ON family_chats (family_id, direct_pair_key)
+  WHERE chat_type = 'direct' AND direct_pair_key IS NOT NULL;
 
 DROP TRIGGER IF EXISTS trg_family_chats_updated_at ON family_chats;
 CREATE TRIGGER trg_family_chats_updated_at
@@ -631,11 +641,17 @@ CREATE TABLE IF NOT EXISTS family_alerts (
       'battery_critical',
       'mock_location_detected',
       'sos_emergency',
+      'sos_resolved',
       'dead_man_triggered',
       'task_reminder',
       'task_overdue',
+      'task_assigned',
+      'task_confirmed',
       'signal_recovered',
-      'task_done'
+      'task_done',
+      'member_joined',
+      'member_removed',
+      'member_role_changed'
     )
   ),
   severity VARCHAR(16) NOT NULL DEFAULT 'HIGH'

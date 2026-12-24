@@ -921,25 +921,13 @@ class _MapScreenState extends State<MapScreen> {
                 !appState.latestFamilyAlert!.isReadBy(appState.currentUserUid)
             ? appState.latestFamilyAlert
             : null);
-    // 1. Focus Handling
+    // 1. Focus Handling: chỉ đưa camera bản đồ tới vị trí người đó, KHÔNG tự bung khung chi tiết
+    // (chỉ hiện khung thành viên khi người dùng chạm trực tiếp vào ô tròn avatar trên bản đồ).
     final focused = appState.focusedLocation;
-    final focusedMemberId = appState.focusedMemberId;
     if (focused != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _mapController.move(focused, 16.5);
-        if (focusedMemberId != null) {
-          setState(() => _selectedMemberId = focusedMemberId);
-          if (appState.activeDirectionRoute == null &&
-              appState.isolatedMapMemberId == null &&
-              _sheetController.isAttached) {
-            _sheetController.animateTo(
-              0.48,
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutCubic,
-            );
-          }
-        }
         appState.clearFocusedLocation();
       });
     }
@@ -1002,9 +990,8 @@ class _MapScreenState extends State<MapScreen> {
                   subdomains: const ['0', '1', '2', '3'],
                   userAgentPackageName: 'vn.atbm.sos.sos_safe_family',
                 ),
-                // Vùng an toàn (geofence) — vòng tròn bán kính tính bằng mét.
-                // Viền xanh khi đang ở trong vùng, viền cam khi ở ngoài; nền mờ
-                // bán trong suốt để vẫn thấy được bản đồ bên dưới.
+                // Vùng an toàn (geofence) — chỉ vẽ đường viền bán kính tính bằng mét,
+                // nền trong suốt để bản đồ luôn sáng trắng rõ ràng khi phóng to bên trong.
                 CircleLayer(
                   circles: [
                     if (appState.activeDirectionRoute == null) ...[
@@ -1014,11 +1001,7 @@ class _MapScreenState extends State<MapScreen> {
                             point: fence.center,
                             radius: fence.radiusMeters,
                             useRadiusInMeter: true,
-                            color:
-                                (fence.isInside
-                                        ? const Color(0xFF43A047)
-                                        : const Color(0xFFFF9800))
-                                    .withValues(alpha: 0.2),
+                            color: Colors.transparent,
                             borderColor: fence.isInside
                                 ? const Color(0xFF2E7D32)
                                 : const Color(0xFFEF6C00),
@@ -1030,8 +1013,7 @@ class _MapScreenState extends State<MapScreen> {
                             point: gz.center,
                             radius: gz.effectiveRadiusMeters,
                             useRadiusInMeter: true,
-                            color: const Color(0xFF007AFF)
-                                .withValues(alpha: 0.14),
+                            color: Colors.transparent,
                             borderColor: const Color(0xFF007AFF),
                             borderStrokeWidth: 2.5,
                           ),
@@ -1115,9 +1097,9 @@ class _MapScreenState extends State<MapScreen> {
                               _selectedMemberId == member.id;
                           return Marker(
                             point: member.location!,
-                            width: 96,
-                            height: 118,
-                            alignment: const Alignment(0, -0.38),
+                            width: 170,
+                            height: 132,
+                            alignment: const Alignment(0, -0.35),
                             child: GestureDetector(
                               onTap: () => _selectMember(member),
                               onLongPress: () => _showMemberBottomSheet(member),
@@ -1401,40 +1383,6 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
-          // Huy hiệu rủi ro AI nổi dưới thanh trên, chạm để xem chi tiết.
-          if (appState.activeDirectionRoute == null)
-            Positioned(
-              top: 0,
-              left: 14,
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 64),
-                  child: BumpGlass(
-                    radius: 999,
-                    alpha: 0.90,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 3,
-                      ),
-                      child: AiRiskBadge(
-                        assessment:
-                            appState.currentAiRisk ??
-                            AiRiskAssessment(
-                              score: 0.0,
-                              level: ThreatLevel.low,
-                              contributingFactors: const <String>[],
-                              recommendation: 'Tình trạng bình thường. Tiếp tục duy trì bảo vệ định vị.',
-                              evaluatedAt: DateTime.now(),
-                            ),
-                        compact: true,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
           // Ghi nguồn dữ liệu bản đồ.
           if (appState.activeDirectionRoute == null &&
               _selectedMemberId == null)
@@ -1548,9 +1496,10 @@ class _MapScreenState extends State<MapScreen> {
                   ? 332
                   : ((targetMemberId != null &&
                             targetMemberId != appState.currentUserUid)
-                        ? 280
-                        : MediaQuery.sizeOf(context).height * 0.25 +
-                              (_selectedMemberId != null ? 188 : 0)),
+                        ? 260
+                        : (_selectedMemberId != null
+                              ? 258
+                              : MediaQuery.sizeOf(context).height * 0.25)),
               right: 14,
               child: Container(
                 decoration: BoxDecoration(
@@ -1698,100 +1647,16 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
-          if (familyAlertBanner != null)
-            Positioned(
-              key: const ValueKey('family_alert_banner'),
-              top: MediaQuery.paddingOf(context).top + 124,
-              left: 14,
-              right: 14,
-              child: Material(
-                color: const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(22),
-                elevation: 6,
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.warning_amber_rounded,
-                    color: Color(0xFFDC2626),
-                  ),
-                  title: Text(
-                    familyAlertBanner.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF991B1B),
-                    ),
-                  ),
-                  subtitle: Text(
-                    familyAlertBanner.body.isNotEmpty
-                        ? familyAlertBanner.body
-                        : familyAlertBanner.typeLabel,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () {
-                      appState.clearFamilyAlertBanner();
-                      appState.markFamilyAlertRead(familyAlertBanner);
-                    },
-                  ),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const FamilyAlertsScreen(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (appState.lastFamilyTaskNotice != null)
-            Positioned(
-              key: const ValueKey('family_task_notice_banner'),
-              top:
-                  MediaQuery.paddingOf(context).top +
-                  124 +
-                  (familyAlertBanner != null ? 88 : 0),
-              left: 14,
-              right: 14,
-              child: Material(
-                color: const Color(0xFFECFDF5),
-                borderRadius: BorderRadius.circular(22),
-                elevation: 6,
-                child: ListTile(
-                  leading: const Icon(
-                    Icons.checklist_rounded,
-                    color: Color(0xFF059669),
-                  ),
-                  title: Text(
-                    appState.lastFamilyTaskNotice!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: appState.clearFamilyTaskNotice,
-                  ),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const FamilyTasksScreen(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          // Thẻ thành viên nổi kiểu Bump khi một thành viên được chọn.
+          // Thẻ thành viên nổi kiểu Bump khi một thành viên được chọn (đặt sát trên thanh dock, ẩn khung danh sách trùng).
           if (appState.activeDirectionRoute == null &&
               targetMemberId == null &&
               _selectedMemberId != null &&
               appState.findMemberById(_selectedMemberId!) != null)
             Positioned(
-              // Key ổn định để việc hiện/ẩn thẻ không làm lệch element của
-              // sheet bên dưới (tránh lỗi controller gắn hai lần).
               key: const ValueKey('bump_member_card_positioned'),
               left: 14,
               right: 14,
-              bottom: MediaQuery.sizeOf(context).height * 0.23 + 12,
+              bottom: 108,
               child: Builder(
                 builder: (context) {
                   final member = appState.findMemberById(_selectedMemberId!)!;
@@ -1831,7 +1696,7 @@ class _MapScreenState extends State<MapScreen> {
                 _fitAllFamilyMembers(appState);
               },
             )
-          else
+          else if (_selectedMemberId == null)
             Positioned.fill(
               key: const ValueKey('find_my_sheet_positioned'),
               child: FindMyDraggableSheet(

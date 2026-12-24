@@ -119,7 +119,11 @@ function mapSosRow(row) {
     sosId: row.sos_id,
     familyId: row.family_id,
     senderUid: row.sender_uid,
-    senderName: row.sender_name ?? 'Thành viên',
+    senderName:
+      row.sender_name ??
+      (row.msg_type === 'system_alert' || row.msg_type === 'task_notice'
+        ? 'Hệ thống cảnh báo'
+        : 'Thành viên'),
     senderEmail: row.sender_email ?? null,
     status: row.status,
     triggerSource: row.trigger_source ?? 'manual',
@@ -179,7 +183,11 @@ function mapMessageRow(row) {
     familyId: row.family_id,
     senderUid: row.sender_uid,
     senderId: row.sender_uid,
-    senderName: row.sender_name ?? 'Thành viên',
+    senderName:
+      row.sender_name ??
+      (row.msg_type === 'system_alert' || row.msg_type === 'task_notice'
+        ? 'Hệ thống cảnh báo'
+        : 'Thành viên'),
     senderEmail: row.sender_email ?? null,
     senderPhotoUrl: row.sender_photo_url ?? null,
     type: row.msg_type ?? 'text',
@@ -829,9 +837,9 @@ export function createPostgresRepositories(db) {
     async updateStatus(sosId, status, { triggerSource = null } = {}) {
       await db.query(
         `UPDATE sos_events
-         SET status = $2,
-             trigger_source = COALESCE($3, trigger_source),
-             resolved_at = CASE WHEN $2 IN ('resolved', 'cancelled')
+         SET status = $2::text,
+             trigger_source = COALESCE($3::text, trigger_source),
+             resolved_at = CASE WHEN $2::text IN ('resolved', 'cancelled')
                                 THEN CURRENT_TIMESTAMP ELSE resolved_at END
          WHERE sos_id = $1`,
         [sosId, status, triggerSource],
@@ -1072,13 +1080,21 @@ export function createPostgresRepositories(db) {
 
   async function chatRowToApi(row) {
     if (!row) return null;
-    const members = await families.listMembers(row.family_id);
+    const isDirect = row.chat_type === 'direct';
+    let memberUids;
+    if (isDirect) {
+      memberUids = [row.participant_a_uid, row.participant_b_uid].filter(Boolean);
+    } else {
+      const members = await families.listMembers(row.family_id);
+      memberUids = members.map((m) => m.uid);
+    }
     const typing = parseJson(row.typing_json, null);
     return {
       chatId: row.chat_id,
       familyId: row.family_id,
+      chatType: isDirect ? 'direct' : 'group',
       chatName: row.chat_name,
-      members: members.map((m) => m.uid),
+      members: memberUids,
       typing: typing && Object.keys(typing).length ? typing : null,
       lastRead: parseJson(row.last_read_json, null),
       lastMessageAt: toIso(row.last_message_at),
@@ -1095,9 +1111,31 @@ export function createPostgresRepositories(db) {
     },
     async getByFamilyId(familyId) {
       const rows = await db.query(
-        'SELECT * FROM family_chats WHERE family_id = $1 LIMIT 1', [familyId],
+        "SELECT * FROM family_chats WHERE family_id = $1 AND chat_type = 'group' LIMIT 1",
+        [familyId],
       );
       return rows.length ? chatRowToApi(rows[0]) : null;
+    },
+    async getOrCreateDirectChat(familyId, uidA, uidB) {
+      const pair = [String(uidA).trim(), String(uidB).trim()].sort();
+      const [a, b] = pair;
+      if (!a || !b || a === b) return null;
+      const pairKey = `${a}__${b}`;
+      const chatId = `dm_${familyId}_${a}_${b}`;
+      const existing = await db.query(
+        "SELECT * FROM family_chats WHERE family_id = $1 AND chat_type = 'direct' AND direct_pair_key = $2 LIMIT 1",
+        [familyId, pairKey],
+      );
+      if (existing.length) return chatRowToApi(existing[0]);
+      const inserted = await db.query(
+        `INSERT INTO family_chats
+           (chat_id, family_id, chat_type, direct_pair_key, participant_a_uid, participant_b_uid, chat_name)
+         VALUES ($1, $2, 'direct', $3, $4, $5, $6)
+         ON CONFLICT (chat_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
+         RETURNING *`,
+        [chatId, familyId, pairKey, a, b, 'Trò chuyện riêng'],
+      );
+      return inserted.length ? chatRowToApi(inserted[0]) : null;
     },
     async isMember(chatId, uid) {
       const chat = await chats.getById(chatId);
@@ -1167,12 +1205,15 @@ export function createPostgresRepositories(db) {
         'UPDATE family_chats SET last_message_at = CURRENT_TIMESTAMP WHERE chat_id = $1',
         [chatId],
       );
-      const userRow = await db.query(
-        'SELECT display_name, email, photo_url FROM users WHERE uid = $1', [msg.senderUid],
-      );
+      const userRow = msg.senderUid
+        ? await db.query(
+            'SELECT display_name, email, photo_url FROM users WHERE uid = $1',
+            [msg.senderUid],
+          )
+        : [];
       return mapMessageRow({
         ...rows[0],
-        sender_name: userRow[0]?.display_name ?? msg.senderName,
+        sender_name: userRow[0]?.display_name ?? msg.senderName ?? null,
         sender_email: userRow[0]?.email ?? msg.senderEmail ?? null,
         sender_photo_url: userRow[0]?.photo_url ?? msg.senderPhotoUrl ?? null,
       });

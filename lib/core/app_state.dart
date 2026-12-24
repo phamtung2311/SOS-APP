@@ -29,7 +29,6 @@ import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/dead_man_switch_service.dart';
 import 'package:sos_safe_family/data/services/device_mdm_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
-import 'package:sos_safe_family/data/services/emergency_medical_service.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
 import 'package:sos_safe_family/data/services/key_backup_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
@@ -38,7 +37,9 @@ import 'package:sos_safe_family/data/services/journey_stream_service.dart';
 import 'package:sos_safe_family/data/services/location_foreground_task_service.dart';
 import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/native_security_service.dart';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
+import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/data/services/push_service.dart';
 import 'package:sos_safe_family/data/services/realtime_socket_service.dart';
 import 'package:sos_safe_family/data/services/replay_guard.dart';
@@ -369,11 +370,6 @@ class AppState extends ChangeNotifier {
       currentUidProvider: () => _currentUserUid,
       nativeSecurity: nativeSecurityService,
     );
-    _emergencyMedicalService = EmergencyMedicalService(
-      secureStorage: _storage,
-      evidenceService: _sosEvidenceService,
-    );
-    unawaited(_emergencyMedicalService.loadProfile());
     _deviceMdm =
         deviceMdmService ??
         DeviceMdmService(
@@ -471,7 +467,6 @@ class AppState extends ChangeNotifier {
   final SecureStorageService _storage;
   late final EncryptedLocalDbService _encryptedLocalDb;
   late final SosEvidenceService _sosEvidenceService;
-  late final EmergencyMedicalService _emergencyMedicalService;
   late final DeviceMdmService _deviceMdm;
   late final DuressPinService _duressPinService;
   late final DeadManSwitchService _deadManSwitchService;
@@ -482,8 +477,6 @@ class AppState extends ChangeNotifier {
 
   EncryptedLocalDbService get encryptedLocalDb => _encryptedLocalDb;
   SosEvidenceService get sosEvidenceService => _sosEvidenceService;
-  EmergencyMedicalService get emergencyMedicalService =>
-      _emergencyMedicalService;
   DeviceMdmService get deviceMdmService => _deviceMdm;
   DuressPinService get duressPinService => _duressPinService;
   DeadManSwitchService get deadManSwitchService => _deadManSwitchService;
@@ -686,6 +679,7 @@ class AppState extends ChangeNotifier {
   IncomingChatNotification? _activeChatNotification;
   IncomingChatNotification? get activeChatNotification =>
       _activeChatNotification;
+  final Set<String> _notifiedFamilyInvitationIds = <String>{};
 
   void clearChatNotification() {
     _activeChatNotification = null;
@@ -704,18 +698,32 @@ class AppState extends ChangeNotifier {
   final Set<String> _processedChatMsgIds = {};
   final Map<String, Uint8List> _chatKeyCache = {};
   final Map<String, SessionKeyMode> _chatKeyModeCache = {};
+  bool _isDemoSessionActive = false;
+  bool _hasAttemptedDemoRestore = false;
+
+  static const String _prefDemoEmail = 'sos_demo_session_email';
+  static const String _prefDemoName = 'sos_demo_session_name';
+  static const String _prefDemoUid = 'sos_demo_session_uid';
 
   void _initAuthListener() {
     try {
       _authSub = _auth.authStateChanges().listen(
         (profile) {
+          if (profile == null && _isDemoSessionActive) {
+            return;
+          }
           final wasAuthenticated = _currentUserUid != null;
           _userProfile = profile;
           if (profile == null) {
             _clearCurrentUserInvitationState(
               preserveLocalMembers: !wasAuthenticated,
             );
+            if (BackendConfig.allowDemoAuth && !_hasAttemptedDemoRestore) {
+              _hasAttemptedDemoRestore = true;
+              unawaited(_restoreSavedDemoSession());
+            }
           } else {
+            _isDemoSessionActive = false;
             _syncCurrentUserInvitationState(profile);
           }
           notifyListeners();
@@ -736,8 +744,34 @@ class AppState extends ChangeNotifier {
           debugPrint('[AppState] idTokenChanges error: $e');
         },
       );
+      if (BackendConfig.allowDemoAuth && !_hasAttemptedDemoRestore) {
+        _hasAttemptedDemoRestore = true;
+        unawaited(_restoreSavedDemoSession());
+      }
     } catch (e) {
       debugPrint('[AppState] auth init skipped: $e');
+    }
+  }
+
+  /// Tự động khôi phục phiên đăng nhập kiểm thử đã lưu (chỉ khi ALLOW_DEMO_AUTH=true).
+  Future<void> _restoreSavedDemoSession() async {
+    if (_isDisposed || !BackendConfig.allowDemoAuth || _userProfile != null) {
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedEmail = (prefs.getString(_prefDemoEmail) ?? '').trim();
+      final savedName = (prefs.getString(_prefDemoName) ?? '').trim();
+      final savedUid = (prefs.getString(_prefDemoUid) ?? '').trim();
+      if (savedEmail.isEmpty || _isDisposed || _userProfile != null) return;
+      debugPrint('[AppState] ♻️ Khôi phục phiên đăng nhập đã lưu: $savedEmail');
+      await signInWithTestAccount(
+        email: savedEmail,
+        displayName: savedName,
+        uid: savedUid.isNotEmpty ? savedUid : null,
+      );
+    } catch (e) {
+      debugPrint('[AppState] Bỏ qua khôi phục phiên demo: $e');
     }
   }
 
@@ -842,6 +876,7 @@ class AppState extends ChangeNotifier {
     _chatKeyCache.clear();
     _chatKeyModeCache.clear();
     _processedChatMsgIds.clear();
+    _notifiedFamilyInvitationIds.clear();
     _activeChatNotification = null;
     _activeChatPeerUid = null;
     _currentUserUid = null;
@@ -864,12 +899,37 @@ class AppState extends ChangeNotifier {
   /// của backend không báo oan khi người dùng đứng yên (không có GPS mới).
   void _startLocationHeartbeat() {
     _locationHeartbeatTimer?.cancel();
-    _locationHeartbeatTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (_isDisposed || _currentUserUid == null) return;
-      if (!_isMyLocationSharingEnabled && !isLocationLockedByGuardian) return;
-      final pos = _lastPosition;
-      if (pos != null) unawaited(_publishMyCurrentLocation(pos, force: true));
+    _locationHeartbeatTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(_probeAndPublishLiveGpsHeartbeat());
     });
+  }
+
+  /// Chỉ đẩy heartbeat khi thiết bị thực sự có tín hiệu GPS sống.
+  /// Nếu GPS bị tắt hoặc mất sóng (timeout), tuyệt đối KHÔNG gửi lại tọa độ cũ
+  /// để Watchdog ở Backend phát hiện đúng trạng thái mất tín hiệu định vị.
+  Future<void> _probeAndPublishLiveGpsHeartbeat() async {
+    if (_isDisposed || _currentUserUid == null) return;
+    if (!_isMyLocationSharingEnabled && !isLocationLockedByGuardian) return;
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
+      final permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return;
+      }
+      final freshPos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      ).timeout(const Duration(seconds: 5));
+      if (_isDisposed || _currentUserUid == null) return;
+      _lastPosition = freshPos;
+      _currentLocation = LatLng(freshPos.latitude, freshPos.longitude);
+      await _publishMyCurrentLocation(freshPos, force: true);
+    } catch (_) {
+      // Mất tín hiệu GPS / timeout -> bỏ qua không gửi tọa độ cũ.
+    }
   }
 
   Future<void> _initializeLocationSafely() async {
@@ -969,7 +1029,16 @@ class AppState extends ChangeNotifier {
     _initGuardianRealtimeListeners(realtime);
 
     if (realtime != null) {
-      _familyInvitationSub = realtime.events('family:invitation').listen((_) {
+      _familyInvitationSub = realtime.events('family:invitation').listen((
+        data,
+      ) {
+        final rawInv = data['invitation'];
+        if (rawInv is Map) {
+          final inv = FamilyInvitation.fromJson(
+            Map<String, dynamic>.from(rawInv),
+          );
+          _notifyIncomingFamilyInvitation(inv);
+        }
         unawaited(refreshFamilyData());
       });
       _socketConnectedSub = realtime.events('socket:connected').listen((_) {
@@ -2516,16 +2585,61 @@ class AppState extends ChangeNotifier {
     try {
       final resp = await api.getIncomingFamilyInvitations();
       final raw = resp['invitations'];
-      _incomingFamilyInvitations = raw is List
+      final list = raw is List
           ? raw
                 .whereType<Map>()
                 .map((e) => FamilyInvitation.fromJson(Map<String, dynamic>.from(e)))
                 .where((i) => i.id.isNotEmpty)
                 .toList(growable: false)
-          : const [];
+          : const <FamilyInvitation>[];
+      _incomingFamilyInvitations = list;
+      for (final inv in list) {
+        _notifyIncomingFamilyInvitation(inv);
+      }
     } catch (e) {
       debugPrint('[AppState] incoming family invitations skipped: $e');
     }
+  }
+
+  /// Hiện thông báo nổi kiểu Messenger + Android system notification khi nhận lời mời gia đình.
+  void _notifyIncomingFamilyInvitation(FamilyInvitation inv) {
+    if (_isDisposed) return;
+    if (inv.id.isEmpty || inv.status != 'pending') return;
+    if (_currentUserUid != null && inv.invitedByUid == _currentUserUid) return;
+    if (!_notifiedFamilyInvitationIds.add(inv.id)) return;
+
+    final famName = inv.familyName.isNotEmpty ? inv.familyName : 'gia đình';
+    final relPart =
+        (inv.relation != null && inv.relation!.trim().isNotEmpty)
+        ? ' (${inv.relation!.trim()})'
+        : '';
+    final title = 'Lời mời vào "$famName"';
+    final body =
+        '${inv.inviterName} mời bạn làm ${inv.roleLabel}$relPart · Chạm để xem';
+
+    _activeChatNotification = IncomingChatNotification(
+      messageId: 'family_invite_${inv.id}',
+      senderUid: inv.invitedByUid,
+      senderName: title,
+      text: body,
+      timestamp: inv.createdAt ?? DateTime.now(),
+      isFamilyInvitation: true,
+    );
+    notifyListeners();
+
+    try {
+      HapticFeedback.lightImpact();
+    } catch (_) {}
+
+    final notificationId = ('family_invite_${inv.id}').hashCode & 0x7FFFFFFF;
+    unawaited(
+      NotificationService.instance.showFamilyInvitationNotification(
+        id: notificationId,
+        title: title,
+        body: body,
+        payload: 'family_invite:${inv.id}',
+      ),
+    );
   }
 
   Future<void> _refreshOutgoingInvitations(
@@ -2616,11 +2730,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Tạo gia đình mới (người tạo là Phụ huynh). Trả null nếu thành công.
-  Future<String?> createFamily(String name) async {
+  Future<String?> createFamily(String name, {String? relation}) async {
     final api = _tryGetApi();
     if (api == null) return 'Chưa kết nối máy chủ';
     try {
-      final resp = await api.createFamily(name.trim());
+      final resp = await api.createFamily(name.trim(), relation: relation);
       final family = _parseFamily(resp['family'] ?? resp);
       if (family != null) _upsertFamily(family);
       await refreshFamilyData();
@@ -2739,6 +2853,9 @@ class AppState extends ChangeNotifier {
     final api = _tryGetApi();
     final family = myFamily;
     if (api == null || family == null) return 'Chưa có gia đình';
+    if (family.iAmChild) {
+      return 'Tài khoản con không thể tự rời khỏi gia đình.';
+    }
     try {
       await api.leaveFamily(family.id);
       _families = _families.where((f) => f.id != family.id).toList();
@@ -2947,10 +3064,56 @@ class AppState extends ChangeNotifier {
     if (raw is! Map) return;
     final alert = FamilyAlert.fromJson(Map<String, dynamic>.from(raw));
     if (alert.id.isEmpty) return;
+
+    // Tài khoản con không nhận cảnh báo vùng an toàn/việc nhà của phụ huynh,
+    // và không nhận cảnh báo mất/khôi phục tín hiệu của chính mình (nhưng vẫn
+    // nhận cảnh báo khi anh/chị/em khác bị mất tín hiệu để cả nhà cùng hỗ trợ).
+    final isSelfSignalAlert =
+        (alert.isSignalLost || alert.isSignalRecovered) &&
+        alert.childUid != null &&
+        alert.childUid == _currentUserUid;
+    if (myFamily?.iAmChild == true &&
+        (alert.isSafeZoneExit ||
+            alert.isSafeZoneEnter ||
+            isSelfSignalAlert ||
+            alert.isTaskDone ||
+            alert.isTaskOverdue)) {
+      return;
+    }
+
+    final alreadyExists = _familyAlerts.any((a) => a.id == alert.id);
     _familyAlerts = [alert, ..._familyAlerts.where((a) => a.id != alert.id)];
     _lastFamilyAlertBanner = alert;
     HapticFeedback.heavyImpact();
     addAuditLog('[CẢNH BÁO GIA ĐÌNH] ${alert.title}: ${alert.body}');
+
+    if (alert.isSignalLost || alert.isSignalRecovered) {
+      unawaited(refreshFamilyData());
+      if (alert.isSignalLost && !alreadyExists) {
+        unawaited(RingtoneService().playSafeZoneAlarmBurst());
+      }
+    }
+
+    // Hiện thông báo nổi kiểu Messenger + Android heads-up (trừ SOS khẩn cấp vì đã có banner đỏ riêng).
+    if (!alreadyExists && !alert.isSos) {
+      _activeChatNotification = IncomingChatNotification(
+        messageId: 'family_alert_${alert.id}',
+        senderUid: alert.childUid,
+        senderName: alert.title,
+        text: alert.body.isNotEmpty ? alert.body : alert.typeLabel,
+        timestamp: alert.createdAt ?? DateTime.now(),
+        isFamilyAlert: true,
+      );
+      final notificationId = ('family_alert_${alert.id}').hashCode & 0x7FFFFFFF;
+      unawaited(
+        NotificationService.instance.showFamilyAlertNotification(
+          id: notificationId,
+          title: alert.title,
+          body: alert.body.isNotEmpty ? alert.body : alert.typeLabel,
+          payload: 'family_alert:${alert.id}',
+        ),
+      );
+    }
     notifyListeners();
   }
 
@@ -2964,9 +3127,9 @@ class AppState extends ChangeNotifier {
             ? [for (final t in _familyTasks) t.id == task.id ? task : t]
             : [task, ..._familyTasks];
         _lastFamilyTaskNotice = switch (task.status) {
-          'done' => '“${task.title}” đã được con đánh dấu xong',
-          'confirmed' => '“${task.title}” đã được phụ huynh xác nhận',
-          _ => 'Việc nhà mới: ${task.title}',
+          'done' => 'Con vừa báo làm xong “${task.title}” — vào khen con nhé!',
+          'confirmed' => 'Bố mẹ đã khen con hoàn thành “${task.title}”!',
+          _ => 'Bố mẹ có lời nhắn mới: “${task.title}”',
         };
         notifyListeners();
         return;
@@ -3106,8 +3269,34 @@ class AppState extends ChangeNotifier {
   String? get currentUserEmail => _currentUserEmail;
   GeofenceAlertEvent? get lastGeofenceAlert => _lastGeofenceAlert;
 
+  /// Kiểm tra xem một thành viên (con) hiện có đang ở ngoài vùng an toàn hay không.
+  bool isMemberOutsideSafeZone(String memberUid) {
+    if (memberUid.isEmpty) return false;
+    if (_lastGeofenceAlert != null &&
+        _lastGeofenceAlert!.isExit &&
+        _lastGeofenceAlert!.uid == memberUid) {
+      return true;
+    }
+    final activeZones = _guardianSafeZones
+        .where((z) => z.isEnabled && z.targetUid == memberUid)
+        .toList();
+    if (activeZones.isEmpty) return false;
+    return activeZones.any((z) => _parentWatchZoneOutside.contains(z.id));
+  }
+
+  /// Trả về sự kiện rời vùng gần nhất của [memberUid] nếu đang hiệu lực.
+  GeofenceAlertEvent? activeExitAlertFor(String memberUid) {
+    if (_lastGeofenceAlert != null &&
+        _lastGeofenceAlert!.isExit &&
+        _lastGeofenceAlert!.uid == memberUid) {
+      return _lastGeofenceAlert;
+    }
+    return null;
+  }
+
   /// Ẩn banner cảnh báo rời vùng an toàn hiện tại trên máy phụ huynh.
   void dismissGeofenceAlert() {
+    unawaited(RingtoneService().stopSafeZoneAlarm());
     if (_lastGeofenceAlert == null) return;
     _lastGeofenceAlert = null;
     notifyListeners();
@@ -4369,6 +4558,15 @@ class AppState extends ChangeNotifier {
     final uid = _currentUserUid;
     if (uid == null || uid.isEmpty) return;
 
+    // Tài khoản con trong gia đình chỉ dùng vùng an toàn do phụ huynh thiết lập
+    // (`_evaluateGuardianSafeZones`, có kiểm soát đúng `maxOutsideMinutes`),
+    // tuyệt đối không phát cảnh báo từ vùng mẫu cục bộ (`fence_home`/`fence_work`).
+    if (myFamily?.iAmChild == true ||
+        transition.fence.id == 'fence_home' ||
+        transition.fence.id == 'fence_work') {
+      return;
+    }
+
     final eventId =
         'geo_${DateTime.now().millisecondsSinceEpoch}_${_uuid.v4().substring(0, 8)}';
     try {
@@ -4614,12 +4812,14 @@ class AppState extends ChangeNotifier {
       }
       if (_lastGeofenceAlert?.uid == memberUid) {
         _lastGeofenceAlert = null;
+        unawaited(RingtoneService().stopSafeZoneAlarm());
       }
       return;
     }
 
     if (breachedZone != null && member.alertEnabled) {
       _parentWatchLastAlertByZone[breachedZone.id] = now;
+      unawaited(RingtoneService().playSafeZoneAlarmBurst());
       final eventId =
           'parent_watch_${memberUid}_${breachedZone.id}_${now.millisecondsSinceEpoch}';
       final alertEvent = GeofenceAlertEvent(
@@ -4718,6 +4918,7 @@ class AppState extends ChangeNotifier {
         final member = findMemberById(senderUid);
         final shouldNotify = member == null || member.alertEnabled;
         if (shouldNotify) {
+          unawaited(RingtoneService().playSafeZoneAlarmBurst());
           double distKm = geoEvent.distanceKm ?? 0.0;
           if (distKm <= 0 && geoEvent.zoneId != null) {
             final matched = _guardianSafeZones.where(
@@ -5284,17 +5485,42 @@ class AppState extends ChangeNotifier {
             relation: 'Nhóm gia đình',
             avatarColor: memberPalette.first,
           );
-      void listen(String chatId) {
+      void listen(String groupChatId) {
         if (_isDisposed) return;
-        if (!_chatSubscriptions.containsKey(chatId)) {
+        final activeChatIds = <String>{groupChatId};
+        if (!_chatSubscriptions.containsKey(groupChatId)) {
           _startListeningToChatRoom(
-            chatId,
+            groupChatId,
             representative,
             isFamilyGroup: true,
           );
         }
+        // Đồng thời lắng nghe phòng chat riêng 1-1 với từng thành viên trong gia đình.
+        for (final fm in family.members) {
+          if (fm.uid == myUid || !isUidLike(fm.uid)) continue;
+          final pair = <String>[myUid, fm.uid]..sort();
+          final dmChatId = 'dm_${family.id}_${pair[0]}_${pair[1]}';
+          activeChatIds.add(dmChatId);
+          if (!_chatSubscriptions.containsKey(dmChatId)) {
+            final peerItem =
+                findMemberById(fm.uid) ??
+                FamilyMemberItem(
+                  id: fm.uid,
+                  name: fm.displayName,
+                  email: fm.email,
+                  photoUrl: fm.photoUrl,
+                  relation: fm.relation ?? fm.roleLabel,
+                  avatarColor: memberPalette.first,
+                );
+            _startListeningToChatRoom(
+              dmChatId,
+              peerItem,
+              isFamilyGroup: false,
+            );
+          }
+        }
         final toRemove = _chatSubscriptions.keys
-            .where((k) => k != chatId)
+            .where((k) => !activeChatIds.contains(k))
             .toList();
         for (final k in toRemove) {
           _chatSubscriptions[k]?.cancel();
@@ -5487,19 +5713,23 @@ class AppState extends ChangeNotifier {
       '[AppState] 📥 handleIncoming: docId=$msgId senderUid=$senderUid senderEmail=$senderEmail myUid=$_currentUserUid activePeer=$_activeChatPeerUid',
     );
 
-    // 1. Kiểm tra xem có phải tin nhắn của chính mình không
+    final typeStr = d['type'] as String? ?? 'text';
+    final isSystemAlert = typeStr == 'system_alert' || typeStr == 'task_notice';
+
+    // 1. Kiểm tra xem có phải tin nhắn của chính mình không (trừ tin cảnh báo hệ thống)
     final myNormalizedEmail = (_currentUserEmail ?? '').trim().toLowerCase();
-    if (senderUid == _currentUserUid ||
-        (senderEmail.isNotEmpty && senderEmail == myNormalizedEmail) ||
-        senderId == 'me' ||
-        senderId == _currentUserUid) {
+    if (!isSystemAlert &&
+        (senderUid == _currentUserUid ||
+            (senderEmail.isNotEmpty && senderEmail == myNormalizedEmail) ||
+            senderId == 'me' ||
+            senderId == _currentUserUid)) {
       debugPrint('[AppState] ⏭️ Bỏ qua tin nhắn của chính mình');
       return;
     }
 
-    // Cập nhật trạng thái 'delivered' cho tin nhắn của đối phương trên MySQL Backend
+    // Cập nhật trạng thái 'delivered' cho tin nhắn của đối phương trên Backend
     final api = _tryGetApi();
-    if (api != null) {
+    if (api != null && !isSystemAlert) {
       final currentStatus = d['status'] as String?;
       if (currentStatus != 'delivered' && currentStatus != 'read') {
         api
@@ -5525,11 +5755,23 @@ class AppState extends ChangeNotifier {
     final cipherB64 = d['ciphertextBase64'] as String? ?? '';
     final nonceB64 = d['nonceBase64'] as String? ?? '';
     final macB64 = d['macBase64'] as String? ?? '';
-    final typeStr = d['type'] as String? ?? 'text';
     final isImage = typeStr == 'image';
 
     String textPreview = '';
-    if (cipherB64.isNotEmpty && nonceB64.isNotEmpty && macB64.isNotEmpty) {
+    if (isSystemAlert) {
+      final rk = d['recipientKeys'];
+      if (rk is Map && rk['text'] is String && (rk['text'] as String).isNotEmpty) {
+        textPreview = rk['text'] as String;
+      } else if (cipherB64.isNotEmpty) {
+        try {
+          textPreview = utf8.decode(base64Decode(cipherB64));
+        } catch (_) {
+          textPreview = '⚠️ Cảnh báo hệ thống gia đình';
+        }
+      } else {
+        textPreview = '⚠️ Cảnh báo hệ thống gia đình';
+      }
+    } else if (cipherB64.isNotEmpty && nonceB64.isNotEmpty && macB64.isNotEmpty) {
       if (isImage) {
         textPreview = '[Hình ảnh]';
       } else {
@@ -5567,6 +5809,13 @@ class AppState extends ChangeNotifier {
         isFromMe: false,
       ),
     );
+
+    // Tin cảnh báo hệ thống (signal_lost / signal_recovered) đã có banner + thông báo
+    // từ family:alert, tránh hiện 2 thông báo chồng nhau.
+    if (isSystemAlert) {
+      notifyListeners();
+      return;
+    }
 
     if (textPreview.isNotEmpty && !isImage) {
       evaluateRisk(messageText: textPreview);
@@ -7577,6 +7826,13 @@ class AppState extends ChangeNotifier {
     _focusedLocation = null;
     _focusedMemberId = null;
     _selectedNavIndex = 0;
+    _isDemoSessionActive = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefDemoEmail);
+      await prefs.remove(_prefDemoName);
+      await prefs.remove(_prefDemoUid);
+    } catch (_) {}
     await _biometric.lock();
     HttpBackendApiClient.shared.setDemoToken(null);
     SocketIoRealtimeService.shared.setDemoToken(null);
@@ -7633,7 +7889,16 @@ class AppState extends ChangeNotifier {
             : displayName.trim(),
         email: normalizedEmail,
       );
+      _isDemoSessionActive = true;
       _userProfile = profile;
+      if (BackendConfig.allowDemoAuth) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_prefDemoEmail, profile.email);
+          await prefs.setString(_prefDemoName, profile.displayName);
+          await prefs.setString(_prefDemoUid, profile.uid);
+        } catch (_) {}
+      }
       _syncCurrentUserInvitationState(profile);
       addAuditLog(
         '[XÁC THỰC] Đăng nhập tài khoản kiểm thử: ${profile.email} • Khóa X25519 Keystore: ${profile.publicKeyFingerprint}',

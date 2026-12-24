@@ -290,8 +290,8 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       const label = relation ?? current.relation;
       await db.query(
         `UPDATE family_members
-         SET family_role = $3, family_relation = $4, relation_label = $5,
-             ghost_until = CASE WHEN $3 = 'child' THEN NULL ELSE ghost_until END
+         SET family_role = $3::text, family_relation = $4, relation_label = $5,
+             ghost_until = CASE WHEN $3::text = 'child' THEN NULL ELSE ghost_until END
          WHERE family_id = $1 AND user_uid = $2 AND status = 'active'`,
         [familyId, uid, dbRole, relationCodeForLabel(label, nextRole), label],
       );
@@ -1082,7 +1082,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         await tx.query(
           `INSERT INTO task_occurrences
              (occurrence_id, task_id, family_id, assignee_uid, scheduled_date, due_at)
-           VALUES ($1, $2, $3, $4, $5::date, $5)`,
+           VALUES ($1, $2, $3, $4, ($5::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, $5::timestamptz)`,
           [occurrenceId, task.id, task.familyId, task.assigneeUid, dueAt],
         );
         if (remindAt) {
@@ -1125,6 +1125,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         const defVals = [];
         const defCols = {
           title: 'title', description: 'description', assigneeUid: 'assignee_uid',
+          category: 'category',
         };
         for (const [key, col] of Object.entries(defCols)) {
           if (key in patch) { defVals.push(patch[key]); defSets.push(`${col} = $${defVals.length}`); }
@@ -1150,7 +1151,10 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         if ('assigneeUid' in patch) { occVals.push(patch.assigneeUid); occSets.push(`assignee_uid = $${occVals.length}`); }
         if ('dueAt' in patch && patch.dueAt) {
           occVals.push(toIsoOrNull(patch.dueAt));
-          occSets.push(`due_at = $${occVals.length}`, `scheduled_date = $${occVals.length}::date`);
+          occSets.push(
+            `due_at = $${occVals.length}::timestamptz`,
+            `scheduled_date = ($${occVals.length}::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`,
+          );
         }
         if ('status' in patch) { occVals.push(taskStatusToDb(patch.status)); occSets.push(`status = $${occVals.length}`); }
         if ('doneAt' in patch) { occVals.push(toIsoOrNull(patch.doneAt)); occSets.push(`completed_at = $${occVals.length}`); }
@@ -1259,7 +1263,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       const inserted = await db.query(
         `INSERT INTO task_occurrences
            (occurrence_id, task_id, family_id, assignee_uid, scheduled_date, due_at)
-         VALUES ($1, $2, $3, $4, $5::date, $5)
+         VALUES ($1, $2, $3, $4, ($5::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, $5::timestamptz)
          ON CONFLICT (task_id, scheduled_date) DO NOTHING
          RETURNING occurrence_id`,
         [occurrenceId, task.taskId ?? task.id, task.familyId, task.assigneeUid, nextDue],

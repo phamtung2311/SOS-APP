@@ -47,6 +47,19 @@ class _ChatListScreenState extends State<ChatListScreen> {
     );
   }
 
+  void _openDirectChat(BuildContext context, FamilyMember member) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FamilyChatScreen(
+          memberName: member.displayName,
+          memberId: member.uid,
+          peerEmail: member.email,
+          peerPhotoUrl: member.photoUrl,
+        ),
+      ),
+    );
+  }
+
   Future<void> _startQuickCall(
     BuildContext context,
     AppState state,
@@ -91,7 +104,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
   ) {
     final location = presence?.location;
     if (location != null && (presence?.isSharing ?? false)) {
-      state.focusLocation(location, memberId: member.uid, isolateMember: true);
+      state.focusLocation(location, memberId: member.uid, isolateMember: false);
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
@@ -223,6 +236,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
                       _QuickMemberCard(
                         member: member,
                         presence: presenceByUid[member.uid],
+                        preview: state.getChatPreview(member.uid),
+                        onChat: () => _openDirectChat(context, member),
                         onCall: () => _startQuickCall(context, state, member),
                         onLocate: () => _viewOnMap(
                           context,
@@ -511,17 +526,21 @@ class _AvatarStack extends StatelessWidget {
   }
 }
 
-/// Thẻ gọn từng thành viên: chỉ giữ Gọi thoại và Xem trên bản đồ.
+/// Thẻ gọn từng thành viên: Nhắn tin riêng 1-1, Gọi thoại và Xem trên bản đồ.
 class _QuickMemberCard extends StatelessWidget {
   const _QuickMemberCard({
     required this.member,
     required this.presence,
+    required this.onChat,
     required this.onCall,
     required this.onLocate,
+    this.preview,
   });
 
   final FamilyMember member;
   final FamilyMemberItem? presence;
+  final ChatPreviewInfo? preview;
+  final VoidCallback onChat;
   final VoidCallback onCall;
   final VoidCallback onLocate;
 
@@ -544,75 +563,126 @@ class _QuickMemberCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final battery = presence?.battery;
+    final unread = preview?.unreadCount ?? 0;
+    final lastText = preview?.lastMessageText.trim() ?? '';
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.borderLight),
+        border: Border.all(
+          color: unread > 0
+              ? AppColors.accentBlue.withValues(alpha: 0.45)
+              : AppColors.borderLight,
+        ),
         boxShadow: AppColors.softShadow,
       ),
       child: Column(
         children: [
-          Row(
-            children: [
-              FamilyAvatar(
-                name: member.displayName,
-                photoUrl: member.photoUrl,
-                isChild: member.isChild,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      member.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      [
-                        member.subtitle,
-                        _statusLabel,
-                        if (battery != null) 'Pin ${battery.clamp(0, 100)}%',
-                      ].join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onChat,
+            child: Row(
+              children: [
+                FamilyAvatar(
+                  name: member.displayName,
+                  photoUrl: member.photoUrl,
+                  isChild: member.isChild,
                 ),
-              ),
-              FamilyRoleChip(role: member.role),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              member.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (unread > 0)
+                            Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.accentBlue,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                unread > 99 ? '99+' : '$unread',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        lastText.isNotEmpty
+                            ? (preview!.isFromMe ? 'Bạn: $lastText' : lastText)
+                            : [
+                                member.subtitle,
+                                _statusLabel,
+                                if (battery != null)
+                                  'Pin ${battery.clamp(0, 100)}%',
+                              ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: unread > 0
+                              ? FontWeight.w700
+                              : FontWeight.w400,
+                          color: unread > 0
+                              ? AppColors.textPrimary
+                              : AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                FamilyRoleChip(role: member.role),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
+                flex: 5,
                 child: Tooltip(
-                  message: 'Gọi thoại',
+                  message: 'Nhắn tin riêng',
                   child: FilledButton.icon(
-                    key: Key('chat_call_${member.uid}'),
-                    onPressed: onCall,
-                    icon: const Icon(Icons.call_rounded, size: 17),
-                    label: const Text('Gọi thoại'),
+                    key: Key('chat_dm_${member.uid}'),
+                    onPressed: onChat,
+                    icon: const Icon(Icons.chat_bubble_rounded, size: 16),
+                    label: const Text(
+                      'Nhắn tin',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF059669)
-                          .withValues(alpha: 0.12),
-                      foregroundColor: const Color(0xFF059669),
+                      backgroundColor: AppColors.accentBlue,
+                      foregroundColor: Colors.white,
                       elevation: 0,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -620,16 +690,47 @@ class _QuickMemberCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
+                flex: 4,
+                child: Tooltip(
+                  message: 'Gọi thoại',
+                  child: FilledButton.icon(
+                    key: Key('chat_call_${member.uid}'),
+                    onPressed: onCall,
+                    icon: const Icon(Icons.call_rounded, size: 16),
+                    label: const Text(
+                      'Gọi',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF059669)
+                          .withValues(alpha: 0.12),
+                      foregroundColor: const Color(0xFF059669),
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 4,
                 child: Tooltip(
                   message: 'Xem trên bản đồ',
                   child: OutlinedButton.icon(
                     key: Key('chat_locate_${member.uid}'),
                     onPressed: onLocate,
-                    icon: const Icon(Icons.location_on_rounded, size: 17),
+                    icon: const Icon(Icons.location_on_rounded, size: 16),
                     label: const Text(
-                      'Xem trên bản đồ',
+                      'Vị trí',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -642,7 +743,10 @@ class _QuickMemberCard extends StatelessWidget {
                             ? AppColors.accentBlue.withValues(alpha: 0.45)
                             : AppColors.borderLight,
                       ),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),

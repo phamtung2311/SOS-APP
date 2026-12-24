@@ -165,4 +165,76 @@ class NotificationService {
       debugPrint('[NotificationService] showChatNotification error: $e');
     }
   }
+
+  /// Hiển thị thông báo hệ thống khi nhận được lời mời vào gia đình (heads-up giống tin nhắn)
+  Future<void> showFamilyInvitationNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    try {
+      const androidDetails = AndroidNotificationDetails(
+        'family_invitations',
+        'Lời mời gia đình',
+        channelDescription:
+            'Thông báo khi có người thân mời bạn tham gia gia đình',
+        importance: Importance.high,
+        priority: Priority.high,
+        showWhen: true,
+        enableVibration: true,
+        playSound: true,
+        icon: '@mipmap/ic_launcher',
+        visibility: NotificationVisibility.private,
+      );
+      const notificationDetails = NotificationDetails(android: androidDetails);
+
+      await _notifications.show(
+        id,
+        title,
+        body,
+        notificationDetails,
+        payload: payload,
+      );
+    } catch (e) {
+      debugPrint(
+        '[NotificationService] showFamilyInvitationNotification error: $e',
+      );
+    }
+  }
+
+  /// Hiển thị thông báo hệ thống cho các sự kiện/cảnh báo gia đình (gia nhập, việc nhà, an toàn...)
+  Future<void> showFamilyAlertNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    try {
+      const androidDetails = AndroidNotificationDetails(
+        'family_alerts',
+        'Thông báo gia đình',
+        channelDescription:
+            'Thông báo thành viên gia nhập, việc nhà, vùng an toàn và trạng thái an toàn',
+        importance: Importance.high,
+        priority: Priority.high,
+        showWhen: true,
+        enableVibration: true,
+        playSound: true,
+        icon: '@mipmap/ic_launcher',
+        visibility: NotificationVisibility.private,
+      );
+      const notificationDetails = NotificationDetails(android: androidDetails);
+
+      await _notifications.show(
+        id,
+        title,
+        body,
+        notificationDetails,
+        payload: payload,
+      );
+    } catch (e) {
+      debugPrint('[NotificationService] showFamilyAlertNotification error: $e');
+    }
+  }
 }

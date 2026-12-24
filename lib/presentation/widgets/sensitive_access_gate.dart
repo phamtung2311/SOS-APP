@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/data/services/biometric_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
-import 'package:sos_safe_family/presentation/screens/emergency_medical_card_screen.dart';
 
 const Key sensitiveAccessGateLockKey = Key('sensitive_access_gate_lock');
 const Key sensitivePinInputKey = Key('sensitive_pin_input');
@@ -267,48 +266,6 @@ class _SensitiveAccessGateState extends State<SensitiveAccessGate> {
                             child: const Text('Mở khóa bằng PIN'),
                           ),
                         ),
-                        if (appState
-                            .emergencyMedicalService.allowLockScreenBypass) ...[
-                          const SizedBox(height: 12),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => EmergencyMedicalCardScreen(
-                                      appState: appState,
-                                      readOnlyEmergencyMode: true,
-                                    ),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(
-                                Icons.medical_services_rounded,
-                                color: Color(0xFFB91C1C),
-                                size: 18,
-                              ),
-                              label: const Text(
-                                'Thẻ Y tế Khẩn cấp (Chỉ đọc)',
-                                style: TextStyle(
-                                  color: Color(0xFFB91C1C),
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                side: const BorderSide(
-                                  color: Color(0xFFFCA5A5),
-                                ),
-                                backgroundColor: const Color(0xFFFEF2F2),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),

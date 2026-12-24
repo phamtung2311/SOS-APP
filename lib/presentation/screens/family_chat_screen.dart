@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:sos_safe_family/core/backend_config.dart';
@@ -359,10 +360,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       _isDemoFallbackRoom = true;
     }
 
-    // 0. Backend V2: lấy nhóm chat thật của gia đình (idempotent).
+    // 0. Backend V2: nếu mở nhóm chung (`widget.isGroup`) -> lấy nhóm chat gia đình;
+    // nếu mở từ 1 thành viên cụ thể -> tạo/lấy phòng chat riêng 1-1 E2EE trong gia đình.
     final appState = _observedAppState;
-    final familyId = widget.familyId ?? appState?.myFamily?.id;
-    if (api != null && (familyId != null || widget.isGroup)) {
+    if (api != null && widget.isGroup) {
       try {
         if (appState != null && appState.myFamily == null) {
           await appState.refreshFamilyData();
@@ -393,25 +394,34 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     } else if (api != null &&
         _resolvedPeerUid.isNotEmpty &&
         AppState.isUidLike(_resolvedPeerUid)) {
-      // Mở từ một thành viên: backend trả nhóm gia đình chung nếu cùng nhà.
+      // Mở chat riêng 1-1 E2EE với bố/mẹ/con trong cùng gia đình.
       try {
-        final resp = await api.ensureFamilyChat(peerUid: _resolvedPeerUid);
+        final resp = await api.ensureFamilyChat(
+          peerUid: _resolvedPeerUid,
+          direct: true,
+        );
         final chat = resp['chat'] is Map
             ? Map<String, dynamic>.from(resp['chat'] as Map)
             : resp;
         final chatId = (chat['chatId'] ?? chat['id'])?.toString();
+        final chatType = chat['chatType']?.toString();
         final members = chat['members'];
-        if (chatId != null && chatId.isNotEmpty && members is List) {
+        if (chatId != null && chatId.isNotEmpty) {
           _chatId = chatId;
           _isDemoFallbackRoom = false;
-          _groupMemberUids = members.map((e) => e.toString()).toList();
-          if (_groupMemberUids.length > 2 || chat['familyId'] != null) {
+          if (chatType == 'direct' || chatId.startsWith('dm_')) {
+            _isFamilyGroupChat = false;
+            _groupMemberUids = members is List
+                ? members.map((e) => e.toString()).toList()
+                : <String>[_myUid!, _resolvedPeerUid];
+          } else if (members is List) {
+            _groupMemberUids = members.map((e) => e.toString()).toList();
             _isFamilyGroupChat = true;
             _groupFamilyName = widget.familyName ?? appState?.myFamily?.name;
           }
         }
       } catch (e) {
-        debugPrint('[FamilyChatScreen] ensure chat by peer skipped: $e');
+        debugPrint('[FamilyChatScreen] ensure direct chat by peer skipped: $e');
       }
     }
 
@@ -1231,12 +1241,28 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
     final nonceB64 = d['nonceBase64'] as String? ?? '';
     final macB64 = d['macBase64'] as String? ?? '';
     final typeStr = d['type'] as String? ?? 'text';
-    final type = typeStr == 'image' ? MessageType.image : MessageType.text;
+    final isSystemAlert = typeStr == 'system_alert' || typeStr == 'task_notice';
+    final type = isSystemAlert
+        ? MessageType.systemAlert
+        : (typeStr == 'image' ? MessageType.image : MessageType.text);
 
     final existingIndex = _messages.indexWhere((m) => m.id == msgId);
     String? text;
     Uint8List? imgBytes;
-    if (!isExpired) {
+    if (isSystemAlert) {
+      final rk = d['recipientKeys'];
+      if (rk is Map && rk['text'] is String && (rk['text'] as String).isNotEmpty) {
+        text = rk['text'] as String;
+      } else if (cipherB64.isNotEmpty) {
+        try {
+          text = utf8.decode(base64Decode(cipherB64));
+        } catch (_) {
+          text = '⚠️ Cảnh báo hệ thống gia đình';
+        }
+      } else {
+        text = '⚠️ Cảnh báo hệ thống gia đình';
+      }
+    } else if (!isExpired) {
       if (existingIndex != -1) {
         final cachedText = _messages[existingIndex].plaintext;
         if (cachedText != null &&
@@ -1325,8 +1351,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
     return ChatMessage(
       id: msgId,
-      senderId: isMine ? 'me' : 'other',
-      senderName: isMine ? 'Tôi' : senderName,
+      senderId: isSystemAlert ? 'system' : (isMine ? 'me' : 'other'),
+      senderName: isSystemAlert
+          ? 'Hệ thống cảnh báo'
+          : (isMine ? 'Tôi' : senderName),
       timestamp: time,
       type: type,
       plaintext: text,
@@ -1334,7 +1362,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
       nonceBase64: nonceB64,
       macBase64: macB64,
       decryptedImageBytes: imgBytes,
-      isEncrypted: _isE2EE,
+      isEncrypted: isSystemAlert ? false : _isE2EE,
       status: status,
       senderPhotoUrl:
           (d['senderPhotoUrl'] as String?) ??
@@ -2529,6 +2557,85 @@ class _MessageBubbleState extends State<_MessageBubble> {
   @override
   Widget build(BuildContext context) {
     final message = widget.message;
+    if (message.type == MessageType.systemAlert) {
+      final isRecovered =
+          message.recipientKeys?['alertType'] == 'signal_recovered' ||
+          (message.plaintext ?? '').startsWith('✅');
+      final accent = isRecovered
+          ? const Color(0xFF15803D)
+          : const Color(0xFFDC2626);
+      final bg = isRecovered
+          ? const Color(0xFFF0FDF4)
+          : const Color(0xFFFEF2F2);
+      final border = isRecovered
+          ? const Color(0xFF86EFAC)
+          : const Color(0xFFFCA5A5);
+      final hh = message.timestamp.hour.toString().padLeft(2, '0');
+      final mm = message.timestamp.minute.toString().padLeft(2, '0');
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: border, width: 1.4),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                isRecovered
+                    ? Icons.check_circle_rounded
+                    : Icons.warning_amber_rounded,
+                color: accent,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            message.senderName,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '$hh:$mm',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: accent.withValues(alpha: 0.75),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      message.plaintext ?? 'Cảnh báo từ hệ thống gia đình',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final isMine = message.isMine;
     final isExpired =
         message.isExpired ||

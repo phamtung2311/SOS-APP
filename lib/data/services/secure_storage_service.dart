@@ -352,38 +352,6 @@ class SecureStorageService {
   // ---------------------------------------------------------------------------
 
   static const _localDbDekKey = 'local_db_dek_v1';
-  static const _emergencyMedicalProfileKey = 'emergency_medical_profile_v1';
-
-  /// Lưu Hồ sơ Y tế Khẩn cấp (JSON) hoàn toàn cục bộ trong Android Keystore (Zero-Server-PHI).
-  Future<void> saveEmergencyMedicalProfileJson(String jsonString) async {
-    if (_isUnbackedSubclass) {
-      _subclassMemoryFallback[_emergencyMedicalProfileKey] = jsonString;
-      return;
-    }
-    await _storage.write(
-      key: _emergencyMedicalProfileKey,
-      value: jsonString,
-    );
-  }
-
-  /// Đọc Hồ sơ Y tế Khẩn cấp cục bộ từ Android Keystore.
-  Future<String?> getEmergencyMedicalProfileJson() async {
-    if (_isUnbackedSubclass) {
-      return _subclassMemoryFallback[_emergencyMedicalProfileKey];
-    }
-    try {
-      return await _storage.read(key: _emergencyMedicalProfileKey);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Xóa Hồ sơ Y tế Khẩn cấp khỏi Android Keystore.
-  Future<void> deleteEmergencyMedicalProfile() async {
-    _subclassMemoryFallback.remove(_emergencyMedicalProfileKey);
-    if (_isUnbackedSubclass) return;
-    await _safeDelete(_emergencyMedicalProfileKey);
-  }
 
   Future<void> saveLocalDbKey(String base64Key) async {
     await _storage.write(key: _localDbDekKey, value: base64Key);
@@ -417,8 +385,6 @@ class SecureStorageService {
     await _safeDelete('pin_hash_v1');
     await _safeDelete(_duressPinHashKey);
     await _safeDelete(_duressPinSaltKey);
-    await _safeDelete(_emergencyMedicalProfileKey);
-    _subclassMemoryFallback.remove(_emergencyMedicalProfileKey);
     await _safeDelete(_pinFailedAttemptsKey);
     await _safeDelete(_pinLockoutUntilKey);
     await _safeDelete('last_biometric_auth_time');

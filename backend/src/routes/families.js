@@ -170,6 +170,22 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         }
         family = await repos.families.getFamily(existing.familyId, req.uid);
         await emitFamilyUpdated(existing.familyId, [req.uid, existing.invitedByUid]);
+        const joinedMember = family?.members?.find((m) => m.uid === req.uid);
+        const joinedName = joinedMember?.displayName || req.displayName || 'Thành viên mới';
+        const roleText = existing.role === 'parent' ? 'Phụ huynh' : 'Con';
+        const relText = existing.relation ? ` (${existing.relation})` : '';
+        await createFamilyAlert({
+          repos,
+          realtime,
+          fcmService,
+          familyId: existing.familyId,
+          childUid: req.uid,
+          type: 'member_joined',
+          title: `${joinedName} đã gia nhập gia đình`,
+          body: `Đã tham gia gia đình "${family?.name ?? ''}" với vai trò ${roleText}${relText}.`,
+          metadata: { memberUid: req.uid, role: existing.role, via: 'email_invitation' },
+          recipientUids: (family?.members ?? []).filter((m) => m.uid !== req.uid).map((m) => m.uid),
+        }).catch(() => null);
       } else {
         realtime?.emitToUsers([req.uid, existing.invitedByUid], 'family:invitation', {
           invitation: responded,
@@ -214,6 +230,22 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       }
       const family = await repos.families.getFamily(invite.familyId, req.uid);
       await emitFamilyUpdated(invite.familyId);
+      const joinedMember = family?.members?.find((m) => m.uid === req.uid);
+      const joinedName = joinedMember?.displayName || req.displayName || 'Thành viên mới';
+      const roleText = invite.role === 'parent' ? 'Phụ huynh' : 'Con';
+      const relText = invite.relation ? ` (${invite.relation})` : '';
+      await createFamilyAlert({
+        repos,
+        realtime,
+        fcmService,
+        familyId: invite.familyId,
+        childUid: req.uid,
+        type: 'member_joined',
+        title: `${joinedName} đã gia nhập gia đình`,
+        body: `Đã tham gia gia đình "${family?.name ?? ''}" qua mã mời với vai trò ${roleText}${relText}.`,
+        metadata: { memberUid: req.uid, role: invite.role, via: 'invite_code' },
+        recipientUids: (family?.members ?? []).filter((m) => m.uid !== req.uid).map((m) => m.uid),
+      }).catch(() => null);
       res.json({ family });
     } catch (err) {
       next(err);
@@ -370,6 +402,20 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       }
       const member = await repos.families.updateMember(family.id, targetUid, { role, relation });
       await emitFamilyUpdated(family.id);
+      const nextRoleText = (member?.role ?? target.role) === 'parent' ? 'Phụ huynh' : 'Con';
+      const nextRelText = member?.relation ? ` (${member.relation})` : '';
+      await createFamilyAlert({
+        repos,
+        realtime,
+        fcmService,
+        familyId: family.id,
+        childUid: targetUid,
+        type: 'member_role_changed',
+        title: `Đã cập nhật vai trò của ${target.displayName ?? 'thành viên'}`,
+        body: `Vai trò hiện tại: ${nextRoleText}${nextRelText}.`,
+        metadata: { memberUid: targetUid, role: member?.role ?? target.role },
+        recipientUids: family.members.filter((m) => m.uid !== req.uid).map((m) => m.uid),
+      }).catch(() => null);
       res.json({ member });
     } catch (err) {
       next(err);
@@ -392,6 +438,17 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const target = family.members.find((m) => m.uid === targetUid);
       if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
 
+      // Ràng buộc bảo vệ trẻ em: tài khoản con không được phép tự rời khỏi gia đình.
+      if (isSelfLeave && target.role === 'child') {
+        return next(
+          httpError(
+            403,
+            'CHILD_CANNOT_LEAVE',
+            'Tài khoản con không thể tự rời khỏi gia đình. Chỉ phụ huynh mới có quyền quản lý thành viên.',
+          ),
+        );
+      }
+
       // Phụ huynh cuối cùng không được rời/bị xóa khi nhà còn thành viên khác;
       // thành viên duy nhất rời thì gia đình bị xóa theo.
       if (target.role === 'parent' && family.members.length > 1) {
@@ -408,6 +465,28 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
           'Cannot remove a guardian-locked member before the guardian unlocks'));
       }
       await emitFamilyUpdated(familyId, family.members.map((m) => m.uid));
+      if (!result?.familyDeleted) {
+        const remaining = family.members.filter((m) => m.uid !== targetUid);
+        const actorUid = remaining.some((m) => m.uid === req.uid)
+          ? req.uid
+          : remaining[0]?.uid;
+        if (actorUid) {
+          await createFamilyAlert({
+            repos,
+            realtime,
+            fcmService,
+            familyId,
+            childUid: actorUid,
+            type: 'member_removed',
+            title: isSelfLeave
+              ? `${target.displayName ?? 'Thành viên'} đã rời gia đình`
+              : `${target.displayName ?? 'Thành viên'} đã được xóa khỏi gia đình`,
+            body: `${target.displayName ?? 'Thành viên'} không còn trong gia đình "${family.name}".`,
+            metadata: { removedUid: targetUid, isSelfLeave },
+            recipientUids: remaining.filter((m) => m.uid !== req.uid).map((m) => m.uid),
+          }).catch(() => null);
+        }
+      }
       res.json({ ok: true, removedUid: targetUid, familyDeleted: Boolean(result?.familyDeleted) });
     } catch (err) {
       next(err);
@@ -427,9 +506,10 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const threshold = Number(req.body?.thresholdMinutes);
       if (
         !Number.isInteger(threshold) ||
-        !(threshold === 0 || (threshold >= 5 && threshold <= 1440))
+        threshold < 0 ||
+        threshold > 1440
       ) {
-        return next(badRequest('thresholdMinutes must be 0 (off) or between 5 and 1440'));
+        return next(badRequest('thresholdMinutes must be 0 (off) or between 1 and 1440'));
       }
       const member = await repos.families.setSignalSettings(family.id, targetUid, threshold);
       res.json({
@@ -442,12 +522,41 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
   });
 
   // --- Cảnh báo ---
+  const PARENT_ONLY_ALERT_TYPES = new Set([
+    'safe_zone_exit',
+    'safe_zone_enter',
+    'task_done',
+    'task_overdue',
+  ]);
+
   router.get('/:familyId/alerts', async (req, res, next) => {
     try {
-      const { family } = await requireMember(req.params.familyId, req.uid);
-      const alerts = await repos.families.listAlerts(family.id, {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      let alerts = await repos.families.listAlerts(family.id, {
         limit: Number(req.query.limit ?? 50),
       });
+      if (me.role === 'child') {
+        alerts = alerts.filter((a) => {
+          if (PARENT_ONLY_ALERT_TYPES.has(a.type)) return false;
+          if (
+            (a.type === 'signal_lost' || a.type === 'signal_recovered') &&
+            a.childUid === req.uid
+          ) {
+            return false;
+          }
+          if (a.type === 'member_joined' && a.childUid === req.uid) return false;
+          if (
+            (a.type === 'task_assigned' ||
+              a.type === 'task_reminder' ||
+              a.type === 'task_confirmed') &&
+            a.childUid &&
+            a.childUid !== req.uid
+          ) {
+            return false;
+          }
+          return true;
+        });
+      }
       res.json({ alerts });
     } catch (err) {
       next(err);
@@ -528,6 +637,24 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         ...fields,
       });
       realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', { task });
+      const parentMember = family.members.find((m) => m.uid === req.uid);
+      const parentName = parentMember?.displayName ?? 'Bố mẹ';
+      const remindHint = task.remindAt
+        ? ` lúc ${new Date(task.remindAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}`
+        : '';
+      const noteHint = task.description ? ` — "${task.description.trim()}"` : '';
+      await createFamilyAlert({
+        repos,
+        realtime,
+        fcmService,
+        familyId: family.id,
+        childUid: assigneeUid,
+        type: 'task_assigned',
+        title: `Lời nhắn mới từ ${parentName}`,
+        body: `${parentName} nhắn con: "${task.title}"${remindHint} nhé!${noteHint}`,
+        metadata: { taskId: task.id, assigneeUid },
+        recipientUids: [assigneeUid],
+      }).catch(() => null);
       res.status(201).json({ task });
     } catch (err) {
       next(err);
@@ -625,6 +752,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       });
       const nextTask = await spawnNextOccurrence(updated);
       const child = family.members.find((m) => m.uid === req.uid);
+      const childName = child?.displayName ?? 'Con';
       const alert = await createFamilyAlert({
         repos,
         realtime,
@@ -632,8 +760,8 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         familyId: family.id,
         childUid: req.uid,
         type: 'task_done',
-        title: 'Việc nhà đã hoàn thành',
-        body: `${child?.displayName ?? 'Con'} đã làm xong việc "${task.title}".`,
+        title: `${childName} làm xong rồi!`,
+        body: `${childName} vừa báo đã hoàn thành "${task.title}". Bố mẹ vào khen con nhé!`,
         metadata: { taskId: task.id },
         recipientUids: family.members.filter((m) => m.role === 'parent').map((m) => m.uid),
       });
@@ -666,6 +794,20 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         task: updated,
         nextTask,
       });
+      const parentMember = family.members.find((m) => m.uid === req.uid);
+      const parentName = parentMember?.displayName ?? 'Bố mẹ';
+      await createFamilyAlert({
+        repos,
+        realtime,
+        fcmService,
+        familyId: family.id,
+        childUid: task.assigneeUid,
+        type: 'task_confirmed',
+        title: 'Bố mẹ khen con giỏi lắm!',
+        body: `${parentName} đã xem và khen con hoàn thành "${task.title}" rất tốt!`,
+        metadata: { taskId: task.id, assigneeUid: task.assigneeUid },
+        recipientUids: [task.assigneeUid],
+      }).catch(() => null);
       res.json({ task: updated, nextTask });
     } catch (err) {
       next(err);

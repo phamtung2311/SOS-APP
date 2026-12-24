@@ -33,15 +33,13 @@ export async function createFamilyAlert({
   });
 
   const members = await repos.families.listMembers(familyId).catch(() => []);
-  realtime?.emitToUsers(
-    members.map((m) => m.uid),
-    'family:alert',
-    alert,
-  );
-
   const targets =
     recipientUids ??
     members.filter((m) => m.role === 'parent').map((m) => m.uid);
+
+  if (targets.length > 0) {
+    realtime?.emitToUsers(targets, 'family:alert', alert);
+  }
   try {
     const tokenRows = !skipFcm && targets.length
       ? await repos.users?.getFcmTokensByUids?.(targets)
