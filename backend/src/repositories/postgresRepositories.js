@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { createPostgresFamiliesRepo } from './familyPostgres.js';
 import { isGhostUntilActive, toIsoOrNull } from './familyShared.js';
 
@@ -258,6 +259,67 @@ function mapDeviceRow(row) {
   };
 }
 
+const FORBIDDEN_DMS_KEYS = new Set([
+  'lat',
+  'lng',
+  'latitude',
+  'longitude',
+  'plaintext',
+  'noteplaintext',
+  'note_plaintext',
+  'pin',
+  'duresspin',
+  'duress_pin',
+  'privatekey',
+  'private_key',
+  'password',
+  'passphrase',
+]);
+
+function findForbiddenDmsPayloadKey(value, visited = new Set()) {
+  if (!value || typeof value !== 'object') return null;
+  if (visited.has(value)) return null;
+  visited.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findForbiddenDmsPayloadKey(item, visited);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    if (FORBIDDEN_DMS_KEYS.has(String(k).trim().toLowerCase())) return k;
+    const nested = findForbiddenDmsPayloadKey(v, visited);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function assertZeroKnowledgeDmsField(fieldName, value) {
+  if (value === undefined || value === null) return;
+  if (typeof value !== 'string') {
+    const err = new Error(`Zero-Knowledge violation: ${fieldName} must be an encrypted string`);
+    err.status = 400;
+    err.code = 'ZERO_KNOWLEDGE_VIOLATION';
+    throw err;
+  }
+  const trimmed = value.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const hit = findForbiddenDmsPayloadKey(parsed);
+      if (hit) {
+        const err = new Error(`Zero-Knowledge violation: plaintext field "${hit}" is forbidden in ${fieldName}`);
+        err.status = 400;
+        err.code = 'ZERO_KNOWLEDGE_VIOLATION';
+        throw err;
+      }
+    } catch (err) {
+      if (err?.code === 'ZERO_KNOWLEDGE_VIOLATION') throw err;
+    }
+  }
+}
+
 function mapDmsRow(row) {
   if (!row) return null;
   return {
@@ -268,6 +330,7 @@ function mapDmsRow(row) {
     durationSec: Number(row.duration_sec),
     gracePeriodSec: Number(row.grace_period_sec ?? 60),
     expiresAt: toIso(row.expires_at),
+    lastHeartbeatAt: toIso(row.last_heartbeat_at),
     encryptedLocation: row.encrypted_location ?? null,
     encryptedNote: row.encrypted_note ?? null,
     recipientKeys: parseJson(row.recipient_keys_json, {}),
@@ -1561,29 +1624,36 @@ export function createPostgresRepositories(db) {
   const deadManSwitches = {
     async ensureSchema() { return true; },
     async create(input) {
-      await ensureUserExists(db, input.userId);
+      assertZeroKnowledgeDmsField('encryptedLocation', input.encryptedLocation);
+      assertZeroKnowledgeDmsField('encryptedNote', input.encryptedNote);
+      assertZeroKnowledgeDmsField('encryptedEvent', input.encryptedEvent);
       const familyId = input.familyId
         ?? await families.resolveFamilyId(input.userId, null);
       if (!familyId) throw familyRequiredError();
-      await db.query(
-        `UPDATE dead_man_switches SET status = 'cancelled',
-           resolved_at = CURRENT_TIMESTAMP
-         WHERE user_id = $1 AND status = 'armed'`,
-        [input.userId],
-      );
-      const rows = await db.query(
-        `INSERT INTO dead_man_switches
-           (id, family_id, user_id, status, duration_sec, grace_period_sec,
-            expires_at, encrypted_location, encrypted_note, recipient_keys_json)
-         VALUES ($1,$2,$3,'armed',$4,$5,$6,$7,$8,$9::jsonb) RETURNING *`,
-        [
-          input.id, familyId, input.userId, Number(input.durationSec),
-          Number(input.gracePeriodSec ?? 60), toIso(input.expiresAt),
-          input.encryptedLocation ?? null, input.encryptedNote ?? null,
-          JSON.stringify(input.recipientKeys ?? {}),
-        ],
-      );
-      return mapDmsRow(rows[0]);
+      const noteValue = input.encryptedNote ?? input.encryptedEvent ?? null;
+      return db.withTransaction(async (tx) => {
+        await ensureUserExists(tx, input.userId);
+        await tx.query('SELECT uid FROM users WHERE uid = $1 FOR UPDATE', [input.userId]);
+        await tx.query(
+          `UPDATE dead_man_switches SET status = 'cancelled',
+             resolved_at = CURRENT_TIMESTAMP
+           WHERE user_id = $1 AND status = 'armed'`,
+          [input.userId],
+        );
+        const rows = await tx.query(
+          `INSERT INTO dead_man_switches
+             (id, family_id, user_id, status, duration_sec, grace_period_sec,
+              expires_at, encrypted_location, encrypted_note, recipient_keys_json)
+           VALUES ($1,$2,$3,'armed',$4,$5,$6,$7,$8,$9::jsonb) RETURNING *`,
+          [
+            input.id, familyId, input.userId, Number(input.durationSec),
+            Number(input.gracePeriodSec ?? 60), toIso(input.expiresAt),
+            input.encryptedLocation ?? null, noteValue,
+            JSON.stringify(input.recipientKeys ?? {}),
+          ],
+        );
+        return mapDmsRow(rows[0]);
+      });
     },
     async getById(id) {
       const rows = await db.query(
@@ -1599,22 +1669,35 @@ export function createPostgresRepositories(db) {
       );
       return rows.length ? mapDmsRow(rows[0]) : null;
     },
-    async updateHeartbeat(id, userId, { encryptedLocation, encryptedNote, recipientKeys }) {
+    async updateHeartbeat(
+      id,
+      userId,
+      { encryptedLocation, encryptedNote, encryptedEvent, recipientKeys } = {},
+    ) {
+      assertZeroKnowledgeDmsField('encryptedLocation', encryptedLocation);
+      assertZeroKnowledgeDmsField('encryptedNote', encryptedNote);
+      assertZeroKnowledgeDmsField('encryptedEvent', encryptedEvent);
       const current = await deadManSwitches.getById(id);
       if (!current) return null;
       if (current.userId !== userId) return { forbidden: true };
       if (current.status !== 'armed') return { notArmed: true, record: current };
+      const noteValue = encryptedNote !== undefined ? encryptedNote : encryptedEvent;
       const rows = await db.query(
         `UPDATE dead_man_switches SET
            encrypted_location = COALESCE($2, encrypted_location),
            encrypted_note = COALESCE($3, encrypted_note),
-           recipient_keys_json = COALESCE($4::jsonb, recipient_keys_json)
-         WHERE id = $1 RETURNING *`,
+           recipient_keys_json = COALESCE($4::jsonb, recipient_keys_json),
+           last_heartbeat_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND status = 'armed' RETURNING *`,
         [
-          id, encryptedLocation ?? null, encryptedNote ?? null,
+          id, encryptedLocation ?? null, noteValue ?? null,
           recipientKeys ? JSON.stringify(recipientKeys) : null,
         ],
       );
+      if (!rows.length) {
+        const latest = await deadManSwitches.getById(id);
+        return latest ? { notArmed: true, record: latest } : null;
+      }
       return mapDmsRow(rows[0]);
     },
     async extend(id, userId, addSeconds) {
@@ -1626,10 +1709,10 @@ export function createPostgresRepositories(db) {
       const rows = await db.query(
         `UPDATE dead_man_switches
          SET expires_at = $2, duration_sec = duration_sec + $3
-         WHERE id = $1 RETURNING *`,
+         WHERE id = $1 AND status = 'armed' RETURNING *`,
         [id, new Date(baseMs + Number(addSeconds) * 1000).toISOString(), Number(addSeconds)],
       );
-      return mapDmsRow(rows[0]);
+      return rows.length ? mapDmsRow(rows[0]) : { notArmed: true, record: await deadManSwitches.getById(id) };
     },
     async markCheckedIn(id, userId) {
       return deadManSwitches.transition(id, userId, 'checked_in');
@@ -1644,10 +1727,157 @@ export function createPostgresRepositories(db) {
       if (current.status !== 'armed') return { notArmed: true, record: current };
       const rows = await db.query(
         `UPDATE dead_man_switches SET status = $2, resolved_at = CURRENT_TIMESTAMP
-         WHERE id = $1 RETURNING *`,
+         WHERE id = $1 AND status = 'armed' RETURNING *`,
         [id, status],
       );
-      return mapDmsRow(rows[0]);
+      return rows.length ? mapDmsRow(rows[0]) : { notArmed: true, record: await deadManSwitches.getById(id) };
+    },
+    async triggerAtomic(timerId, buildSosInput) {
+      return db.withTransaction(async (tx) => {
+        const lockedRows = await tx.query(
+          'SELECT * FROM dead_man_switches WHERE id = $1 FOR UPDATE',
+          [timerId],
+        );
+        if (!lockedRows.length) return null;
+        const row = lockedRows[0];
+
+        const isArmed = row.status === 'armed';
+        const isOrphan = row.status === 'triggered' && !row.triggered_sos_id;
+        if (!isArmed && !isOrphan) return null;
+
+        let claimedRow = row;
+        if (isArmed) {
+          const claimedRows = await tx.query(
+            `UPDATE dead_man_switches
+             SET status = 'triggered',
+                 resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)
+             WHERE id = $1 AND status = 'armed'
+             RETURNING *`,
+            [timerId],
+          );
+          if (!claimedRows.length) return null;
+          claimedRow = claimedRows[0];
+        }
+
+        const claimedTimer = mapDmsRow(claimedRow);
+        const deterministicNonce = `dms_trigger_${claimedTimer.id}`;
+
+        const existingSosRows = await tx.query(
+          `${SOS_SELECT} WHERE s.sender_uid = $1 AND s.nonce = $2 LIMIT 1`,
+          [claimedTimer.userId, deterministicNonce],
+        );
+        if (existingSosRows.length) {
+          const existingSos = mapSosRow(existingSosRows[0]);
+          const linkedRows = await tx.query(
+            `UPDATE dead_man_switches
+             SET triggered_sos_id = $2,
+                 resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)
+             WHERE id = $1
+             RETURNING *`,
+            [claimedTimer.id, existingSos.sosId],
+          );
+          return {
+            timer: linkedRows.length
+              ? mapDmsRow(linkedRows[0])
+              : { ...claimedTimer, triggeredSosId: existingSos.sosId },
+            sosEvent: existingSos,
+            recovered: isOrphan,
+            reusedExistingSos: true,
+          };
+        }
+
+        const sosInput = typeof buildSosInput === 'function'
+          ? await buildSosInput(claimedTimer)
+          : (buildSosInput ?? {});
+
+        if (!sosInput || !sosInput.encryptedEvent || !sosInput.encryptedLocation) {
+          throw new Error('triggerAtomic requires encryptedEvent and encryptedLocation');
+        }
+
+        const sosId = String(sosInput.sosId || `sos_dms_${crypto.randomUUID()}`).trim();
+        const familyId = sosInput.familyId ?? claimedTimer.familyId;
+        if (!familyId) throw familyRequiredError();
+        const senderUid = sosInput.senderUid ?? claimedTimer.userId;
+        const nonce = sosInput.nonce ?? deterministicNonce;
+
+        await ensureUserExists(
+          tx,
+          senderUid,
+          sosInput.senderEmail ?? null,
+          sosInput.senderName ?? null,
+        );
+
+        let insertedSos = null;
+        let reusedExistingSos = false;
+
+        await tx.query('SAVEPOINT sp_dms_sos_insert');
+        try {
+          const sosRows = await tx.query(
+            `INSERT INTO sos_events
+               (sos_id, family_id, sender_uid, status, trigger_source, encrypted_event,
+                encrypted_location, encrypted_audio, audio_duration_sec, audio_mime_type,
+                nonce, session_key_id, recipient_keys_json)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
+             RETURNING *`,
+            [
+              sosId,
+              familyId,
+              senderUid,
+              sosInput.status ?? 'active',
+              sosInput.triggerSource ?? 'dead_man_switch',
+              sosInput.encryptedEvent,
+              sosInput.encryptedLocation,
+              sosInput.encryptedAudio ?? null,
+              sosInput.audioDurationSec ?? null,
+              sosInput.audioMimeType ?? null,
+              nonce,
+              sosInput.sessionKeyId ?? null,
+              JSON.stringify(sosInput.recipientKeys ?? {}),
+            ],
+          );
+          await tx.query('RELEASE SAVEPOINT sp_dms_sos_insert');
+          const userRows = await tx.query(
+            'SELECT display_name, email FROM users WHERE uid = $1',
+            [senderUid],
+          );
+          insertedSos = mapSosRow({
+            ...sosRows[0],
+            sender_name: userRows[0]?.display_name ?? sosInput.senderName,
+            sender_email: userRows[0]?.email ?? sosInput.senderEmail ?? null,
+          });
+        } catch (err) {
+          await tx.query('ROLLBACK TO SAVEPOINT sp_dms_sos_insert');
+          if (err?.code === '23505') {
+            const dupRows = await tx.query(
+              `${SOS_SELECT} WHERE (s.sender_uid = $1 AND s.nonce = $2) OR s.sos_id = $3 LIMIT 1`,
+              [senderUid, nonce, sosId],
+            );
+            if (!dupRows.length) throw err;
+            insertedSos = mapSosRow(dupRows[0]);
+            reusedExistingSos = true;
+          } else {
+            throw err;
+          }
+        }
+
+        const linkedRows = await tx.query(
+          `UPDATE dead_man_switches
+           SET triggered_sos_id = $2,
+               resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)
+           WHERE id = $1
+           RETURNING *`,
+          [claimedTimer.id, insertedSos.sosId],
+        );
+
+        return {
+          timer: linkedRows.length
+            ? mapDmsRow(linkedRows[0])
+            : { ...claimedTimer, triggeredSosId: insertedSos.sosId },
+          sosEvent: insertedSos,
+          recovered: isOrphan,
+          reusedExistingSos,
+        };
+      });
     },
     // triggered_sos_id là FK tới sos_events: chỉ gắn sau khi SOS đã tạo
     // (linkTriggeredSos), claim chỉ đổi trạng thái để chống kích hoạt trùng.
@@ -1674,6 +1904,15 @@ export function createPostgresRepositories(db) {
          WHERE status = 'armed' AND expires_at <= $1
          ORDER BY expires_at ASC LIMIT $2`,
         [toIso(now), Math.max(1, Math.min(500, Number(limit) || 100))],
+      );
+      return rows.map(mapDmsRow);
+    },
+    async listOrphanedTriggered({ limit = 100 } = {}) {
+      const rows = await db.query(
+        `SELECT * FROM dead_man_switches
+         WHERE status = 'triggered' AND triggered_sos_id IS NULL
+         ORDER BY updated_at ASC LIMIT $1`,
+        [Math.max(1, Math.min(500, Number(limit) || 100))],
       );
       return rows.map(mapDmsRow);
     },

@@ -1,8 +1,13 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sos_safe_family/core/app_state.dart';
+import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/backend_api_client.dart';
 import 'package:sos_safe_family/data/services/biometric_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
@@ -10,7 +15,11 @@ import 'package:sos_safe_family/data/services/dead_man_switch_service.dart';
 import 'package:sos_safe_family/data/services/device_mdm_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
+import 'package:sos_safe_family/data/services/push_service.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
+import 'package:sos_safe_family/data/services/sos_audio_service.dart';
+
+import 'helper/fake_backend_client.dart';
 
 class _InMemoryFlutterSecureStorage extends FlutterSecureStorage {
   _InMemoryFlutterSecureStorage();
@@ -445,4 +454,359 @@ void main() {
       dms.dispose();
     });
   });
+
+  group('R2: Dead Man Switch Server Sync, Throttled Heartbeat & No-Duplicate Expiry', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+    });
+
+    AppState createTestAppState({
+      required FakeBackendStore store,
+      required FakeBackendApiClient api,
+      required SecureStorageService secureStorage,
+    }) {
+      final crypto = CryptoService();
+      return AppState(
+        authService: AuthService(
+          apiClient: api,
+          cryptoService: crypto,
+          secureStorage: secureStorage,
+        ),
+        cryptoService: crypto,
+        apiClient: api,
+        realtimeService: store.realtime,
+        secureStorage: secureStorage,
+        pushService: _NoopPushService(),
+        sosAudioService: SosAudioService(backend: _SilentAudioBackend()),
+        batteryLevelReader: () async => 88,
+      );
+    }
+
+    test('armed timer syncs from server after simulated app restart and socket reconnect', () async {
+      final store = FakeBackendStore();
+      const uid = 'demo_m1';
+      final api1 = store.clientFor(uid: uid, email: 'm1@gmail.com');
+      final storage1 = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
+      );
+
+      final app1 = createTestAppState(
+        store: store,
+        api: api1,
+        secureStorage: storage1,
+      );
+      await app1.signInWithTestAccount(
+        email: 'm1@gmail.com',
+        displayName: 'Minh',
+        uid: uid,
+      );
+      final armed = await app1.deadManSwitchService.armTimer(
+        duration: const Duration(minutes: 15),
+        lat: 21.0285,
+        lng: 105.8542,
+      );
+      expect(app1.deadManSwitchService.isArmed, isTrue);
+      app1.dispose();
+
+      // Clear local cache to prove restoration comes from server `/api/dead-man-switches/active`
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+
+      final api2 = store.clientFor(uid: uid, email: 'm1@gmail.com');
+      final storage2 = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
+      );
+      final app2 = createTestAppState(
+        store: store,
+        api: api2,
+        secureStorage: storage2,
+      );
+      await app2.signInWithTestAccount(
+        email: 'm1@gmail.com',
+        displayName: 'Minh',
+        uid: uid,
+      );
+      // Allow unawaited syncActiveTimer() scheduled in _syncCurrentUserInvitationState to settle
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(app2.deadManSwitchService.isArmed, isTrue);
+      expect(app2.deadManSwitchService.activeTimer?.id, armed.id);
+      expect(
+        api2.recordedCalls.any(
+          (c) =>
+              c.method == 'GET' && c.path == '/api/dead-man-switches/active',
+        ),
+        isTrue,
+      );
+
+      // Socket reconnect also re-syncs server state
+      api2.recordedCalls.clear();
+      store.realtime.emit('socket:connected', <String, dynamic>{});
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        api2.recordedCalls.any(
+          (c) =>
+              c.method == 'GET' && c.path == '/api/dead-man-switches/active',
+        ),
+        isTrue,
+      );
+
+      app2.dispose();
+    });
+
+    test('throttled encrypted heartbeat updates location while armed without extending expiresAt', () async {
+      final store = FakeBackendStore();
+      var currentNow = DateTime.utc(2026, 12, 24, 10, 0, 0);
+      store.nowProvider = () => currentNow;
+
+      final api = store.clientFor(uid: 'user_hb', email: 'hb@gmail.com');
+      final storage = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
+      );
+      final crypto = CryptoService();
+      final bio = BiometricService(
+        secureStorage: storage,
+        cryptoService: crypto,
+      );
+      final duress = DuressPinService(biometricService: bio);
+
+      final dms = DeadManSwitchService(
+        apiProvider: () => api,
+        biometricService: bio,
+        duressPinService: duress,
+        cryptoService: crypto,
+        clock: () => currentNow,
+        wrapSessionKeyForPeers: (Uint8List key) async => <String, String>{
+          'parent_1': base64Encode(key),
+        },
+      );
+
+      final armed = await dms.armTimer(
+        duration: const Duration(minutes: 10),
+        lat: 21.02850,
+        lng: 105.85420,
+      );
+      final originalExpiresAt = armed.expiresAt;
+      final initialCipherLoc =
+          store.deadManSwitches[armed.id]?['encryptedLocation'];
+
+      // Within 60s and < 50m movement -> throttled (no PATCH sent)
+      currentNow = currentNow.add(const Duration(seconds: 20));
+      final sentTooSoon = await dms.sendEncryptedHeartbeatIfNeeded(
+        lat: 21.02855,
+        lng: 105.85425,
+      );
+      expect(sentTooSoon, isFalse);
+      expect(
+        api.recordedCalls.where((c) => c.method == 'PATCH').length,
+        0,
+      );
+
+      // Move >= 50m (~110m north) before 60s -> allowed immediately
+      currentNow = currentNow.add(const Duration(seconds: 5));
+      final sentOnMove = await dms.sendEncryptedHeartbeatIfNeeded(
+        lat: 21.02950,
+        lng: 105.85420,
+      );
+      expect(sentOnMove, isTrue);
+      expect(
+        api.recordedCalls.where((c) => c.method == 'PATCH').length,
+        1,
+      );
+      expect(
+        store.deadManSwitches[armed.id]?['encryptedLocation'],
+        isNot(equals(initialCipherLoc)),
+      );
+      expect(store.deadManSwitches[armed.id]?['lastHeartbeatAt'], isNotNull);
+      // expiresAt MUST NOT be extended by heartbeat
+      expect(dms.activeTimer?.expiresAt, originalExpiresAt);
+      expect(
+        DateTime.parse(
+          store.deadManSwitches[armed.id]!['expiresAt'] as String,
+        ),
+        originalExpiresAt,
+      );
+
+      // Stationary for >= 60s -> allowed by time threshold
+      currentNow = currentNow.add(const Duration(seconds: 61));
+      final sentOnInterval = await dms.sendEncryptedHeartbeatIfNeeded(
+        lat: 21.02950,
+        lng: 105.85420,
+      );
+      expect(sentOnInterval, isTrue);
+      expect(
+        api.recordedCalls.where((c) => c.method == 'PATCH').length,
+        2,
+      );
+      expect(dms.activeTimer?.expiresAt, originalExpiresAt);
+
+      // Also verify AppState.updatePosition forwards throttled heartbeat when armed
+      final appState = createTestAppState(
+        store: store,
+        api: api,
+        secureStorage: storage,
+      );
+      await appState.signInWithTestAccount(
+        email: 'hb@gmail.com',
+        displayName: 'HB',
+        uid: 'user_hb',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      currentNow = currentNow.add(const Duration(seconds: 65));
+      appState.updatePosition(
+        Position(
+          latitude: 21.03100,
+          longitude: 105.85500,
+          timestamp: currentNow,
+          accuracy: 5,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: 0,
+          speedAccuracy: 0,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(
+        api.recordedCalls.where(
+          (c) => c.method == 'PATCH' && c.path.endsWith('/heartbeat'),
+        ),
+        isNotEmpty,
+      );
+
+      appState.dispose();
+      dms.dispose();
+    });
+
+    test('local expiry when online syncs server state and NEVER fires duplicate POST /api/sos-events', () async {
+      final store = FakeBackendStore();
+      var currentNow = DateTime.utc(2026, 12, 24, 10, 0, 0);
+      store.nowProvider = () => currentNow;
+
+      final api = store.clientFor(uid: 'user_exp', email: 'exp@gmail.com');
+      final storage = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
+      );
+      final crypto = CryptoService();
+      final bio = BiometricService(
+        secureStorage: storage,
+        cryptoService: crypto,
+      );
+      final duress = DuressPinService(biometricService: bio);
+
+      var offlineFallbackInvoked = false;
+      final dms = DeadManSwitchService(
+        apiProvider: () => api,
+        biometricService: bio,
+        duressPinService: duress,
+        cryptoService: crypto,
+        clock: () => currentNow,
+        isOfflineSmsEnabled: () => false,
+        onOfflineSmsFallback: (_) async {
+          offlineFallbackInvoked = true;
+        },
+      );
+
+      final armed = await dms.armTimer(
+        duration: const Duration(minutes: 5),
+        lat: 21.0285,
+        lng: 105.8542,
+      );
+
+      // Case 1: Device clock skewed ahead of server (server says still 45s remaining)
+      currentNow = armed.expiresAt.add(const Duration(seconds: 5));
+      store.nowProvider = () =>
+          armed.expiresAt.subtract(const Duration(seconds: 45));
+      await dms.handleServerBackedExpiry(armed);
+      expect(dms.isArmed, isTrue);
+      expect(
+        dms.remainingDuration.inSeconds,
+        closeTo(45, 2),
+      );
+      expect(
+        api.recordedCalls.any(
+          (c) => c.method == 'POST' && c.path == '/api/sos-events',
+        ),
+        isFalse,
+      );
+
+      // Case 2: Server watchdog already triggered the authoritative SOS
+      store.nowProvider = () => armed.expiresAt.add(const Duration(seconds: 5));
+      final swept = store.sweepExpiredDeadManSwitches();
+      expect(swept.length, 1);
+      expect(store.sosEvents.length, 1);
+
+      api.recordedCalls.clear();
+      await dms.handleServerBackedExpiry(armed);
+
+      // Synced `/active` & `/sos-events`, cleared local armed timer, ZERO duplicate POST /api/sos-events
+      expect(dms.isArmed, isFalse);
+      expect(store.sosEvents.length, 1);
+      expect(
+        api.recordedCalls.any(
+          (c) =>
+              c.method == 'GET' && c.path == '/api/dead-man-switches/active',
+        ),
+        isTrue,
+      );
+      expect(
+        api.recordedCalls.any(
+          (c) => c.method == 'GET' && c.path == '/api/sos-events',
+        ),
+        isTrue,
+      );
+      expect(
+        api.recordedCalls.any(
+          (c) => c.method == 'POST' && c.path == '/api/sos-events',
+        ),
+        isFalse,
+      );
+      expect(offlineFallbackInvoked, isFalse);
+
+      // Case 3: Offline local expiry NEVER posts/queues POST /api/sos-events and keeps default-OFF SMS disabled
+      await dms.armTimer(duration: const Duration(minutes: 5));
+      api.simulateOffline = true;
+      api.recordedCalls.clear();
+      await dms.handleServerBackedExpiry(dms.activeTimer!);
+      expect(
+        api.recordedCalls.any(
+          (c) => c.method == 'POST' && c.path == '/api/sos-events',
+        ),
+        isFalse,
+      );
+      expect(offlineFallbackInvoked, isFalse);
+
+      dms.dispose();
+    });
+  });
+}
+
+class _NoopPushService extends PushService {
+  @override
+  Future<void> initialize({
+    required String? currentUserUid,
+    void Function(RemoteMessage message)? onForegroundMessage,
+    void Function(RemoteMessage message)? onMessageOpenedApp,
+  }) async {}
+
+  @override
+  void dispose() {}
+}
+
+class _SilentAudioBackend implements SosAudioHardwareBackend {
+  @override
+  Future<bool> playAudio(Uint8List bytes) async => true;
+
+  @override
+  void setOnPlaybackCompleted(VoidCallback? callback) {}
+
+  @override
+  Future<bool> startRecording({required int maxSeconds}) async => false;
+
+  @override
+  Future<void> stopAudio() async {}
+
+  @override
+  Future<Uint8List?> stopRecording() async => null;
 }

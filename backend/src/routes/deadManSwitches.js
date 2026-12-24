@@ -42,8 +42,32 @@ function findForbiddenDmsKey(value, visited = new Set()) {
   return null;
 }
 
+const ZERO_KNOWLEDGE_CIPHERTEXT_FIELDS = ['encryptedLocation', 'encryptedNote', 'encryptedEvent'];
+
+function findCiphertextFieldViolation(body) {
+  if (!body || typeof body !== 'object') return null;
+  for (const field of ZERO_KNOWLEDGE_CIPHERTEXT_FIELDS) {
+    const val = body[field];
+    if (val === undefined || val === null) continue;
+    if (typeof val !== 'string') {
+      return `${field} (non-string ciphertext)`;
+    }
+    const trimmed = val.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const hit = findForbiddenDmsKey(parsed);
+        if (hit) return hit;
+      } catch {
+        // Non-JSON ciphertext string
+      }
+    }
+  }
+  return null;
+}
+
 function rejectPlaintextGuard(req, _res, next) {
-  const forbiddenKey = findForbiddenDmsKey(req.body);
+  const forbiddenKey = findForbiddenDmsKey(req.body) ?? findCiphertextFieldViolation(req.body);
   if (forbiddenKey) {
     return next(
       httpError(
@@ -100,6 +124,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
           'Create or join a family before arming a dead man switch'));
       }
       const expiresAt = new Date(Date.now() + durationSec * 1000).toISOString();
+      const rawNote = body.encryptedNote !== undefined ? body.encryptedNote : body.encryptedEvent;
       const timer = await repos.deadManSwitches.create({
         id: String(body.id ?? `dms_${crypto.randomUUID()}`).trim(),
         familyId,
@@ -112,8 +137,8 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
             ? body.encryptedLocation.trim()
             : null,
         encryptedNote:
-          typeof body.encryptedNote === 'string' && body.encryptedNote.trim()
-            ? body.encryptedNote.trim()
+          typeof rawNote === 'string' && rawNote.trim()
+            ? rawNote.trim()
             : null,
         recipientKeys,
       });
@@ -127,17 +152,18 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
   router.patch('/:id/heartbeat', async (req, res, next) => {
     try {
       const body = req.body ?? {};
+      const rawNote = body.encryptedNote !== undefined ? body.encryptedNote : body.encryptedEvent;
       const result = await repos.deadManSwitches.updateHeartbeat(req.params.id, req.uid, {
         encryptedLocation:
           body.encryptedLocation !== undefined
-            ? typeof body.encryptedLocation === 'string'
+            ? typeof body.encryptedLocation === 'string' && body.encryptedLocation.trim()
               ? body.encryptedLocation.trim()
               : null
             : undefined,
         encryptedNote:
-          body.encryptedNote !== undefined
-            ? typeof body.encryptedNote === 'string'
-              ? body.encryptedNote.trim()
+          rawNote !== undefined
+            ? typeof rawNote === 'string' && rawNote.trim()
+              ? rawNote.trim()
               : null
             : undefined,
         recipientKeys:

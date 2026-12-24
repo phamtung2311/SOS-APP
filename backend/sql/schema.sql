@@ -607,6 +607,7 @@ CREATE TABLE IF NOT EXISTS dead_man_switches (
   duration_sec INTEGER NOT NULL CHECK (duration_sec > 0),
   grace_period_sec INTEGER NOT NULL DEFAULT 60 CHECK (grace_period_sec >= 0),
   expires_at TIMESTAMPTZ NOT NULL,
+  last_heartbeat_at TIMESTAMPTZ NULL,
   encrypted_location TEXT NULL,
   encrypted_note TEXT NULL,
   recipient_keys_json JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -620,6 +621,8 @@ CREATE TABLE IF NOT EXISTS dead_man_switches (
 );
 CREATE INDEX IF NOT EXISTS idx_dms_armed_expires ON dead_man_switches (expires_at) WHERE status = 'armed';
 CREATE INDEX IF NOT EXISTS idx_dms_family_user ON dead_man_switches (family_id, user_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dms_one_armed_per_user ON dead_man_switches (user_id) WHERE status = 'armed';
+CREATE INDEX IF NOT EXISTS idx_dms_orphaned_triggered ON dead_man_switches (updated_at) WHERE status = 'triggered' AND triggered_sos_id IS NULL;
 
 DROP TRIGGER IF EXISTS trg_dead_man_switches_updated_at ON dead_man_switches;
 CREATE TRIGGER trg_dead_man_switches_updated_at

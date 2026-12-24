@@ -1,5 +1,67 @@
+import crypto from 'node:crypto';
 import { createMemoryFamiliesRepo } from './familyMemory.js';
 import { isGhostUntilActive } from './familyShared.js';
+
+const FORBIDDEN_DMS_KEYS = new Set([
+  'lat',
+  'lng',
+  'latitude',
+  'longitude',
+  'plaintext',
+  'noteplaintext',
+  'note_plaintext',
+  'pin',
+  'duresspin',
+  'duress_pin',
+  'privatekey',
+  'private_key',
+  'password',
+  'passphrase',
+]);
+
+function findForbiddenDmsPayloadKey(value, visited = new Set()) {
+  if (!value || typeof value !== 'object') return null;
+  if (visited.has(value)) return null;
+  visited.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findForbiddenDmsPayloadKey(item, visited);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    if (FORBIDDEN_DMS_KEYS.has(String(k).trim().toLowerCase())) return k;
+    const nested = findForbiddenDmsPayloadKey(v, visited);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function assertZeroKnowledgeDmsField(fieldName, value) {
+  if (value === undefined || value === null) return;
+  if (typeof value !== 'string') {
+    const err = new Error(`Zero-Knowledge violation: ${fieldName} must be an encrypted string`);
+    err.status = 400;
+    err.code = 'ZERO_KNOWLEDGE_VIOLATION';
+    throw err;
+  }
+  const trimmed = value.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const hit = findForbiddenDmsPayloadKey(parsed);
+      if (hit) {
+        const err = new Error(`Zero-Knowledge violation: plaintext field "${hit}" is forbidden in ${fieldName}`);
+        err.status = 400;
+        err.code = 'ZERO_KNOWLEDGE_VIOLATION';
+        throw err;
+      }
+    } catch (err) {
+      if (err?.code === 'ZERO_KNOWLEDGE_VIOLATION') throw err;
+    }
+  }
+}
 
 /**
  * Repository in-memory cho test — cùng interface/ngữ nghĩa Schema Gia đình V2
@@ -1007,9 +1069,25 @@ export function createMemoryRepositories() {
     },
   };
 
+  const dmsTriggerLocks = new Map();
+  const withDmsTimerLock = async (timerId, fn) => {
+    const prev = dmsTriggerLocks.get(timerId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const cleanup = run.catch(() => undefined).finally(() => {
+      if (dmsTriggerLocks.get(timerId) === cleanup) {
+        dmsTriggerLocks.delete(timerId);
+      }
+    });
+    dmsTriggerLocks.set(timerId, cleanup);
+    return run;
+  };
+
   const deadManSwitches = {
     async ensureSchema() { return true; },
     async create(input) {
+      assertZeroKnowledgeDmsField('encryptedLocation', input.encryptedLocation);
+      assertZeroKnowledgeDmsField('encryptedNote', input.encryptedNote);
+      assertZeroKnowledgeDmsField('encryptedEvent', input.encryptedEvent);
       ensureUser(input.userId);
       const familyId = input.familyId ?? await families.resolveFamilyId(input.userId, null);
       if (!familyId) throw familyRequiredError();
@@ -1021,6 +1099,7 @@ export function createMemoryRepositories() {
           existing.resolvedAt = now;
         }
       }
+      const noteValue = input.encryptedNote ?? input.encryptedEvent ?? null;
       const record = {
         id: input.id,
         familyId,
@@ -1029,8 +1108,9 @@ export function createMemoryRepositories() {
         durationSec: Number(input.durationSec),
         gracePeriodSec: Number(input.gracePeriodSec ?? 60),
         expiresAt: new Date(input.expiresAt).toISOString(),
+        lastHeartbeatAt: null,
         encryptedLocation: input.encryptedLocation ?? null,
-        encryptedNote: input.encryptedNote ?? null,
+        encryptedNote: noteValue,
         recipientKeys: input.recipientKeys ? structuredClone(input.recipientKeys) : {},
         triggeredSosId: null,
         createdAt: now,
@@ -1050,17 +1130,27 @@ export function createMemoryRepositories() {
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return matches.length ? structuredClone(matches[0]) : null;
     },
-    async updateHeartbeat(id, userId, { encryptedLocation, encryptedNote, recipientKeys }) {
+    async updateHeartbeat(
+      id,
+      userId,
+      { encryptedLocation, encryptedNote, encryptedEvent, recipientKeys } = {},
+    ) {
+      assertZeroKnowledgeDmsField('encryptedLocation', encryptedLocation);
+      assertZeroKnowledgeDmsField('encryptedNote', encryptedNote);
+      assertZeroKnowledgeDmsField('encryptedEvent', encryptedEvent);
       const rec = deadManSwitchesMap.get(id);
       if (!rec) return null;
       if (rec.userId !== userId) return { forbidden: true };
       if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
       if (encryptedLocation !== undefined) rec.encryptedLocation = encryptedLocation;
-      if (encryptedNote !== undefined) rec.encryptedNote = encryptedNote;
+      const noteValue = encryptedNote !== undefined ? encryptedNote : encryptedEvent;
+      if (noteValue !== undefined) rec.encryptedNote = noteValue;
       if (recipientKeys !== undefined && recipientKeys !== null) {
         rec.recipientKeys = structuredClone(recipientKeys);
       }
-      rec.updatedAt = new Date().toISOString();
+      const now = new Date().toISOString();
+      rec.lastHeartbeatAt = now;
+      rec.updatedAt = now;
       return structuredClone(rec);
     },
     async extend(id, userId, addSeconds) {
@@ -1087,6 +1177,109 @@ export function createMemoryRepositories() {
     },
     async markCheckedIn(id, userId) { return deadManSwitches.transition(id, userId, 'checked_in'); },
     async markCancelled(id, userId) { return deadManSwitches.transition(id, userId, 'cancelled'); },
+    async triggerAtomic(timerId, buildSosInput) {
+      return withDmsTimerLock(timerId, async () => {
+        const current = deadManSwitchesMap.get(timerId);
+        if (!current) return null;
+
+        const isArmed = current.status === 'armed';
+        const isOrphan = current.status === 'triggered' && !current.triggeredSosId;
+        if (!isArmed && !isOrphan) return null;
+
+        const prevSnapshot = structuredClone(current);
+        const now = new Date().toISOString();
+        const candidateClaimed = {
+          ...structuredClone(current),
+          status: 'triggered',
+          resolvedAt: current.resolvedAt ?? now,
+          updatedAt: now,
+        };
+
+        const deterministicNonce = `dms_trigger_${current.id}`;
+        const existingByNonce = [...sosEventsMap.values()].find(
+          (s) => s.senderUid === current.userId && s.nonce === deterministicNonce,
+        );
+        if (existingByNonce) {
+          current.status = 'triggered';
+          current.resolvedAt = current.resolvedAt ?? now;
+          current.triggeredSosId = existingByNonce.sosId;
+          current.updatedAt = now;
+          return {
+            timer: structuredClone(current),
+            sosEvent: structuredClone(existingByNonce),
+            recovered: isOrphan,
+            reusedExistingSos: true,
+          };
+        }
+
+        let createdSosId = null;
+        try {
+          const sosInput = typeof buildSosInput === 'function'
+            ? await buildSosInput(candidateClaimed)
+            : (buildSosInput ?? {});
+
+          if (!sosInput || !sosInput.encryptedEvent || !sosInput.encryptedLocation) {
+            throw new Error('triggerAtomic requires encryptedEvent and encryptedLocation');
+          }
+
+          const sosId = String(sosInput.sosId || `sos_dms_${crypto.randomUUID()}`).trim();
+          const familyId = sosInput.familyId ?? current.familyId;
+          if (!familyId) throw familyRequiredError();
+          const senderUid = sosInput.senderUid ?? current.userId;
+          const nonce = sosInput.nonce ?? deterministicNonce;
+
+          let sosEvent = null;
+          let reusedExistingSos = false;
+          const duplicate = [...sosEventsMap.values()].find(
+            (s) => (s.senderUid === senderUid && nonce && s.nonce === nonce) || s.sosId === sosId,
+          );
+          if (duplicate) {
+            sosEvent = duplicate;
+            reusedExistingSos = true;
+          } else {
+            ensureUser(senderUid, sosInput.senderEmail ?? null, sosInput.senderName ?? null);
+            sosEvent = {
+              sosId,
+              familyId,
+              senderUid,
+              senderName: usersMap.get(senderUid)?.displayName ?? sosInput.senderName ?? 'Thành viên',
+              senderEmail: sosInput.senderEmail ?? usersMap.get(senderUid)?.email ?? null,
+              status: sosInput.status ?? 'active',
+              triggerSource: sosInput.triggerSource ?? 'dead_man_switch',
+              encryptedEvent: sosInput.encryptedEvent,
+              encryptedLocation: sosInput.encryptedLocation,
+              encryptedAudio: sosInput.encryptedAudio ?? null,
+              audioDurationSec: sosInput.audioDurationSec ?? null,
+              audioMimeType: sosInput.audioMimeType ?? null,
+              nonce,
+              sessionKeyId: sosInput.sessionKeyId ?? null,
+              recipientKeys: sosInput.recipientKeys ? structuredClone(sosInput.recipientKeys) : null,
+              createdAt: now,
+              updatedAt: now,
+              resolvedAt: null,
+            };
+            sosEventsMap.set(sosEvent.sosId, sosEvent);
+            createdSosId = sosEvent.sosId;
+          }
+
+          current.status = 'triggered';
+          current.resolvedAt = current.resolvedAt ?? now;
+          current.triggeredSosId = sosEvent.sosId;
+          current.updatedAt = now;
+
+          return {
+            timer: structuredClone(current),
+            sosEvent: structuredClone(sosEvent),
+            recovered: isOrphan,
+            reusedExistingSos,
+          };
+        } catch (err) {
+          deadManSwitchesMap.set(timerId, prevSnapshot);
+          if (createdSosId) sosEventsMap.delete(createdSosId);
+          throw err;
+        }
+      });
+    },
     async claimAndTrigger(id, _sosId = null) {
       const rec = deadManSwitchesMap.get(id);
       if (!rec || rec.status !== 'armed') return null;
@@ -1108,6 +1301,13 @@ export function createMemoryRepositories() {
       return [...deadManSwitchesMap.values()]
         .filter((r) => r.status === 'armed' && new Date(r.expiresAt).getTime() <= nowMs)
         .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
+        .slice(0, limit)
+        .map((r) => structuredClone(r));
+    },
+    async listOrphanedTriggered({ limit = 100 } = {}) {
+      return [...deadManSwitchesMap.values()]
+        .filter((r) => r.status === 'triggered' && !r.triggeredSosId)
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
         .slice(0, limit)
         .map((r) => structuredClone(r));
     },

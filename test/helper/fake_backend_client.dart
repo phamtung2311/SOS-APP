@@ -79,12 +79,101 @@ class FakeBackendStore {
   final Map<String, Map<String, dynamic>> locations = {};
   final List<Map<String, dynamic>> geofenceEvents = [];
   final Map<String, Map<String, dynamic>> sosEvents = {};
+  final Map<String, Map<String, dynamic>> deadManSwitches = {};
   final Map<String, Map<String, dynamic>> journeys = {};
   final Map<String, Map<String, dynamic>> chats = {};
   final Map<String, Map<String, Map<String, dynamic>>> messages = {};
   final Map<String, Map<String, dynamic>> calls = {};
+  int _dmsSeq = 0;
+  DateTime Function() nowProvider = DateTime.now;
 
   final FakeRealtimeSocketService realtime = FakeRealtimeSocketService();
+
+  Map<String, dynamic>? triggerDeadManSwitchAtomically(
+    String timerId, {
+    String triggerSource = 'dead_man_switch',
+    String? overrideEncryptedLocation,
+    String? overrideEncryptedNote,
+    String? overrideEncryptedEvent,
+    Map<String, dynamic>? overrideRecipientKeys,
+  }) {
+    final timer = deadManSwitches[timerId];
+    if (timer == null || timer['status'] != 'armed') {
+      return null;
+    }
+    final userId = timer['userId'].toString();
+    final nonce = 'dms_trigger_$timerId';
+    if (sosEvents.values.any(
+      (e) => e['senderUid'] == userId && e['nonce'] == nonce,
+    )) {
+      return null;
+    }
+
+    final nowIso = nowProvider().toIso8601String();
+    final sosId =
+        'sos_${triggerSource == 'duress_pin' ? 'duress' : 'dms'}_$timerId';
+    final encryptedLocation =
+        (overrideEncryptedLocation != null &&
+            overrideEncryptedLocation.trim().isNotEmpty)
+        ? overrideEncryptedLocation.trim()
+        : (timer['encryptedLocation']?.toString() ??
+              'E2EE_LOCATION_UNAVAILABLE');
+    final encryptedEvent =
+        (overrideEncryptedEvent != null &&
+            overrideEncryptedEvent.trim().isNotEmpty)
+        ? overrideEncryptedEvent.trim()
+        : (overrideEncryptedNote != null &&
+              overrideEncryptedNote.trim().isNotEmpty)
+        ? overrideEncryptedNote.trim()
+        : (timer['encryptedNote']?.toString() ?? encryptedLocation);
+    final recipientKeys =
+        overrideRecipientKeys != null && overrideRecipientKeys.isNotEmpty
+        ? Map<String, dynamic>.from(overrideRecipientKeys)
+        : Map<String, dynamic>.from(
+            (timer['recipientKeys'] as Map?) ?? const <String, dynamic>{},
+          );
+
+    final event = <String, dynamic>{
+      'sosId': sosId,
+      'familyId': timer['familyId'],
+      'senderUid': userId,
+      'senderName':
+          users[userId]?['displayName']?.toString() ?? 'Thành viên',
+      'senderEmail': users[userId]?['email'],
+      'status': 'active',
+      'triggerSource': triggerSource,
+      'encryptedEvent': encryptedEvent,
+      'encryptedLocation': encryptedLocation,
+      'nonce': nonce,
+      'recipientKeys': recipientKeys,
+      'createdAt': nowIso,
+    };
+
+    timer['status'] = 'triggered';
+    timer['triggeredSosId'] = sosId;
+    timer['resolvedAt'] = nowIso;
+    timer['updatedAt'] = nowIso;
+    sosEvents[sosId] = event;
+    realtime.emit('sos:updated', event);
+    return <String, dynamic>{
+      'timer': Map<String, dynamic>.from(timer),
+      'sosEvent': Map<String, dynamic>.from(event),
+    };
+  }
+
+  List<Map<String, dynamic>> sweepExpiredDeadManSwitches({DateTime? now}) {
+    final cutoff = now ?? nowProvider();
+    final triggered = <Map<String, dynamic>>[];
+    for (final entry in deadManSwitches.values.toList()) {
+      if (entry['status'] != 'armed') continue;
+      final expiresAt = DateTime.tryParse('${entry['expiresAt']}');
+      if (expiresAt != null && !expiresAt.isAfter(cutoff)) {
+        final res = triggerDeadManSwitchAtomically(entry['id'].toString());
+        if (res != null) triggered.add(res);
+      }
+    }
+    return triggered;
+  }
 
   Map<String, dynamic>? familyOf(String uid) {
     for (final f in families.values) {
@@ -128,6 +217,44 @@ class FakeBackendApiClient implements BackendApiClient {
   final FakeBackendStore store;
   String actingUid;
   String? actingEmail;
+  bool simulateOffline = false;
+  final List<({String method, String path, Map<String, dynamic>? body})>
+  recordedCalls = [];
+
+  static const Set<String> _forbiddenDmsKeys = {
+    'lat',
+    'lng',
+    'latitude',
+    'longitude',
+    'plaintext',
+    'noteplaintext',
+    'note_plaintext',
+    'pin',
+    'duresspin',
+    'duress_pin',
+    'privatekey',
+    'private_key',
+    'password',
+    'passphrase',
+  };
+
+  void _rejectPlaintextDmsKeys(Map<String, dynamic> data) {
+    for (final k in data.keys) {
+      if (_forbiddenDmsKeys.contains(k.trim().toLowerCase())) {
+        throw BackendApiException(
+          400,
+          'Sensitive plaintext field "$k" forbidden',
+          code: 'ZERO_KNOWLEDGE_VIOLATION',
+        );
+      }
+    }
+  }
+
+  void _checkOnline() {
+    if (simulateOffline) {
+      throw Exception('Simulated network offline');
+    }
+  }
 
   FakeRealtimeSocketService get realtime => store.realtime;
 
@@ -252,9 +379,20 @@ class FakeBackendApiClient implements BackendApiClient {
 
   @override
   Future<Map<String, dynamic>> get(String path) async {
+    recordedCalls.add((method: 'GET', path: path, body: null));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
     if (_isRemoved(segs)) _removed('GET', path);
+    if (path == '/api/dead-man-switches/active') {
+      final active = store.deadManSwitches.values
+          .where((t) => t['userId'] == actingUid && t['status'] == 'armed')
+          .firstOrNull;
+      return <String, dynamic>{
+        'timer': active == null ? null : Map<String, dynamic>.from(active),
+        'serverNow': store.nowProvider().toIso8601String(),
+      };
+    }
     if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'families') {
       if (segs.length == 3 && segs[2] == 'me') {
         return {
@@ -508,11 +646,126 @@ class FakeBackendApiClient implements BackendApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    recordedCalls.add((method: 'POST', path: path, body: data));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
-    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
     if (_isRemoved(segs)) _removed('POST', path);
     if (path == '/api/users/me/members') _removed('POST', path);
+
+    if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'dead-man-switches') {
+      _rejectPlaintextDmsKeys(data);
+      if (segs.length == 2) {
+        final durationSec = (data['durationSec'] as num?)?.round() ?? 900;
+        if (durationSec < 60 || durationSec > 86400) {
+          throw const BackendApiException(
+            400,
+            'durationSec must be between 60 and 86400',
+            code: 'INVALID_DURATION',
+          );
+        }
+        final existingArmed = store.deadManSwitches.values
+            .where((t) => t['userId'] == actingUid && t['status'] == 'armed')
+            .firstOrNull;
+        if (existingArmed != null) {
+          throw const ConflictException(
+            409,
+            'User already has an armed dead man switch',
+            code: 'ACTIVE_TIMER_EXISTS',
+          );
+        }
+        final id = (data['id'] ?? 'dms_${++store._dmsSeq}').toString();
+        final now = store.nowProvider();
+        final record = <String, dynamic>{
+          'id': id,
+          'familyId': store.familyOf(actingUid)?['id'] ?? data['familyId'],
+          'userId': actingUid,
+          'status': 'armed',
+          'durationSec': durationSec,
+          'gracePeriodSec': (data['gracePeriodSec'] as num?)?.round() ?? 60,
+          'expiresAt': now
+              .add(Duration(seconds: durationSec))
+              .toIso8601String(),
+          'encryptedLocation': data['encryptedLocation'],
+          'encryptedNote': data['encryptedNote'],
+          'recipientKeys': Map<String, dynamic>.from(
+            (data['recipientKeys'] as Map?) ?? const <String, dynamic>{},
+          ),
+          'lastHeartbeatAt': null,
+          'triggeredSosId': null,
+          'createdAt': now.toIso8601String(),
+          'updatedAt': now.toIso8601String(),
+        };
+        store.deadManSwitches[id] = record;
+        return <String, dynamic>{'timer': Map<String, dynamic>.from(record)};
+      }
+      if (segs.length == 4) {
+        final timerId = segs[2];
+        final action = segs[3];
+        final timer = store.deadManSwitches[timerId];
+        if (timer == null) {
+          throw const NotFoundException(404, 'Dead man switch timer not found');
+        }
+        if (timer['userId'] != actingUid) {
+          throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+        }
+        if (action == 'duress-fake-cancel') {
+          if (timer['status'] == 'armed') {
+            store.triggerDeadManSwitchAtomically(
+              timerId,
+              triggerSource: 'duress_pin',
+              overrideEncryptedLocation: data['encryptedLocation']?.toString(),
+              overrideEncryptedNote: data['encryptedNote']?.toString(),
+              overrideEncryptedEvent: data['encryptedEvent']?.toString(),
+              overrideRecipientKeys: data['recipientKeys'] is Map
+                  ? Map<String, dynamic>.from(data['recipientKeys'] as Map)
+                  : null,
+            );
+          }
+          return <String, dynamic>{'ok': true, 'status': 'cancelled'};
+        }
+        if (timer['status'] != 'armed') {
+          throw const ConflictException(
+            409,
+            'Timer is no longer armed',
+            code: 'TIMER_NOT_ARMED',
+          );
+        }
+        final nowIso = store.nowProvider().toIso8601String();
+        if (action == 'extend') {
+          final addSeconds = (data['addSeconds'] as num?)?.round() ?? 900;
+          final currentExp =
+              DateTime.tryParse('${timer['expiresAt']}') ?? store.nowProvider();
+          timer['durationSec'] =
+              ((timer['durationSec'] as num?)?.toInt() ?? 900) + addSeconds;
+          timer['expiresAt'] = currentExp
+              .add(Duration(seconds: addSeconds))
+              .toIso8601String();
+          timer['updatedAt'] = nowIso;
+          return <String, dynamic>{'timer': Map<String, dynamic>.from(timer)};
+        }
+        if (action == 'checkin') {
+          timer['status'] = 'checked_in';
+          timer['resolvedAt'] = nowIso;
+          timer['updatedAt'] = nowIso;
+          return <String, dynamic>{
+            'ok': true,
+            'timer': Map<String, dynamic>.from(timer),
+          };
+        }
+        if (action == 'cancel') {
+          timer['status'] = 'cancelled';
+          timer['resolvedAt'] = nowIso;
+          timer['updatedAt'] = nowIso;
+          return <String, dynamic>{
+            'ok': true,
+            'status': 'cancelled',
+            'timer': Map<String, dynamic>.from(timer),
+          };
+        }
+      }
+    }
 
     // --- Gia đình V2 ---
     if (path == '/api/families') {
@@ -838,12 +1091,25 @@ class FakeBackendApiClient implements BackendApiClient {
           code: 'FAMILY_REQUIRED',
         );
       }
+      final nonce = data['nonce']?.toString();
+      if (nonce != null &&
+          nonce.isNotEmpty &&
+          store.sosEvents.values.any(
+            (e) => e['senderUid'] == actingUid && e['nonce'] == nonce,
+          )) {
+        throw const ConflictException(
+          409,
+          'Duplicate SOS nonce',
+          code: 'DUPLICATE_SOS_NONCE',
+        );
+      }
       final sosId = data['sosId'].toString();
       data['familyId'] ??= store.familyOf(actingUid)?['id'];
       final record = <String, dynamic>{
         ...data,
         'sosId': sosId,
-        'createdAt': DateTime.now().toIso8601String(),
+        'senderUid': data['senderUid'] ?? actingUid,
+        'createdAt': store.nowProvider().toIso8601String(),
       };
       store.sosEvents[sosId] = record;
       store.realtime.emit('sos:updated', record);
@@ -914,9 +1180,11 @@ class FakeBackendApiClient implements BackendApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    recordedCalls.add((method: 'PUT', path: path, body: data));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
-    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
     if (_isRemoved(segs)) _removed('PUT', path);
     if (path == '/api/users/me/ghost') {
       final enabled =
@@ -1058,10 +1326,47 @@ class FakeBackendApiClient implements BackendApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    recordedCalls.add((method: 'PATCH', path: path, body: data));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
-    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
     if (_isRemoved(segs)) _removed('PATCH', path);
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'dead-man-switches' &&
+        segs[3] == 'heartbeat') {
+      _rejectPlaintextDmsKeys(data);
+      final timer = store.deadManSwitches[segs[2]];
+      if (timer == null) {
+        throw const NotFoundException(404, 'Dead man switch timer not found');
+      }
+      if (timer['userId'] != actingUid) {
+        throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+      }
+      if (timer['status'] != 'armed') {
+        throw const ConflictException(
+          409,
+          'Timer is no longer armed',
+          code: 'TIMER_NOT_ARMED',
+        );
+      }
+      if (data.containsKey('encryptedLocation')) {
+        timer['encryptedLocation'] = data['encryptedLocation'];
+      }
+      if (data.containsKey('encryptedNote')) {
+        timer['encryptedNote'] = data['encryptedNote'];
+      }
+      if (data['recipientKeys'] is Map) {
+        timer['recipientKeys'] = Map<String, dynamic>.from(
+          data['recipientKeys'] as Map,
+        );
+      }
+      final nowIso = store.nowProvider().toIso8601String();
+      timer['lastHeartbeatAt'] = nowIso;
+      timer['updatedAt'] = nowIso;
+      return <String, dynamic>{'timer': Map<String, dynamic>.from(timer)};
+    }
     if (segs.length == 5 && segs[1] == 'families' && segs[3] == 'members') {
       final family = _requireFamily(segs[2]);
       _requireParent(family);
@@ -1206,6 +1511,8 @@ class FakeBackendApiClient implements BackendApiClient {
 
   @override
   Future<void> delete(String path) async {
+    recordedCalls.add((method: 'DELETE', path: path, body: null));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
 

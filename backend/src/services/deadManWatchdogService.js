@@ -27,70 +27,79 @@ export function createDeadManWatchdogService({
   }) {
     if (!timer || !repos?.deadManSwitches || !repos?.sosEvents) return null;
 
-    const sosId = `sos_${triggerSource === 'duress_pin' ? 'duress' : 'dms'}_${crypto.randomUUID()}`;
-    const claimed = await repos.deadManSwitches.claimAndTrigger(timer.id, sosId);
-    if (!claimed) {
-      // Already triggered, checked-in, or cancelled (idempotent guard)
+    const triggerResult = await repos.deadManSwitches.triggerAtomic(
+      timer.id,
+      async (claimed) => {
+        const owner = (await repos.users?.getByUid?.(claimed.userId)) ?? null;
+        const senderName = owner?.displayName || 'Thành viên';
+        const senderEmail = owner?.email || null;
+
+        const encryptedLocation =
+          (typeof overrideEncryptedLocation === 'string' && overrideEncryptedLocation.trim()
+            ? overrideEncryptedLocation.trim()
+            : null) ??
+          claimed.encryptedLocation ??
+          'E2EE_LOCATION_UNAVAILABLE';
+
+        const encryptedEvent =
+          (typeof overrideEncryptedEvent === 'string' && overrideEncryptedEvent.trim()
+            ? overrideEncryptedEvent.trim()
+            : null) ??
+          (typeof overrideEncryptedNote === 'string' && overrideEncryptedNote.trim()
+            ? overrideEncryptedNote.trim()
+            : null) ??
+          claimed.encryptedNote ??
+          encryptedLocation;
+
+        const recipientKeys =
+          overrideRecipientKeys && typeof overrideRecipientKeys === 'object'
+            ? overrideRecipientKeys
+            : claimed.recipientKeys && Object.keys(claimed.recipientKeys).length > 0
+              ? claimed.recipientKeys
+              : null;
+
+        return {
+          sosId: `sos_${triggerSource === 'duress_pin' ? 'duress' : 'dms'}_${crypto.randomUUID()}`,
+          familyId: claimed.familyId ?? timer.familyId ?? null,
+          senderUid: claimed.userId,
+          senderName,
+          senderEmail,
+          status: 'active',
+          triggerSource,
+          encryptedEvent,
+          encryptedLocation,
+          nonce: `dms_trigger_${claimed.id}`,
+          recipientKeys,
+        };
+      },
+    );
+
+    if (!triggerResult) {
+      // Already triggered (and linked), checked-in, or cancelled (idempotent guard)
       return null;
     }
 
-    const owner = (await repos.users?.getByUid?.(timer.userId)) ?? null;
-    const senderName = owner?.displayName || 'Thành viên';
-    const senderEmail = owner?.email || null;
-
-    const encryptedLocation =
-      (typeof overrideEncryptedLocation === 'string' && overrideEncryptedLocation.trim()
-        ? overrideEncryptedLocation.trim()
-        : null) ??
-      claimed.encryptedLocation ??
-      'E2EE_LOCATION_UNAVAILABLE';
-
-    const encryptedEvent =
-      (typeof overrideEncryptedEvent === 'string' && overrideEncryptedEvent.trim()
-        ? overrideEncryptedEvent.trim()
-        : null) ??
-      (typeof overrideEncryptedNote === 'string' && overrideEncryptedNote.trim()
-        ? overrideEncryptedNote.trim()
-        : null) ??
-      claimed.encryptedNote ??
-      encryptedLocation;
-
-    const recipientKeys =
-      overrideRecipientKeys && typeof overrideRecipientKeys === 'object'
-        ? overrideRecipientKeys
-        : claimed.recipientKeys && Object.keys(claimed.recipientKeys).length > 0
-          ? claimed.recipientKeys
-          : null;
-
-    const event = await repos.sosEvents.create({
-      sosId,
-      familyId: claimed.familyId ?? timer.familyId ?? null,
-      senderUid: timer.userId,
-      senderName,
-      senderEmail,
-      status: 'active',
-      triggerSource,
-      encryptedEvent,
-      encryptedLocation,
-      nonce: `dms_${timer.id}_${crypto.randomUUID().slice(0, 8)}`,
-      recipientKeys,
-    });
+    const { timer: claimed, sosEvent: event, reusedExistingSos } = triggerResult;
+    const senderName = event.senderName || 'Thành viên';
 
     // Task 3.2: Tạo mắt xích seq=0 ký bởi Server Watchdog ECDSA P-256 (khi thiết bị offline / watchdog kích hoạt)
     let watchdogEvidence = null;
     if (typeof repos.evidenceLedger?.append === 'function') {
       try {
-        const signed = buildSignedWatchdogEvidence({
-          sosId: event.sosId,
-          seq: 0,
-          eventType: triggerSource === 'duress_pin' ? 'DURESS_ESCALATED' : 'DEAD_MAN_TRIGGERED',
-          senderUid: timer.userId,
-          encryptedEvent,
-          encryptedLocation,
-          encryptedAudio: '',
-          triggerSource,
-        });
-        watchdogEvidence = await repos.evidenceLedger.append(signed);
+        const existingLatest = await repos.evidenceLedger.getLatestBySosId?.(event.sosId);
+        if (!existingLatest) {
+          const signed = buildSignedWatchdogEvidence({
+            sosId: event.sosId,
+            seq: 0,
+            eventType: triggerSource === 'duress_pin' ? 'DURESS_ESCALATED' : 'DEAD_MAN_TRIGGERED',
+            senderUid: claimed.userId,
+            encryptedEvent: event.encryptedEvent,
+            encryptedLocation: event.encryptedLocation,
+            encryptedAudio: '',
+            triggerSource,
+          });
+          watchdogEvidence = await repos.evidenceLedger.append(signed);
+        }
       } catch (evErr) {
         console.warn(
           '[deadManWatchdog] Non-fatal watchdog evidence ledger append failure:',
@@ -99,43 +108,47 @@ export function createDeadManWatchdogService({
       }
     }
 
-    await repos.deadManSwitches.linkTriggeredSos?.(timer.id, event.sosId).catch(() => null);
-    const members = (await repos.users?.listCircleMemberUids?.(timer.userId)) ?? [];
+    if (reusedExistingSos) {
+      return { timer: claimed, sosEvent: event };
+    }
+
+    const members = (await repos.users?.listCircleMemberUids?.(claimed.userId)) ?? [];
     if (event.familyId && repos.families?.createAlert) {
       await createFamilyAlert({
         repos, realtime, fcmService,
         familyId: event.familyId,
-        childUid: timer.userId,
+        childUid: claimed.userId,
         type: 'dead_man_triggered',
         title: 'Cảnh báo khẩn cấp tự động',
         body: `${senderName} không xác nhận an toàn đúng hẹn.`,
-        metadata: { sosId: event.sosId, timerId: timer.id, triggerSource },
+        metadata: { sosId: event.sosId, timerId: claimed.id, triggerSource },
+        dedupeKey: `dms:${claimed.id}`,
         recipientUids: members,
       }).catch(() => null);
     }
-    realtime?.emitToUsers?.([timer.userId, ...members], 'sos:updated', event);
+    realtime?.emitToUsers?.([claimed.userId, ...members], 'sos:updated', event);
     telemetry?.emitSosAlert?.(event, {
       evidenceCount: watchdogEvidence ? 1 : 0,
       evidenceChainStatus: watchdogEvidence ? 'signed' : 'unsigned',
     });
 
     await telemetry?.recordEvent?.({
-      uid: timer.userId,
+      uid: claimed.userId,
       eventType: triggerSource === 'duress_pin' ? 'DURESS_SOS' : 'DEAD_MAN_TRIGGERED',
       severity: 'CRITICAL',
       ipAddress,
       metadata: {
         sosId: event.sosId,
-        timerId: timer.id,
+        timerId: claimed.id,
         triggerSource,
-        durationSec: timer.durationSec,
+        durationSec: claimed.durationSec,
       },
     });
 
     // Notify any active guest tracking session
     if (realtime?.emitJourneyGuestUpdate && repos.journeys?.listActiveSharedByUserId) {
       try {
-        const activeShared = await repos.journeys.listActiveSharedByUserId(timer.userId);
+        const activeShared = await repos.journeys.listActiveSharedByUserId(claimed.userId);
         for (const j of activeShared) {
           if (!j.shareCodeHash) continue;
           const guestView = await repos.journeys.getPublicGuestViewByCodeHash?.(j.shareCodeHash);
@@ -154,20 +167,20 @@ export function createDeadManWatchdogService({
     // Dispatch Zero-Knowledge FCM push to family circle (excluding sender)
     try {
       const targetMemberUids = (Array.isArray(members) ? members : []).filter(
-        (uid) => uid && uid !== timer.userId,
+        (uid) => uid && uid !== claimed.userId,
       );
       const tokenRows = targetMemberUids.length
         ? await repos.users?.getFcmTokensByUids?.(targetMemberUids)
         : [];
       const targetTokens = (Array.isArray(tokenRows) ? tokenRows : [])
-        .filter((row) => (typeof row === 'string' ? true : Boolean(row && row.uid !== timer.userId)))
+        .filter((row) => (typeof row === 'string' ? true : Boolean(row && row.uid !== claimed.userId)))
         .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))
         .filter((t) => typeof t === 'string' && t.trim().length > 0);
 
       await fcmService?.sendSosNotification?.({
         tokens: targetTokens,
         event,
-        senderUid: timer.userId,
+        senderUid: claimed.userId,
       });
     } catch (fcmErr) {
       console.warn('[deadManWatchdog] Non-fatal FCM failure:', fcmErr?.message ?? fcmErr);
@@ -179,8 +192,21 @@ export function createDeadManWatchdogService({
   async function processExpiredTimers({ now = new Date(), limit = 100 } = {}) {
     if (!repos?.deadManSwitches?.listExpiredArmed) return [];
     const expired = await repos.deadManSwitches.listExpiredArmed({ now, limit });
+    const orphans =
+      typeof repos.deadManSwitches.listOrphanedTriggered === 'function'
+        ? await repos.deadManSwitches.listOrphanedTriggered({ limit })
+        : [];
+
+    const seenIds = new Set();
+    const candidates = [];
+    for (const timer of [...expired, ...orphans]) {
+      if (!timer || !timer.id || seenIds.has(timer.id)) continue;
+      seenIds.add(timer.id);
+      candidates.push(timer);
+    }
+
     const triggered = [];
-    for (const timer of expired) {
+    for (const timer of candidates) {
       const result = await triggerTimer({
         timer,
         triggerSource: 'dead_man_switch',
@@ -192,27 +218,51 @@ export function createDeadManWatchdogService({
     return triggered;
   }
 
-  function startWatchdog({ intervalMs = 15000 } = {}) {
+  function startWatchdog({ intervalMs = 15000, runImmediately = true } = {}) {
     let running = false;
-    const handle = setInterval(async () => {
-      if (running) return;
+    let stopped = false;
+    let handle = null;
+
+    const runSweep = async () => {
+      if (stopped || running) return [];
       running = true;
       try {
-        await processExpiredTimers();
+        return await processExpiredTimers();
       } catch (err) {
         console.warn('[deadManWatchdog] Sweep failed:', err?.message ?? err);
+        return [];
       } finally {
         running = false;
       }
-    }, intervalMs);
+    };
 
-    if (typeof handle.unref === 'function') {
-      handle.unref();
-    }
+    const scheduleInterval = () => {
+      if (stopped || handle) return;
+      handle = setInterval(() => {
+        void runSweep();
+      }, intervalMs);
+      if (typeof handle.unref === 'function') {
+        handle.unref();
+      }
+    };
+
+    const readyPromise = runImmediately
+      ? runSweep().finally(() => {
+          if (!stopped) scheduleInterval();
+        })
+      : (() => {
+          scheduleInterval();
+          return Promise.resolve([]);
+        })();
 
     return {
+      readyPromise,
       stop() {
-        clearInterval(handle);
+        stopped = true;
+        if (handle) {
+          clearInterval(handle);
+          handle = null;
+        }
       },
     };
   }

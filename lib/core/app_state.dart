@@ -8,6 +8,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -434,9 +435,17 @@ class AppState extends ChangeNotifier {
           isSosActive: isSosActive,
         );
       },
+      onLocalExpiryFallback: (timer) =>
+          _deadManSwitchService.handleServerBackedExpiry(timer),
+      onRefreshSosEvents: refreshSosEventsFromServer,
+      isOfflineSmsEnabled: () => false,
+      onOfflineSmsFallback: null,
     );
     _duressPinService.onDispatchDeadManFakeCancel =
         _deadManSwitchService.dispatchDuressFakeCancelToBackend;
+    try {
+      FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
+    } catch (_) {}
     _sosAudioService.setOnPlaybackCompleted(() {
       if (_isDisposed) return;
       if (_isPlayingSosAudio) {
@@ -775,6 +784,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  void _onForegroundTaskData(Object data) {
+    if (_isDisposed || _currentUserUid == null) return;
+    if (data is Map && data['type'] == 'location_heartbeat') {
+      unawaited(handleForegroundHeartbeatTick());
+    }
+  }
+
+  /// Được gọi định kỳ từ foreground service / heartbeat timer để giữ nhịp GPS & DMS.
+  @visibleForTesting
+  Future<void> handleForegroundHeartbeatTick() =>
+      _probeAndPublishLiveGpsHeartbeat();
+
   Future<void> _recoverSessionAfterAuthTokenReady() async {
     if (_isDisposed || _isRecoveringAuthSession || _currentUserUid == null) {
       return;
@@ -785,6 +806,7 @@ class AppState extends ChangeNotifier {
       if (realtime != null) {
         unawaited(realtime.connect());
       }
+      unawaited(_deadManSwitchService.syncActiveTimer());
       if (!_hasSyncedCircleMembers) {
         await _auth.syncCurrentProfileToBackend();
         await refreshSocialAndCircle();
@@ -909,7 +931,10 @@ class AppState extends ChangeNotifier {
   /// để Watchdog ở Backend phát hiện đúng trạng thái mất tín hiệu định vị.
   Future<void> _probeAndPublishLiveGpsHeartbeat() async {
     if (_isDisposed || _currentUserUid == null) return;
-    if (!_isMyLocationSharingEnabled && !isLocationLockedByGuardian) return;
+    final shouldPublishLocation =
+        _isMyLocationSharingEnabled || isLocationLockedByGuardian;
+    final shouldSendDmsHeartbeat = _deadManSwitchService.isArmed;
+    if (!shouldPublishLocation && !shouldSendDmsHeartbeat) return;
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) return;
@@ -926,7 +951,15 @@ class AppState extends ChangeNotifier {
       if (_isDisposed || _currentUserUid == null) return;
       _lastPosition = freshPos;
       _currentLocation = LatLng(freshPos.latitude, freshPos.longitude);
-      await _publishMyCurrentLocation(freshPos, force: true);
+      if (shouldPublishLocation) {
+        await _publishMyCurrentLocation(freshPos, force: true);
+      }
+      if (shouldSendDmsHeartbeat) {
+        await _deadManSwitchService.sendEncryptedHeartbeatIfNeeded(
+          lat: freshPos.latitude,
+          lng: freshPos.longitude,
+        );
+      }
     } catch (_) {
       // Mất tín hiệu GPS / timeout -> bỏ qua không gửi tọa độ cũ.
     }
@@ -1020,6 +1053,8 @@ class AppState extends ChangeNotifier {
           _handleFcmMessage(message, openedApp: true),
     );
 
+    unawaited(_deadManSwitchService.syncActiveTimer());
+
     if (_tryGetApi() != null) {
       unawaited(refreshFamilyData());
       unawaited(refreshSocialAndCircle());
@@ -1046,6 +1081,8 @@ class AppState extends ChangeNotifier {
         unawaited(refreshFamilyData());
         unawaited(syncCircleJourneys());
         unawaited(_deviceMdm.syncAndExecutePendingCommands());
+        unawaited(_deadManSwitchService.syncActiveTimer());
+        unawaited(refreshSosEventsFromServer());
       });
       _deviceCommandSub = realtime.events('device:command').listen((data) {
         unawaited(_deviceMdm.executeCommand(data));
@@ -3635,6 +3672,14 @@ class AppState extends ChangeNotifier {
       _publishMyCurrentLocation(position);
     } else if (hasGuardianLock) {
       unawaited(_pauseLocationRespectingGuardians(_currentUserUid ?? ''));
+    }
+    if (_deadManSwitchService.isArmed) {
+      unawaited(
+        _deadManSwitchService.sendEncryptedHeartbeatIfNeeded(
+          lat: position.latitude,
+          lng: position.longitude,
+        ),
+      );
     }
     if (isJourneyActive) {
       unawaited(updateJourneyLocation(position));
@@ -6593,6 +6638,23 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Đồng bộ lại danh sách sự kiện SOS mới nhất từ server (`GET /api/sos-events`).
+  Future<void> refreshSosEventsFromServer() async {
+    final api = _tryGetApi();
+    if (api == null || _isDisposed) return;
+    try {
+      final resp = await api.get('/api/sos-events');
+      final raw = resp['events'] as List<dynamic>? ?? const <dynamic>[];
+      for (final item in raw) {
+        if (item is Map) {
+          await _handleSosEventPayload(Map<String, dynamic>.from(item));
+        }
+      }
+    } catch (e) {
+      debugPrint('[AppState] refreshSosEventsFromServer skipped: $e');
+    }
+  }
+
   /// Lắng nghe các sự kiện SOS theo thời gian thực từ MySQL Backend + Socket.IO.
   void initSosListener() {
     _sosEventsSub?.cancel();
@@ -6600,19 +6662,7 @@ class AppState extends ChangeNotifier {
     final realtime = _tryGetRealtime();
 
     if (api != null) {
-      api
-          .get('/api/sos-events')
-          .then((resp) async {
-            final raw = resp['events'] as List<dynamic>? ?? const <dynamic>[];
-            for (final item in raw) {
-              if (item is Map) {
-                await _handleSosEventPayload(Map<String, dynamic>.from(item));
-              }
-            }
-          })
-          .catchError((Object e) {
-            debugPrint('[AppState] initial sos_events fetch skipped: $e');
-          });
+      unawaited(refreshSosEventsFromServer());
     }
 
     if (realtime != null) {
@@ -7817,6 +7867,7 @@ class AppState extends ChangeNotifier {
       unawaited(_encryptedLocalDb.clearOwnerData(prevUid));
     }
     _deviceMdm.resetSessionState();
+    unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
     _clearCurrentUserInvitationState();
     _userPublicKeyCache.clear();
@@ -7913,6 +7964,10 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    try {
+      FlutterForegroundTask.removeTaskDataCallback(_onForegroundTaskData);
+    } catch (_) {}
+    _deadManSwitchService.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();
     unawaited(_sosAudioService.dispose());
