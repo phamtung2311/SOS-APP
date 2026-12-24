@@ -182,6 +182,24 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.atbm.sos/storage")
+            .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
+                when (call.method) {
+                    "getOfflineTileDirectory" -> {
+                        try {
+                            val dir = File(applicationContext.filesDir, "offline_tiles").apply {
+                                mkdirs()
+                            }
+                            result.success(dir.absolutePath)
+                        } catch (e: Exception) {
+                            result.error("STORAGE_ERROR", e.message, null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, localDbChannelName)
             .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
                 try {

@@ -93,13 +93,23 @@ const ALERT_API_TO_DB = new Map([
   ['protection_health_degraded', 'protection_health_degraded'],
   ['protection_health_recovered', 'protection_health_recovered'],
   ['pickup_request', 'pickup_request'],
+  ['disaster_activated', 'disaster_activated'],
+  ['disaster_safe', 'disaster_safe'],
+  ['disaster_need_help', 'disaster_need_help'],
+  ['disaster_resolved', 'disaster_resolved'],
 ]);
 const ALERT_DB_TO_API = new Map([...ALERT_API_TO_DB.entries()].map(([a, b]) => [b, a]));
 export const alertTypeToDb = (type) => ALERT_API_TO_DB.get(type) ?? type;
 export const alertTypeFromDb = (type) => ALERT_DB_TO_API.get(type) ?? type;
 
 export function alertSeverityForDbType(dbType) {
-  if (dbType === 'sos_emergency' || dbType === 'dead_man_triggered') return 'CRITICAL';
+  if (
+    dbType === 'sos_emergency' ||
+    dbType === 'dead_man_triggered' ||
+    dbType === 'disaster_need_help'
+  ) {
+    return 'CRITICAL';
+  }
   if (
     [
       'geofence_enter',
@@ -112,6 +122,8 @@ export function alertSeverityForDbType(dbType) {
       'member_removed',
       'member_role_changed',
       'protection_health_recovered',
+      'disaster_safe',
+      'disaster_resolved',
     ].includes(dbType)
   ) {
     return 'INFO';

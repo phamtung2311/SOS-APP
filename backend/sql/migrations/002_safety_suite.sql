@@ -128,7 +128,67 @@ BEGIN
         'member_role_changed',
         'protection_health_degraded',
         'protection_health_recovered',
-        'pickup_request'
+        'pickup_request',
+        'disaster_activated',
+        'disaster_safe',
+        'disaster_need_help',
+        'disaster_resolved'
       )
     );
 END $$;
+
+-- =============================================================================
+-- R4.3 — Family Disaster Mode Sessions & Check-ins (Idempotent)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS family_disaster_sessions (
+  session_id VARCHAR(128) PRIMARY KEY,
+  family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+  activated_by_uid VARCHAR(128) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  disaster_type VARCHAR(64) NOT NULL DEFAULT 'general',
+  status VARCHAR(24) NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'resolved')),
+  meeting_point_name VARCHAR(255) NULL,
+  encrypted_meeting_point TEXT NULL,
+  recipient_keys_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  activated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_at TIMESTAMPTZ NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (family_id, activated_by_uid)
+    REFERENCES family_members(family_id, user_uid)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_disaster_sessions_family_status
+  ON family_disaster_sessions (family_id, status, activated_at DESC);
+
+DROP TRIGGER IF EXISTS trg_family_disaster_sessions_updated_at ON family_disaster_sessions;
+CREATE TRIGGER trg_family_disaster_sessions_updated_at
+  BEFORE UPDATE ON family_disaster_sessions
+  FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
+
+CREATE TABLE IF NOT EXISTS family_disaster_checkins (
+  session_id VARCHAR(128) NOT NULL REFERENCES family_disaster_sessions(session_id) ON DELETE CASCADE,
+  family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+  user_uid VARCHAR(128) NOT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'unknown'
+    CHECK (status IN ('safe', 'need_help', 'unknown')),
+  encrypted_location TEXT NULL,
+  recipient_keys_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  note TEXT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (session_id, user_uid),
+  FOREIGN KEY (family_id, user_uid)
+    REFERENCES family_members(family_id, user_uid)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_disaster_checkins_family
+  ON family_disaster_checkins (family_id, session_id, status);
+
+DROP TRIGGER IF EXISTS trg_family_disaster_checkins_updated_at ON family_disaster_checkins;
+CREATE TRIGGER trg_family_disaster_checkins_updated_at
+  BEFORE UPDATE ON family_disaster_checkins
+  FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();

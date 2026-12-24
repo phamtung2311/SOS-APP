@@ -19,6 +19,8 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
   const alertsList = [];
   const tasksMap = new Map(); // occurrenceId -> task (API shape)
   const protectionHealthMap = new Map(); // uid -> snapshot
+  const disasterSessionsMap = new Map(); // sessionId -> session
+  const disasterCheckinsMap = new Map(); // `${sessionId}:${userUid}` -> checkin
 
   const key = (familyId, uid) => `${familyId}:${uid}`;
   const rawMembers = (familyId) => [...membersMap.values()]
@@ -823,6 +825,117 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         }
       }
       return count;
+    },
+
+    // --- Disaster Mode (R4.3) ---
+    async getDisasterOverview(familyId) {
+      const activeSessions = [...disasterSessionsMap.values()]
+        .filter((s) => s.familyId === familyId && s.status === 'active')
+        .sort((a, b) => b.activatedAt.localeCompare(a.activatedAt));
+      const activeSession = activeSessions.length ? structuredClone(activeSessions[0]) : null;
+      const checkins = activeSession
+        ? [...disasterCheckinsMap.values()]
+            .filter((c) => c.sessionId === activeSession.sessionId)
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .map((c) => structuredClone(c))
+        : [];
+      const byUid = new Map(checkins.map((c) => [c.userUid, c]));
+      const members = rawMembers(familyId).map((m) => {
+        const u = usersMap.get(m.uid) ?? {};
+        const c = byUid.get(m.uid);
+        return {
+          uid: m.uid,
+          displayName: u.displayName ?? 'Người dùng',
+          familyRole: m.role,
+          status: c?.status ?? 'unknown',
+          encryptedLocation: c?.encryptedLocation ?? null,
+          recipientKeys: c?.recipientKeys ? structuredClone(c.recipientKeys) : {},
+          note: c?.note ?? null,
+          updatedAt: c?.updatedAt ?? null,
+        };
+      });
+      return { activeSession, checkins, members };
+    },
+
+    async activateDisasterSession({
+      sessionId,
+      familyId,
+      activatedByUid,
+      title,
+      disasterType = 'general',
+      meetingPointName = null,
+      encryptedMeetingPoint = null,
+      recipientKeys = {},
+    }) {
+      const now = new Date().toISOString();
+      for (const s of disasterSessionsMap.values()) {
+        if (s.familyId === familyId && s.status === 'active') {
+          s.status = 'resolved';
+          s.resolvedAt = s.resolvedAt ?? now;
+          s.updatedAt = now;
+        }
+      }
+      const record = {
+        sessionId,
+        familyId,
+        activatedByUid,
+        title,
+        disasterType,
+        status: 'active',
+        meetingPointName,
+        encryptedMeetingPoint,
+        recipientKeys: structuredClone(recipientKeys ?? {}),
+        activatedAt: now,
+        resolvedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      disasterSessionsMap.set(sessionId, record);
+      return structuredClone(record);
+    },
+
+    async resolveDisasterSession(familyId) {
+      const now = new Date().toISOString();
+      const active = [...disasterSessionsMap.values()]
+        .filter((s) => s.familyId === familyId && s.status === 'active')
+        .sort((a, b) => b.activatedAt.localeCompare(a.activatedAt));
+      if (!active.length) return null;
+      const target = active[0];
+      target.status = 'resolved';
+      target.resolvedAt = now;
+      target.updatedAt = now;
+      return structuredClone(target);
+    },
+
+    async upsertDisasterCheckin({
+      sessionId,
+      familyId,
+      userUid,
+      status,
+      encryptedLocation = null,
+      recipientKeys = {},
+      note = null,
+    }) {
+      const now = new Date().toISOString();
+      const k = `${sessionId}:${userUid}`;
+      const prev = disasterCheckinsMap.get(k);
+      const u = usersMap.get(userUid) ?? {};
+      const record = {
+        sessionId,
+        familyId,
+        userUid,
+        displayName: u.displayName ?? 'Thành viên',
+        status,
+        encryptedLocation: encryptedLocation ?? prev?.encryptedLocation ?? null,
+        recipientKeys:
+          recipientKeys && Object.keys(recipientKeys).length > 0
+            ? structuredClone(recipientKeys)
+            : (prev?.recipientKeys ?? {}),
+        note: note ?? prev?.note ?? null,
+        updatedAt: now,
+      };
+      disasterCheckinsMap.set(k, record);
+      return structuredClone(record);
     },
   };
 

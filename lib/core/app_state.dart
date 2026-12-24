@@ -16,6 +16,7 @@ import 'package:sos_safe_family/data/models/ai_risk_assessment.dart';
 import 'package:sos_safe_family/data/models/call_session.dart';
 import 'package:sos_safe_family/data/models/chat_notification.dart';
 import 'package:sos_safe_family/data/models/direction_route.dart';
+import 'package:sos_safe_family/data/models/disaster_session.dart';
 import 'package:sos_safe_family/data/models/encrypted_sos_payload.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
@@ -30,6 +31,7 @@ import 'package:sos_safe_family/data/services/call_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/dead_man_switch_service.dart';
 import 'package:sos_safe_family/data/services/device_mdm_service.dart';
+import 'package:sos_safe_family/data/services/disaster_mode_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
 import 'package:sos_safe_family/data/services/emergency_medical_card_service.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
@@ -45,6 +47,7 @@ import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/native_security_service.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
+import 'package:sos_safe_family/data/services/offline_map_cache_service.dart';
 import 'package:sos_safe_family/data/services/offline_sms_service.dart';
 import 'package:sos_safe_family/data/services/pickup_ping_service.dart';
 import 'package:sos_safe_family/data/services/protection_health_service.dart';
@@ -348,6 +351,8 @@ class AppState extends ChangeNotifier {
     FallCrashService? fallCrashService,
     PickupPingService? pickupPingService,
     EmergencyMedicalCardService? emergencyMedicalCardService,
+    OfflineMapCacheService? offlineMapCacheService,
+    DisasterModeService? disasterModeService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -520,6 +525,27 @@ class AppState extends ChangeNotifier {
           cryptoService: _crypto,
         );
     _emergencyMedicalCardService.addListener(_onMedicalCardChanged);
+    _offlineMapCacheService =
+        offlineMapCacheService ?? OfflineMapCacheService();
+    _disasterModeService =
+        disasterModeService ??
+        DisasterModeService(
+          apiProvider: _tryGetApi,
+          cryptoService: _crypto,
+          wrapSessionKeyForPeers: _wrapRawKeyForAcceptedPeers,
+          unwrapSessionKeyForSender: ({
+            required String senderUid,
+            required Map<String, dynamic> recipientKeys,
+          }) async {
+            final keyBytes = await resolveSosSessionKey(
+              targetUid: senderUid,
+              recipientKeys: recipientKeys,
+              sessionKeyId: 'disaster_${myFamily?.id ?? ''}',
+            );
+            return SecretKey(keyBytes);
+          },
+        );
+    _disasterModeService.addListener(_onDisasterModeChanged);
     try {
       FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
     } catch (_) {}
@@ -576,6 +602,8 @@ class AppState extends ChangeNotifier {
   late final FallCrashService _fallCrashService;
   late final PickupPingService _pickupPingService;
   late final EmergencyMedicalCardService _emergencyMedicalCardService;
+  late final OfflineMapCacheService _offlineMapCacheService;
+  late final DisasterModeService _disasterModeService;
   AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
@@ -596,6 +624,10 @@ class AppState extends ChangeNotifier {
   PickupPingService get pickupPingService => _pickupPingService;
   EmergencyMedicalCardService get emergencyMedicalCardService =>
       _emergencyMedicalCardService;
+  OfflineMapCacheService get offlineMapCacheService => _offlineMapCacheService;
+  DisasterModeService get disasterModeService => _disasterModeService;
+  DisasterSession? get activeDisasterSession =>
+      _disasterModeService.activeSession;
   MedicalCard get medicalCard => _emergencyMedicalCardService.card;
   bool get isFallCrashCountdownActive => _fallCrashService.isCountdownActive;
   void Function(FallCrashDetectionEvent event)? onFallCrashCountdownRequested;
@@ -614,6 +646,10 @@ class AppState extends ChangeNotifier {
   }
 
   void _onMedicalCardChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  void _onDisasterModeChanged() {
     if (!_isDisposed) notifyListeners();
   }
 
@@ -2732,6 +2768,7 @@ class AppState extends ChangeNotifier {
           _refreshFamilyTasks(api, family.id),
           _refreshIncomingInvitations(api),
           _protectionHealthService.fetchFamilyProtectionHealth(family.id),
+          _disasterModeService.fetchStatus(family.id),
           if (family.iAmParent) _refreshOutgoingInvitations(api, family.id),
         ]);
         if (!family.iAmParent) _outgoingFamilyInvitations = const [];
@@ -8187,6 +8224,7 @@ class AppState extends ChangeNotifier {
     }
     _deviceMdm.resetSessionState();
     _protectionHealthService.clearSession();
+    _disasterModeService.clearSession();
     unawaited(_emergencyMedicalCardService.wipe());
     unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
@@ -8297,6 +8335,9 @@ class AppState extends ChangeNotifier {
     _fallCrashService.dispose();
     _emergencyMedicalCardService.removeListener(_onMedicalCardChanged);
     _emergencyMedicalCardService.dispose();
+    _disasterModeService.removeListener(_onDisasterModeChanged);
+    _disasterModeService.dispose();
+    _offlineMapCacheService.dispose();
     _lifecycleListener?.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();

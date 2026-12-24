@@ -71,6 +71,9 @@ class FakeBackendStore {
   final Map<String, Map<String, dynamic>> ghostByUid = {};
   final Map<String, Map<String, dynamic>> protectionHealthByUid = {};
   final Map<String, DateTime> protectionHealthLastAlertAtByUid = {};
+  final Map<String, Map<String, dynamic>> disasterSessionsByFamily = {};
+  final Map<String, Map<String, Map<String, dynamic>>>
+  disasterCheckinsByFamily = {};
   final Map<String, Map<String, dynamic>> safeZones = {};
   final Map<String, String> avatarByUid = {};
   bool enforceFamilyForSos = false;
@@ -433,6 +436,23 @@ class FakeBackendApiClient implements BackendApiClient {
         }
         if (segs.length == 4 && segs[3] == 'chat') {
           return {'chat': _ensureFamilyChat(f)};
+        }
+        if (segs.length == 4 && segs[3] == 'disaster') {
+          final session = store.disasterSessionsByFamily[segs[2]];
+          final checkins =
+              (store.disasterCheckinsByFamily[segs[2]]?.values ?? const [])
+                  .map((c) => Map<String, dynamic>.from(c))
+                  .toList();
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'activeSession': session == null
+                ? null
+                : Map<String, dynamic>.from(session),
+            'checkins': checkins,
+            'members': (f['members'] as List<Map<String, dynamic>>)
+                .map(_memberJson)
+                .toList(),
+          };
         }
         if (segs.length == 4 && segs[3] == 'protection-health') {
           final members = (f['members'] as List<Map<String, dynamic>>).map((m) {
@@ -876,6 +896,89 @@ class FakeBackendApiClient implements BackendApiClient {
       final familyId = segs[2];
       final family = _requireFamily(familyId);
       final members = family['members'] as List<Map<String, dynamic>>;
+      if (segs.length == 5 && segs[3] == 'disaster') {
+        final action = segs[4];
+        if (action == 'activate') {
+          _requireParent(family);
+          _rejectPlaintextDmsKeys(data);
+          final nowIso = store.nowProvider().toIso8601String();
+          final session = <String, dynamic>{
+            'id': 'dis_${familyId}_${store.nowProvider().millisecondsSinceEpoch}',
+            'familyId': familyId,
+            'createdByUid': actingUid,
+            'title': (data['title'] ?? 'Cảnh báo thiên tai').toString(),
+            'disasterType': (data['disasterType'] ?? 'storm').toString(),
+            'meetingPointName':
+                (data['meetingPointName'] ?? 'Điểm hẹn an toàn').toString(),
+            if (data['encryptedMeetingPoint'] != null)
+              'encryptedMeetingPoint': data['encryptedMeetingPoint'],
+            'recipientKeys':
+                data['recipientKeys'] ?? const <String, dynamic>{},
+            'status': 'active',
+            'createdAt': nowIso,
+          };
+          store.disasterSessionsByFamily[familyId] = session;
+          store.disasterCheckinsByFamily[familyId] =
+              <String, Map<String, dynamic>>{};
+          _addAlert(
+            familyId,
+            'disaster_activated',
+            session['title'].toString(),
+            'Điểm hẹn: ${session['meetingPointName']}',
+          );
+          return <String, dynamic>{'session': Map<String, dynamic>.from(session)};
+        }
+        if (action == 'resolve') {
+          _requireParent(family);
+          final existing = store.disasterSessionsByFamily[familyId];
+          if (existing != null) {
+            existing['status'] = 'resolved';
+            existing['resolvedAt'] = store.nowProvider().toIso8601String();
+          }
+          store.disasterSessionsByFamily.remove(familyId);
+          _addAlert(
+            familyId,
+            'disaster_resolved',
+            'Đã kết thúc chế độ thiên tai',
+            'Gia đình đã an toàn',
+          );
+          return <String, dynamic>{'ok': true};
+        }
+        if (action == 'checkin') {
+          _rejectPlaintextDmsKeys(data);
+          final active = store.disasterSessionsByFamily[familyId];
+          if (active == null || active['status'] != 'active') {
+            throw const NotFoundException(404, 'No active disaster session');
+          }
+          final status = (data['status'] ?? 'safe').toString();
+          final user = store.users[actingUid] ?? const <String, dynamic>{};
+          final checkin = <String, dynamic>{
+            'id': 'chk_${actingUid}_${active['id']}',
+            'sessionId': active['id'],
+            'userUid': actingUid,
+            'displayName': user['displayName'] ?? 'Thành viên',
+            'status': status,
+            if (data['encryptedLocation'] != null)
+              'encryptedLocation': data['encryptedLocation'],
+            'recipientKeys':
+                data['recipientKeys'] ?? const <String, dynamic>{},
+            if (data['note'] != null) 'note': data['note'],
+            'updatedAt': store.nowProvider().toIso8601String(),
+          };
+          store.disasterCheckinsByFamily.putIfAbsent(
+            familyId,
+            () => <String, Map<String, dynamic>>{},
+          )[actingUid] = checkin;
+          _addAlert(
+            familyId,
+            status == 'need_help' ? 'disaster_need_help' : 'disaster_safe',
+            status == 'need_help' ? 'Thành viên CẦN GIÚP!' : 'Thành viên báo Tôi ổn',
+            (data['note'] ?? '').toString(),
+            childUid: actingUid,
+          );
+          return <String, dynamic>{'checkin': Map<String, dynamic>.from(checkin)};
+        }
+      }
       if (segs.length == 4 && segs[3] == 'pickup-ping') {
         _rejectPlaintextDmsKeys({
           for (final k in data.keys)

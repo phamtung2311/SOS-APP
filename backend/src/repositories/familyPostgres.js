@@ -1403,6 +1403,200 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       );
       return rows.length;
     },
+
+    // --- Disaster Mode (R4.3) ---
+    async getDisasterOverview(familyId) {
+      const sessionRows = await db.query(
+        `SELECT * FROM family_disaster_sessions
+         WHERE family_id = $1 AND status = 'active'
+         ORDER BY activated_at DESC LIMIT 1`,
+        [familyId],
+      );
+      const mapSession = (r) => (r ? {
+        sessionId: r.session_id,
+        familyId: r.family_id,
+        activatedByUid: r.activated_by_uid,
+        title: r.title,
+        disasterType: r.disaster_type,
+        status: r.status,
+        meetingPointName: r.meeting_point_name ?? null,
+        encryptedMeetingPoint: r.encrypted_meeting_point ?? null,
+        recipientKeys: parseJson(r.recipient_keys_json, {}),
+        activatedAt: toIsoOrNull(r.activated_at),
+        resolvedAt: toIsoOrNull(r.resolved_at),
+        createdAt: toIsoOrNull(r.created_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      } : null);
+
+      const activeSession = sessionRows.length ? mapSession(sessionRows[0]) : null;
+      const memberRows = await listMembersRaw(db, familyId);
+      let checkins = [];
+
+      if (activeSession) {
+        const cRows = await db.query(
+          `SELECT dc.*, u.display_name
+           FROM family_disaster_checkins dc
+           INNER JOIN users u ON u.uid = dc.user_uid
+           WHERE dc.session_id = $1
+           ORDER BY dc.updated_at DESC`,
+          [activeSession.sessionId],
+        );
+        checkins = cRows.map((c) => ({
+          sessionId: c.session_id,
+          familyId: c.family_id,
+          userUid: c.user_uid,
+          displayName: c.display_name ?? 'Thành viên',
+          status: c.status,
+          encryptedLocation: c.encrypted_location ?? null,
+          recipientKeys: parseJson(c.recipient_keys_json, {}),
+          note: c.note ?? null,
+          updatedAt: toIsoOrNull(c.updated_at),
+        }));
+      }
+
+      const byUid = new Map(checkins.map((c) => [c.userUid, c]));
+      const members = memberRows.map((m) => {
+        const c = byUid.get(m.uid);
+        return {
+          uid: m.uid,
+          displayName: m.displayName,
+          familyRole: m.role,
+          status: c?.status ?? 'unknown',
+          encryptedLocation: c?.encryptedLocation ?? null,
+          recipientKeys: c?.recipientKeys ?? {},
+          note: c?.note ?? null,
+          updatedAt: c?.updatedAt ?? null,
+        };
+      });
+
+      return { activeSession, checkins, members };
+    },
+
+    async activateDisasterSession({
+      sessionId,
+      familyId,
+      activatedByUid,
+      title,
+      disasterType = 'general',
+      meetingPointName = null,
+      encryptedMeetingPoint = null,
+      recipientKeys = {},
+    }) {
+      return db.withTransaction(async (tx) => {
+        await tx.query(
+          `UPDATE family_disaster_sessions
+           SET status = 'resolved', resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)
+           WHERE family_id = $1 AND status = 'active'`,
+          [familyId],
+        );
+        const rows = await tx.query(
+          `INSERT INTO family_disaster_sessions
+             (session_id, family_id, activated_by_uid, title, disaster_type, status,
+              meeting_point_name, encrypted_meeting_point, recipient_keys_json)
+           VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8::jsonb)
+           RETURNING *`,
+          [
+            sessionId,
+            familyId,
+            activatedByUid,
+            title,
+            disasterType,
+            meetingPointName,
+            encryptedMeetingPoint,
+            JSON.stringify(recipientKeys ?? {}),
+          ],
+        );
+        const r = rows[0];
+        return {
+          sessionId: r.session_id,
+          familyId: r.family_id,
+          activatedByUid: r.activated_by_uid,
+          title: r.title,
+          disasterType: r.disaster_type,
+          status: r.status,
+          meetingPointName: r.meeting_point_name ?? null,
+          encryptedMeetingPoint: r.encrypted_meeting_point ?? null,
+          recipientKeys: parseJson(r.recipient_keys_json, {}),
+          activatedAt: toIsoOrNull(r.activated_at),
+          resolvedAt: toIsoOrNull(r.resolved_at),
+          createdAt: toIsoOrNull(r.created_at),
+          updatedAt: toIsoOrNull(r.updated_at),
+        };
+      });
+    },
+
+    async resolveDisasterSession(familyId) {
+      const rows = await db.query(
+        `UPDATE family_disaster_sessions
+         SET status = 'resolved', resolved_at = CURRENT_TIMESTAMP
+         WHERE family_id = $1 AND status = 'active'
+         RETURNING *`,
+        [familyId],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        sessionId: r.session_id,
+        familyId: r.family_id,
+        activatedByUid: r.activated_by_uid,
+        title: r.title,
+        disasterType: r.disaster_type,
+        status: r.status,
+        meetingPointName: r.meeting_point_name ?? null,
+        encryptedMeetingPoint: r.encrypted_meeting_point ?? null,
+        recipientKeys: parseJson(r.recipient_keys_json, {}),
+        activatedAt: toIsoOrNull(r.activated_at),
+        resolvedAt: toIsoOrNull(r.resolved_at),
+        createdAt: toIsoOrNull(r.created_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+    },
+
+    async upsertDisasterCheckin({
+      sessionId,
+      familyId,
+      userUid,
+      status,
+      encryptedLocation = null,
+      recipientKeys = {},
+      note = null,
+    }) {
+      const rows = await db.query(
+        `INSERT INTO family_disaster_checkins
+           (session_id, family_id, user_uid, status, encrypted_location, recipient_keys_json, note)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+         ON CONFLICT (session_id, user_uid) DO UPDATE SET
+           status = EXCLUDED.status,
+           encrypted_location = COALESCE(EXCLUDED.encrypted_location, family_disaster_checkins.encrypted_location),
+           recipient_keys_json = CASE
+             WHEN EXCLUDED.recipient_keys_json = '{}'::jsonb THEN family_disaster_checkins.recipient_keys_json
+             ELSE EXCLUDED.recipient_keys_json END,
+           note = COALESCE(EXCLUDED.note, family_disaster_checkins.note)
+         RETURNING *`,
+        [
+          sessionId,
+          familyId,
+          userUid,
+          status,
+          encryptedLocation,
+          JSON.stringify(recipientKeys ?? {}),
+          note,
+        ],
+      );
+      const u = await db.query('SELECT display_name FROM users WHERE uid = $1', [userUid]);
+      const c = rows[0];
+      return {
+        sessionId: c.session_id,
+        familyId: c.family_id,
+        userUid: c.user_uid,
+        displayName: u[0]?.display_name ?? 'Thành viên',
+        status: c.status,
+        encryptedLocation: c.encrypted_location ?? null,
+        recipientKeys: parseJson(c.recipient_keys_json, {}),
+        note: c.note ?? null,
+        updatedAt: toIsoOrNull(c.updated_at),
+      };
+    },
   };
 
   return repo;

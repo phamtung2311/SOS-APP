@@ -323,6 +323,10 @@ class FamilyAlert {
   bool get isProtectionHealthRecovered =>
       type == 'protection_health_recovered';
   bool get isPickupRequest => type == 'pickup_request';
+  bool get isDisasterActivated => type == 'disaster_activated';
+  bool get isDisasterSafe => type == 'disaster_safe';
+  bool get isDisasterNeedHelp => type == 'disaster_need_help';
+  bool get isDisasterResolved => type == 'disaster_resolved';
   bool get isMemberEvent =>
       isMemberJoined || isMemberRemoved || isMemberRoleChanged;
 
@@ -332,7 +336,8 @@ class FamilyAlert {
       isSignalLost ||
       isTaskOverdue ||
       isSos ||
-      isProtectionHealthDegraded;
+      isProtectionHealthDegraded ||
+      isDisasterNeedHelp;
 
   String get typeLabel => switch (type) {
     'safe_zone_exit' => 'Ra khỏi vùng an toàn',
@@ -353,6 +358,10 @@ class FamilyAlert {
     'protection_health_degraded' => 'Sức khỏe bảo vệ suy giảm',
     'protection_health_recovered' => 'Sức khỏe bảo vệ đã khôi phục',
     'pickup_request' => 'Yêu cầu đón con',
+    'disaster_activated' => 'Kích hoạt chế độ thiên tai',
+    'disaster_safe' => 'Thành viên báo tôi ổn',
+    'disaster_need_help' => 'Thành viên cần giúp đỡ',
+    'disaster_resolved' => 'Đã kết thúc chế độ thiên tai',
     _ => 'Thông báo gia đình',
   };
 

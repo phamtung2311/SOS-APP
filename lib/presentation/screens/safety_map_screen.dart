@@ -20,6 +20,7 @@ import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/data/services/trip_share_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/dead_man_switch_screen.dart';
+import 'package:sos_safe_family/presentation/screens/disaster_mode_screen.dart';
 import 'package:sos_safe_family/presentation/screens/fake_call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
@@ -1399,37 +1400,146 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
-          // Nút kín đáo "Đón con với" (màu trung tính, không gây chú ý như SOS đỏ).
+          // Nút kín đáo "Đón con với" + "Chế độ thiên tai" phía dưới trái
           if (appState.activeDirectionRoute == null &&
               _selectedMemberId == null)
             Positioned(
               left: 14,
               bottom: MediaQuery.sizeOf(context).height * 0.25 + 24,
-              child: Material(
-                color: Colors.white.withValues(alpha: 0.94),
-                elevation: 3,
-                borderRadius: BorderRadius.circular(999),
-                child: InkWell(
-                  key: const Key('pickup_ping_button'),
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => _showPickupPingSheet(context, appState),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.phone_in_talk_rounded,
-                          size: 18,
-                          color: AppColors.accentBlue,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Material(
+                    color: appState.activeDisasterSession?.isActive == true
+                        ? AppColors.dangerBg
+                        : Colors.white.withValues(alpha: 0.94),
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(999),
+                    child: InkWell(
+                      key: const Key('disaster_mode_button'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const DisasterModeScreen(),
+                          ),
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
                         ),
-                        SizedBox(width: 6),
-                        Text(
-                          'Đón con với',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.thunderstorm_rounded,
+                              size: 17,
+                              color:
+                                  appState.activeDisasterSession?.isActive ==
+                                      true
+                                  ? AppColors.danger
+                                  : AppColors.warningAmber,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Chế độ thiên tai',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color:
+                                    appState.activeDisasterSession?.isActive ==
+                                        true
+                                    ? AppColors.danger
+                                    : AppColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Material(
+                    color: Colors.white.withValues(alpha: 0.94),
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(999),
+                    child: InkWell(
+                      key: const Key('pickup_ping_button'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => _showPickupPingSheet(context, appState),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.phone_in_talk_rounded,
+                              size: 18,
+                              color: AppColors.accentBlue,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'Đón con với',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (appState.activeDisasterSession?.isActive == true)
+            Positioned(
+              top: 104,
+              left: 16,
+              right: 16,
+              child: Material(
+                key: const Key('active_disaster_banner'),
+                color: AppColors.dangerBg,
+                borderRadius: BorderRadius.circular(14),
+                elevation: 2,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DisasterModeScreen(),
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.thunderstorm_rounded,
+                          color: AppColors.danger,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Chế độ thiên tai đang bật: ${appState.activeDisasterSession!.meetingPointName} — Bấm báo Tôi ổn / Cần giúp',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.danger,
+                            ),
                           ),
                         ),
                       ],
