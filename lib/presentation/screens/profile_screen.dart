@@ -11,6 +11,7 @@ import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
 import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
+import 'package:sos_safe_family/presentation/screens/medical_card_screen.dart';
 import 'package:sos_safe_family/presentation/screens/offline_sms_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
 import 'package:sos_safe_family/presentation/screens/quick_trigger_settings_screen.dart';
@@ -1099,6 +1100,44 @@ class ProfileScreen extends StatelessWidget {
                       context,
                       MaterialPageRoute(
                         builder: (_) => const FallCrashSettingsScreen(),
+                      ),
+                    );
+                  },
+                ),
+                ListTile(
+                  key: const Key('profile_medical_card_tile'),
+                  leading: const AppIconBox(
+                    icon: Icons.medical_information_rounded,
+                    iconColor: AppColors.danger,
+                    backgroundColor: AppColors.dangerBg,
+                  ),
+                  title: const Text(
+                    'Thẻ y tế khẩn cấp',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Nhóm máu, dị ứng, bệnh nền • Gọi nhanh 112–115${state.medicalCard.showOnLockScreen ? ' • Hiện trên màn hình khóa' : ' • Tắt trên màn hình khóa'}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: StatusPill(
+                    label: state.medicalCard.bloodType.isNotEmpty
+                        ? state.medicalCard.bloodType
+                        : 'Cục bộ',
+                    foregroundColor: AppColors.danger,
+                    backgroundColor: AppColors.dangerBg,
+                    fontSize: 11,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const MedicalCardScreen(),
                       ),
                     );
                   },

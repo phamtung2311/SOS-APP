@@ -59,6 +59,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var offlineSmsHandler: OfflineSmsHandler? = null
     private var protectionHealthHandler: ProtectionHealthHandler? = null
     private var sensorStreamHandler: SensorStreamHandler? = null
+    private var medicalCardHandler: MedicalCardHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -73,6 +74,9 @@ class MainActivity : FlutterFragmentActivity() {
             attach(flutterEngine)
         }
         sensorStreamHandler = SensorStreamHandler(applicationContext).apply {
+            attach(flutterEngine)
+        }
+        medicalCardHandler = MedicalCardHandler(applicationContext).apply {
             attach(flutterEngine)
         }
 
@@ -432,6 +436,8 @@ class MainActivity : FlutterFragmentActivity() {
         protectionHealthHandler = null
         sensorStreamHandler?.detach()
         sensorStreamHandler = null
+        medicalCardHandler?.detach()
+        medicalCardHandler = null
         if (::encryptedDbHelper.isInitialized) {
             encryptedDbHelper.close()
         }

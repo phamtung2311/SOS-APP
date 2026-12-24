@@ -75,6 +75,14 @@
             android:turnScreenOn="true"
             android:theme="@style/NormalTheme" />
 
+        <activity
+            android:name=".MedicalCardLockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/NormalTheme" />
+
         <receiver
             android:name=".SosAppWidgetProvider"
             android:exported="true"
@@ -132,6 +140,10 @@
         <intent>
             <action android:name="android.intent.action.SENDTO"/>
             <data android:scheme="smsto"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL"/>
+            <data android:scheme="tel"/>
         </intent>
     </queries>
 </manifest>

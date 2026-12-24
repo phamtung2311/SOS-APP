@@ -20,6 +20,7 @@ import 'package:sos_safe_family/data/models/encrypted_sos_payload.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
+import 'package:sos_safe_family/data/models/medical_card.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/data/services/ai_risk_analysis_service.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
@@ -30,6 +31,7 @@ import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/dead_man_switch_service.dart';
 import 'package:sos_safe_family/data/services/device_mdm_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
+import 'package:sos_safe_family/data/services/emergency_medical_card_service.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
 import 'package:sos_safe_family/data/services/external_sos_trigger_service.dart';
 import 'package:sos_safe_family/data/services/fall_crash_detector.dart';
@@ -345,6 +347,7 @@ class AppState extends ChangeNotifier {
     ProtectionHealthService? protectionHealthService,
     FallCrashService? fallCrashService,
     PickupPingService? pickupPingService,
+    EmergencyMedicalCardService? emergencyMedicalCardService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -510,6 +513,13 @@ class AppState extends ChangeNotifier {
           cryptoService: _crypto,
           wrapKeyForParents: _wrapRawKeyForParents,
         );
+    _emergencyMedicalCardService =
+        emergencyMedicalCardService ??
+        EmergencyMedicalCardService(
+          secureStorage: _storage,
+          cryptoService: _crypto,
+        );
+    _emergencyMedicalCardService.addListener(_onMedicalCardChanged);
     try {
       FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
     } catch (_) {}
@@ -535,6 +545,7 @@ class AppState extends ChangeNotifier {
     unawaited(_offlineSmsService.initialize());
     unawaited(_protectionHealthService.checkHealth());
     unawaited(_fallCrashService.initialize());
+    unawaited(_emergencyMedicalCardService.initialize());
     try {
       _lifecycleListener = AppLifecycleListener(
         onResume: () {
@@ -564,6 +575,7 @@ class AppState extends ChangeNotifier {
   late final ProtectionHealthService _protectionHealthService;
   late final FallCrashService _fallCrashService;
   late final PickupPingService _pickupPingService;
+  late final EmergencyMedicalCardService _emergencyMedicalCardService;
   AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
@@ -582,6 +594,9 @@ class AppState extends ChangeNotifier {
       _protectionHealthService;
   FallCrashService get fallCrashService => _fallCrashService;
   PickupPingService get pickupPingService => _pickupPingService;
+  EmergencyMedicalCardService get emergencyMedicalCardService =>
+      _emergencyMedicalCardService;
+  MedicalCard get medicalCard => _emergencyMedicalCardService.card;
   bool get isFallCrashCountdownActive => _fallCrashService.isCountdownActive;
   void Function(FallCrashDetectionEvent event)? onFallCrashCountdownRequested;
   ProtectionHealthSnapshot? get protectionHealthSnapshot =>
@@ -597,6 +612,16 @@ class AppState extends ChangeNotifier {
   void _onFallCrashChanged() {
     if (!_isDisposed) notifyListeners();
   }
+
+  void _onMedicalCardChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  Future<void> saveMedicalCard(MedicalCard card) =>
+      _emergencyMedicalCardService.saveCard(card);
+
+  Future<void> setMedicalCardLockScreenEnabled(bool enabled) =>
+      _emergencyMedicalCardService.setShowOnLockScreen(enabled);
 
   void _handleFallCrashCountdownStarted(FallCrashDetectionEvent event) {
     if (_isDisposed) return;
@@ -8162,6 +8187,7 @@ class AppState extends ChangeNotifier {
     }
     _deviceMdm.resetSessionState();
     _protectionHealthService.clearSession();
+    unawaited(_emergencyMedicalCardService.wipe());
     unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
     _clearCurrentUserInvitationState();
@@ -8269,6 +8295,8 @@ class AppState extends ChangeNotifier {
     _protectionHealthService.dispose();
     _fallCrashService.removeListener(_onFallCrashChanged);
     _fallCrashService.dispose();
+    _emergencyMedicalCardService.removeListener(_onMedicalCardChanged);
+    _emergencyMedicalCardService.dispose();
     _lifecycleListener?.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();
