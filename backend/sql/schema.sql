@@ -536,7 +536,11 @@ CREATE TABLE IF NOT EXISTS sos_events (
   status VARCHAR(32) NOT NULL DEFAULT 'active'
     CHECK (status IN ('active', 'acknowledged', 'resolved', 'cancelled', 'false_alarm')),
   trigger_source TEXT NOT NULL DEFAULT 'manual'
-    CHECK (trigger_source IN ('manual', 'duress_pin', 'dead_man_switch', 'shake', 'power_button')),
+    CHECK (trigger_source IN (
+      'manual', 'duress_pin', 'dead_man_switch', 'shake', 'power_button',
+      'widget', 'quick_tile', 'wearable', 'bluetooth_button',
+      'fall_detection', 'crash_detection'
+    )),
   encrypted_event TEXT NOT NULL,
   encrypted_location TEXT NOT NULL,
   encrypted_audio TEXT NULL,

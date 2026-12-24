@@ -1091,6 +1091,29 @@ class FakeBackendApiClient implements BackendApiClient {
           code: 'FAMILY_REQUIRED',
         );
       }
+      const validTriggerSources = <String>{
+        'manual',
+        'duress_pin',
+        'dead_man_switch',
+        'shake',
+        'power_button',
+        'widget',
+        'quick_tile',
+        'wearable',
+        'bluetooth_button',
+        'fall_detection',
+        'crash_detection',
+      };
+      final triggerSource = data['triggerSource']?.toString().trim();
+      if (triggerSource != null &&
+          triggerSource.isNotEmpty &&
+          !validTriggerSources.contains(triggerSource)) {
+        throw BackendApiException(
+          400,
+          'Invalid triggerSource: $triggerSource',
+          code: 'INVALID_TRIGGER_SOURCE',
+        );
+      }
       final nonce = data['nonce']?.toString();
       if (nonce != null &&
           nonce.isNotEmpty &&

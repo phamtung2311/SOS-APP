@@ -17,7 +17,17 @@ import {
   verifyEvidenceChain,
 } from '../services/evidenceLedgerService.js';
 
-const VALID_TRIGGER_SOURCES = new Set(['manual', 'duress_pin', 'dead_man_switch']);
+const VALID_TRIGGER_SOURCES = new Set([
+  'manual',
+  'duress_pin',
+  'dead_man_switch',
+  'widget',
+  'quick_tile',
+  'wearable',
+  'bluetooth_button',
+  'fall_detection',
+  'crash_detection',
+]);
 
 function normalizeTriggerSource(raw, fallback = 'manual') {
   if (raw === undefined || raw === null || raw === '') return fallback;
@@ -300,7 +310,7 @@ export function createSosEventsRouter({
           httpError(
             400,
             'BAD_REQUEST',
-            'triggerSource must be manual, duress_pin, or dead_man_switch',
+            `triggerSource must be one of: ${[...VALID_TRIGGER_SOURCES].join(', ')}`,
           ),
         );
       }
@@ -572,7 +582,7 @@ export function createSosEventsRouter({
           httpError(
             400,
             'BAD_REQUEST',
-            'triggerSource must be manual, duress_pin, or dead_man_switch',
+            `triggerSource must be one of: ${[...VALID_TRIGGER_SOURCES].join(', ')}`,
           ),
         );
       }

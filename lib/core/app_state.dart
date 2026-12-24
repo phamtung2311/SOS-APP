@@ -31,6 +31,7 @@ import 'package:sos_safe_family/data/services/dead_man_switch_service.dart';
 import 'package:sos_safe_family/data/services/device_mdm_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
+import 'package:sos_safe_family/data/services/external_sos_trigger_service.dart';
 import 'package:sos_safe_family/data/services/key_backup_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/data/services/journey_share_link_service.dart';
@@ -334,6 +335,7 @@ class AppState extends ChangeNotifier {
     NativeSecurityService? nativeSecurityService,
     DeviceMdmService? deviceMdmService,
     LocationForegroundTaskService? foregroundTaskService,
+    ExternalSosTriggerService? externalSosTriggerService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -443,6 +445,9 @@ class AppState extends ChangeNotifier {
     );
     _duressPinService.onDispatchDeadManFakeCancel =
         _deadManSwitchService.dispatchDuressFakeCancelToBackend;
+    _externalSosTriggerService =
+        externalSosTriggerService ?? ExternalSosTriggerService();
+    _externalSosTriggerService.onTrigger = _handleExternalSosTrigger;
     try {
       FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
     } catch (_) {}
@@ -464,6 +469,7 @@ class AppState extends ChangeNotifier {
         CallService(apiClient: apiClient, realtimeService: realtimeService);
     _geofences = GeofenceService.seedGeofences();
     _initAuthListener();
+    unawaited(_externalSosTriggerService.initialize());
     // Nạp biệt danh & cài đặt khóa nhạy cảm từ local storage (không chặn UI khởi động).
     unawaited(loadSensitiveDataLockSetting());
     loadMemberNicknames();
@@ -479,6 +485,7 @@ class AppState extends ChangeNotifier {
   late final DeviceMdmService _deviceMdm;
   late final DuressPinService _duressPinService;
   late final DeadManSwitchService _deadManSwitchService;
+  late final ExternalSosTriggerService _externalSosTriggerService;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
   late final LocationShareService _locationShareService;
@@ -489,6 +496,8 @@ class AppState extends ChangeNotifier {
   DeviceMdmService get deviceMdmService => _deviceMdm;
   DuressPinService get duressPinService => _duressPinService;
   DeadManSwitchService get deadManSwitchService => _deadManSwitchService;
+  ExternalSosTriggerService get externalSosTriggerService =>
+      _externalSosTriggerService;
   SosAudioService get sosAudioService => _sosAudioService;
 
   String? _forcedSecurityNotice;
@@ -807,6 +816,7 @@ class AppState extends ChangeNotifier {
         unawaited(realtime.connect());
       }
       unawaited(_deadManSwitchService.syncActiveTimer());
+    unawaited(_externalSosTriggerService.consumePendingTriggers());
       if (!_hasSyncedCircleMembers) {
         await _auth.syncCurrentProfileToBackend();
         await refreshSocialAndCircle();
@@ -1054,6 +1064,7 @@ class AppState extends ChangeNotifier {
     );
 
     unawaited(_deadManSwitchService.syncActiveTimer());
+    unawaited(_externalSosTriggerService.consumePendingTriggers());
 
     if (_tryGetApi() != null) {
       unawaited(refreshFamilyData());
@@ -1082,6 +1093,7 @@ class AppState extends ChangeNotifier {
         unawaited(syncCircleJourneys());
         unawaited(_deviceMdm.syncAndExecutePendingCommands());
         unawaited(_deadManSwitchService.syncActiveTimer());
+    unawaited(_externalSosTriggerService.consumePendingTriggers());
         unawaited(refreshSosEventsFromServer());
       });
       _deviceCommandSub = realtime.events('device:command').listen((data) {
@@ -5915,14 +5927,76 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  Future<void> _handleExternalSosTrigger(ExternalSosTriggerEvent event) async {
+    if (_isDisposed) return;
+    final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+    addAuditLog(
+      '$hhmm - Nhận kích hoạt SOS nhanh (${ExternalSosTriggerSource.label(event.source)})',
+    );
+    try {
+      await triggerSosFromExternal(event.source);
+    } catch (e) {
+      debugPrint(
+        '[AppState] External SOS trigger (${event.source}) failed: $e',
+      );
+    }
+  }
+
+  /// Kích hoạt SOS từ bề mặt ngoài app (widget, Quick Settings tile, wearable, Bluetooth button).
+  Future<SosEvent> triggerSosFromExternal(String triggerSource) {
+    if (!ExternalSosTriggerService.isValidExternalSource(triggerSource)) {
+      throw ArgumentError.value(
+        triggerSource,
+        'triggerSource',
+        'Nguồn kích hoạt SOS ngoài không hợp lệ',
+      );
+    }
+    return triggerSos(triggerSource: triggerSource);
+  }
+
+  /// Kích hoạt SOS tự động lấy tọa độ & tên người gửi hiện tại.
+  Future<SosEvent> triggerSos({
+    String triggerSource = 'manual',
+    double? lat,
+    double? lng,
+  }) async {
+    double effectiveLat =
+        lat ?? _currentLocation?.latitude ?? _lastPosition?.latitude ?? 0.0;
+    double effectiveLng =
+        lng ?? _currentLocation?.longitude ?? _lastPosition?.longitude ?? 0.0;
+    if (lat == null &&
+        lng == null &&
+        _currentLocation == null &&
+        _lastPosition == null) {
+      try {
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null) {
+          effectiveLat = lastKnown.latitude;
+          effectiveLng = lastKnown.longitude;
+        }
+      } catch (_) {}
+    }
+    final senderName = _userProfile?.displayName.trim().isNotEmpty == true
+        ? _userProfile!.displayName.trim()
+        : 'Thành viên';
+    return activateSos(
+      lat: effectiveLat,
+      lng: effectiveLng,
+      isMocked: _isMockGps,
+      senderName: senderName,
+      triggerSource: triggerSource,
+    );
+  }
+
   /// Kích hoạt sự kiện SOS khẩn cấp.
   ///
-  /// Đóng gói payload, mã hóa AES-256-GCM và đẩy lên Firestore `sos_events/{sosId}`.
+  /// Đóng gói payload, mã hóa AES-256-GCM và đẩy lên Backend `sos_events/{sosId}`.
   Future<SosEvent> activateSos({
     required double lat,
     required double lng,
     required bool isMocked,
     required String senderName,
+    String triggerSource = 'manual',
   }) async {
     await refreshBatteryLevel().timeout(
       const Duration(milliseconds: 400),
@@ -6024,7 +6098,7 @@ class AppState extends ChangeNotifier {
               sosId: event.sosId,
               encryptedEvent: encrypted.encryptedEvent,
               encryptedLocation: encrypted.encryptedLocation,
-              triggerSource: 'manual',
+              triggerSource: triggerSource,
               senderUidOverride: _currentUserUid ?? 'me',
             );
         await api.post('/api/sos-events', <String, dynamic>{
@@ -6035,7 +6109,7 @@ class AppState extends ChangeNotifier {
           'senderEmail': _currentUserEmail ?? _userProfile?.email ?? '',
           'senderName': senderName,
           'familyId': ?myFamily?.id,
-          'triggerSource': 'manual',
+          'triggerSource': triggerSource,
           'status': 'active',
           'nonce': encrypted.nonceBase64,
           'sessionKeyId': circleRoomId,
@@ -7968,6 +8042,7 @@ class AppState extends ChangeNotifier {
       FlutterForegroundTask.removeTaskDataCallback(_onForegroundTaskData);
     } catch (_) {}
     _deadManSwitchService.dispose();
+    _externalSosTriggerService.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();
     unawaited(_sosAudioService.dispose());

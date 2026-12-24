@@ -9,6 +9,7 @@ import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
+import 'package:sos_safe_family/presentation/screens/quick_trigger_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
 import 'package:sos_safe_family/presentation/widgets/key_recovery_dialog.dart';
@@ -930,6 +931,40 @@ class ProfileScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const SecurityScreen()),
+                    );
+                  },
+                ),
+                ListTile(
+                  key: const Key('profile_quick_trigger_tile'),
+                  leading: const AppIconBox(
+                    icon: Icons.bolt_rounded,
+                    iconColor: AppColors.danger,
+                    backgroundColor: AppColors.dangerBg,
+                  ),
+                  title: const Text(
+                    'SOS không cần mở app',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Widget, Ô Cài đặt nhanh, Đồng hồ & Nút Bluetooth',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.iconInactive,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const QuickTriggerSettingsScreen(),
+                      ),
                     );
                   },
                 ),

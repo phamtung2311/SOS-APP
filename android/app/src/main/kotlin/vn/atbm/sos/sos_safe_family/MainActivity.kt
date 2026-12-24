@@ -55,10 +55,14 @@ class MainActivity : FlutterFragmentActivity() {
     private var playbackFile: File? = null
     private var audioChannel: MethodChannel? = null
     private lateinit var encryptedDbHelper: EncryptedLocalDatabaseHelper
+    private var sosTriggerBridge: SosTriggerBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         encryptedDbHelper = EncryptedLocalDatabaseHelper(applicationContext)
+        sosTriggerBridge = SosTriggerBridge(applicationContext).apply {
+            attach(flutterEngine)
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, securityChannelName)
             .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
@@ -397,6 +401,8 @@ class MainActivity : FlutterFragmentActivity() {
         stopSosAudio()
         audioChannel?.setMethodCallHandler(null)
         audioChannel = null
+        sosTriggerBridge?.detach()
+        sosTriggerBridge = null
         if (::encryptedDbHelper.isInitialized) {
             encryptedDbHelper.close()
         }
