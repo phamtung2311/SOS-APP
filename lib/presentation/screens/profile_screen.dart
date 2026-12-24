@@ -9,6 +9,7 @@ import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
+import 'package:sos_safe_family/presentation/screens/offline_sms_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/quick_trigger_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
@@ -964,6 +965,42 @@ class ProfileScreen extends StatelessWidget {
                       context,
                       MaterialPageRoute(
                         builder: (_) => const QuickTriggerSettingsScreen(),
+                      ),
+                    );
+                  },
+                ),
+                ListTile(
+                  key: const Key('profile_offline_sms_tile'),
+                  leading: const AppIconBox(
+                    icon: Icons.sms_failed_rounded,
+                    iconColor: AppColors.warningAmber,
+                    backgroundColor: AppColors.warningBg,
+                  ),
+                  title: const Text(
+                    'SMS dự phòng khi mất mạng',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    state.offlineSmsService.isEnabled
+                        ? 'Đang bật • Gửi tọa độ & % pin qua SMS'
+                        : 'Đang tắt mặc định • Chọn người nhận dự phòng',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.iconInactive,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const OfflineSmsSettingsScreen(),
                       ),
                     );
                   },

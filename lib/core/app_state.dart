@@ -41,6 +41,7 @@ import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/native_security_service.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
+import 'package:sos_safe_family/data/services/offline_sms_service.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/data/services/push_service.dart';
 import 'package:sos_safe_family/data/services/realtime_socket_service.dart';
@@ -336,6 +337,7 @@ class AppState extends ChangeNotifier {
     DeviceMdmService? deviceMdmService,
     LocationForegroundTaskService? foregroundTaskService,
     ExternalSosTriggerService? externalSosTriggerService,
+    OfflineSmsService? offlineSmsService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -421,6 +423,9 @@ class AppState extends ChangeNotifier {
       onRecordCovertAudio: _recordCovertDuressAudio,
       onResolveCovertSos: _resolveCovertDuressSos,
     );
+    _offlineSmsService =
+        offlineSmsService ??
+        OfflineSmsService(secureStorage: _storage, cryptoService: _crypto);
     _deadManSwitchService = DeadManSwitchService(
       apiProvider: _tryGetApi,
       biometricService: _biometric,
@@ -440,8 +445,25 @@ class AppState extends ChangeNotifier {
       onLocalExpiryFallback: (timer) =>
           _deadManSwitchService.handleServerBackedExpiry(timer),
       onRefreshSosEvents: refreshSosEventsFromServer,
-      isOfflineSmsEnabled: () => false,
-      onOfflineSmsFallback: null,
+      isOfflineSmsEnabled: () => _offlineSmsService.isEnabled,
+      onOfflineSmsFallback: (DeadManTimerState timer) async {
+        if (!_offlineSmsService.isEnabled) return;
+        final pos = _currentLocation;
+        final result = await _offlineSmsService.sendOfflineSos(
+          sosId: 'dms_offline_${timer.id}',
+          senderName: _userProfile?.displayName ?? 'Thành viên',
+          lat: pos?.latitude ?? _lastPosition?.latitude,
+          lng: pos?.longitude ?? _lastPosition?.longitude,
+          timestamp: DateTime.now(),
+          batteryPercent: _batteryLevel,
+        );
+        if (result.ok) {
+          final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+          addAuditLog(
+            '$hhmm - [SMS DỰ PHÒNG] Dead Man Switch ngoại tuyến đã chuyển SMS (${result.mode})',
+          );
+        }
+      },
     );
     _duressPinService.onDispatchDeadManFakeCancel =
         _deadManSwitchService.dispatchDuressFakeCancelToBackend;
@@ -470,6 +492,7 @@ class AppState extends ChangeNotifier {
     _geofences = GeofenceService.seedGeofences();
     _initAuthListener();
     unawaited(_externalSosTriggerService.initialize());
+    unawaited(_offlineSmsService.initialize());
     // Nạp biệt danh & cài đặt khóa nhạy cảm từ local storage (không chặn UI khởi động).
     unawaited(loadSensitiveDataLockSetting());
     loadMemberNicknames();
@@ -486,6 +509,7 @@ class AppState extends ChangeNotifier {
   late final DuressPinService _duressPinService;
   late final DeadManSwitchService _deadManSwitchService;
   late final ExternalSosTriggerService _externalSosTriggerService;
+  late final OfflineSmsService _offlineSmsService;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
   late final LocationShareService _locationShareService;
@@ -498,6 +522,7 @@ class AppState extends ChangeNotifier {
   DeadManSwitchService get deadManSwitchService => _deadManSwitchService;
   ExternalSosTriggerService get externalSosTriggerService =>
       _externalSosTriggerService;
+  OfflineSmsService get offlineSmsService => _offlineSmsService;
   SosAudioService get sosAudioService => _sosAudioService;
 
   String? _forcedSecurityNotice;
@@ -6135,8 +6160,37 @@ class AppState extends ChangeNotifier {
         }
         _sosError = 'Lỗi gửi máy chủ: $e';
         addAuditLog('$hhmm - LỖI GỬI SOS LÊN MÁY CHỦ: $e');
+        if (e is! BackendApiException && _offlineSmsService.isEnabled) {
+          final smsRes = await _offlineSmsService.sendOfflineSos(
+            sosId: event.sosId,
+            senderName: senderName,
+            lat: lat,
+            lng: lng,
+            timestamp: event.timestamp,
+            batteryPercent: _batteryLevel,
+          );
+          if (smsRes.ok) {
+            addAuditLog(
+              '$hhmm - [SMS DỰ PHÒNG] Mất mạng: đã chuyển sang SMS (${smsRes.mode}) tới ${smsRes.sentCount} liên hệ',
+            );
+          }
+        }
         notifyListeners();
         rethrow;
+      }
+    } else if (_offlineSmsService.isEnabled) {
+      final smsRes = await _offlineSmsService.sendOfflineSos(
+        sosId: event.sosId,
+        senderName: senderName,
+        lat: lat,
+        lng: lng,
+        timestamp: event.timestamp,
+        batteryPercent: _batteryLevel,
+      );
+      if (smsRes.ok) {
+        addAuditLog(
+          '$hhmm - [SMS DỰ PHÒNG] Không có kết nối máy chủ: đã chuyển sang SMS (${smsRes.mode})',
+        );
       }
     }
 
@@ -8043,6 +8097,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
     _deadManSwitchService.dispose();
     _externalSosTriggerService.dispose();
+    _offlineSmsService.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();
     unawaited(_sosAudioService.dispose());

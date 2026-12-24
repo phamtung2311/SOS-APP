@@ -56,11 +56,15 @@ class MainActivity : FlutterFragmentActivity() {
     private var audioChannel: MethodChannel? = null
     private lateinit var encryptedDbHelper: EncryptedLocalDatabaseHelper
     private var sosTriggerBridge: SosTriggerBridge? = null
+    private var offlineSmsHandler: OfflineSmsHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         encryptedDbHelper = EncryptedLocalDatabaseHelper(applicationContext)
         sosTriggerBridge = SosTriggerBridge(applicationContext).apply {
+            attach(flutterEngine)
+        }
+        offlineSmsHandler = OfflineSmsHandler(this).apply {
             attach(flutterEngine)
         }
 
@@ -395,6 +399,17 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (offlineSmsHandler?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun onDestroy() {
         stopDialTone()
         cleanupRecorder(deleteTemp = true)
@@ -403,6 +418,8 @@ class MainActivity : FlutterFragmentActivity() {
         audioChannel = null
         sosTriggerBridge?.detach()
         sosTriggerBridge = null
+        offlineSmsHandler?.detach()
+        offlineSmsHandler = null
         if (::encryptedDbHelper.isInitialized) {
             encryptedDbHelper.close()
         }
