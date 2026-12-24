@@ -23,6 +23,7 @@ import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
 import 'package:sos_safe_family/data/models/medical_card.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
+import 'package:sos_safe_family/data/models/trust_circle.dart';
 import 'package:sos_safe_family/data/services/ai_risk_analysis_service.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/backend_api_client.dart';
@@ -61,6 +62,7 @@ import 'package:sos_safe_family/data/services/sos_evidence_service.dart';
 import 'package:sos_safe_family/data/services/sos_service.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
 import 'package:sos_safe_family/data/services/trip_share_service.dart';
+import 'package:sos_safe_family/data/services/trust_circle_service.dart';
 import 'package:uuid/uuid.dart';
 
 /// Trạng thái ủy quyền chia sẻ vị trí & kết nối 2 chiều giữa hai người dùng.
@@ -353,6 +355,7 @@ class AppState extends ChangeNotifier {
     EmergencyMedicalCardService? emergencyMedicalCardService,
     OfflineMapCacheService? offlineMapCacheService,
     DisasterModeService? disasterModeService,
+    TrustCircleService? trustCircleService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -456,12 +459,24 @@ class AppState extends ChangeNotifier {
           ),
         );
     _protectionHealthService.addListener(_onProtectionHealthChanged);
+    _trustCircleService =
+        trustCircleService ??
+        TrustCircleService(
+          apiProvider: _tryGetApi,
+          secureStorage: _storage,
+          cryptoService: _crypto,
+          currentUidProvider: () => _currentUserUid,
+          currentPublicKeyProvider: () => _userProfile?.publicKeyB64,
+        );
+    _trustCircleService.addListener(_onTrustCircleChanged);
     _deadManSwitchService = DeadManSwitchService(
       apiProvider: _tryGetApi,
       biometricService: _biometric,
       duressPinService: _duressPinService,
       cryptoService: _crypto,
       wrapSessionKeyForPeers: _wrapRawKeyForAcceptedPeers,
+      wrapTrustCircleKeysForPeers: (rawKey) =>
+          _trustCircleService.wrapSosKeyForTrustCircle(rawKey),
       locationProvider: () async {
         final loc = _currentLocation;
         return loc == null ? null : (loc.latitude, loc.longitude);
@@ -605,6 +620,7 @@ class AppState extends ChangeNotifier {
   late final EmergencyMedicalCardService _emergencyMedicalCardService;
   late final OfflineMapCacheService _offlineMapCacheService;
   late final DisasterModeService _disasterModeService;
+  late final TrustCircleService _trustCircleService;
   AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
@@ -627,6 +643,39 @@ class AppState extends ChangeNotifier {
       _emergencyMedicalCardService;
   OfflineMapCacheService get offlineMapCacheService => _offlineMapCacheService;
   DisasterModeService get disasterModeService => _disasterModeService;
+  TrustCircleService get trustCircleService => _trustCircleService;
+  List<TrustCircleContact> get ownedTrustContacts =>
+      _trustCircleService.ownedContacts;
+  List<TrustCircleContact> get incomingTrustContacts =>
+      _trustCircleService.incomingContacts;
+  List<TrustCircleSosGrant> get activeTrustSosGrants =>
+      _trustCircleService.activeGrants;
+
+  Future<void> refreshTrustCircle() => _trustCircleService.refreshAll();
+
+  Future<String?> inviteTrustContact({
+    String? trustedEmail,
+    String? trustedUid,
+    required String contactName,
+    String relationshipLabel = 'Hàng xóm',
+    int defaultTtlMinutes = 120,
+  }) => _trustCircleService.inviteContact(
+    trustedEmail: trustedEmail,
+    trustedUid: trustedUid,
+    contactName: contactName,
+    relationshipLabel: relationshipLabel,
+    defaultTtlMinutes: defaultTtlMinutes,
+  );
+
+  Future<String?> respondTrustContact(String contactId, String action) =>
+      _trustCircleService.respondContact(contactId, action);
+
+  Future<String?> revokeTrustContact(String contactId) =>
+      _trustCircleService.revokeContact(contactId);
+
+  void _onTrustCircleChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
   DisasterSession? get activeDisasterSession =>
       _disasterModeService.activeSession;
   MedicalCard get medicalCard => _emergencyMedicalCardService.card;
@@ -1272,6 +1321,7 @@ class AppState extends ChangeNotifier {
       unawaited(refreshFamilyData());
       unawaited(refreshSocialAndCircle());
       unawaited(syncCircleJourneys());
+      unawaited(_trustCircleService.refreshAll());
     }
 
     _initGuardianRealtimeListeners(realtime);
@@ -2816,6 +2866,7 @@ class AppState extends ChangeNotifier {
           if (family.iAmParent) _refreshOutgoingInvitations(api, family.id),
         ]);
         unawaited(_disasterModeService.fetchStatus(family.id));
+        unawaited(_trustCircleService.refreshAll());
         if (!family.iAmParent) _outgoingFamilyInvitations = const [];
       } else {
         _familyAlerts = const [];
@@ -6530,6 +6581,8 @@ class AppState extends ChangeNotifier {
     final api = _tryGetApi();
     if (api != null) {
       try {
+        final trustCircleKeys = await _trustCircleService
+            .wrapSosKeyForTrustCircle(key);
         final initialEvidence = await _sosEvidenceService
             .buildInitialSosCreatedEvidence(
               sosId: event.sosId,
@@ -6551,6 +6604,7 @@ class AppState extends ChangeNotifier {
           'nonce': encrypted.nonceBase64,
           'sessionKeyId': circleRoomId,
           'recipientKeys': ?recipientKeys,
+          if (trustCircleKeys.isNotEmpty) 'trustCircleKeys': trustCircleKeys,
           if (initialEvidence != null)
             'initialEvidence': initialEvidence.toJson(),
         });
@@ -8459,6 +8513,7 @@ class AppState extends ChangeNotifier {
     _deviceMdm.resetSessionState();
     _protectionHealthService.clearSession();
     _disasterModeService.clearSession();
+    _trustCircleService.clearSession();
     unawaited(_emergencyMedicalCardService.wipe());
     unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
@@ -8573,6 +8628,8 @@ class AppState extends ChangeNotifier {
     _emergencyMedicalCardService.dispose();
     _disasterModeService.removeListener(_onDisasterModeChanged);
     _disasterModeService.dispose();
+    _trustCircleService.removeListener(_onTrustCircleChanged);
+    _trustCircleService.dispose();
     _offlineMapCacheService.dispose();
     _lifecycleListener?.dispose();
     _biometric.removeListener(_onBiometricStateChanged);

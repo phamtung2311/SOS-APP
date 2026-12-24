@@ -115,6 +115,10 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
         body.recipientKeys && typeof body.recipientKeys === 'object' && !Array.isArray(body.recipientKeys)
           ? body.recipientKeys
           : {};
+      const trustCircleKeys =
+        body.trustCircleKeys && typeof body.trustCircleKeys === 'object' && !Array.isArray(body.trustCircleKeys)
+          ? body.trustCircleKeys
+          : {};
 
       const familyId = await repos.families.resolveFamilyId(
         req.uid, body.familyId ? String(body.familyId).trim() : null,
@@ -141,6 +145,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
             ? rawNote.trim()
             : null,
         recipientKeys,
+        trustCircleKeys,
       });
 
       res.status(201).json({ timer });
@@ -169,6 +174,10 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
         recipientKeys:
           body.recipientKeys && typeof body.recipientKeys === 'object' && !Array.isArray(body.recipientKeys)
             ? body.recipientKeys
+            : undefined,
+        trustCircleKeys:
+          body.trustCircleKeys && typeof body.trustCircleKeys === 'object' && !Array.isArray(body.trustCircleKeys)
+            ? body.trustCircleKeys
             : undefined,
       });
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Dead man switch timer not found'));
@@ -249,6 +258,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
           overrideEncryptedNote: body.encryptedNote,
           overrideEncryptedEvent: body.encryptedEvent,
           overrideRecipientKeys: body.recipientKeys,
+          overrideTrustCircleKeys: body.trustCircleKeys,
           ipAddress: req.ip ?? null,
         });
       }

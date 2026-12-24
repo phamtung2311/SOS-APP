@@ -23,6 +23,7 @@ export function createDeadManWatchdogService({
     overrideEncryptedNote = undefined,
     overrideEncryptedEvent = undefined,
     overrideRecipientKeys = undefined,
+    overrideTrustCircleKeys = undefined,
     ipAddress = null,
   }) {
     if (!timer || !repos?.deadManSwitches || !repos?.sosEvents) return null;
@@ -127,6 +128,40 @@ export function createDeadManWatchdogService({
       }).catch(() => null);
     }
     realtime?.emitToUsers?.([claimed.userId, ...members], 'sos:updated', event);
+
+    // R4.5 Trust Circle: issue auto-expiring grants using persisted trustCircleKeys
+    const trustCircleKeys =
+      overrideTrustCircleKeys &&
+      typeof overrideTrustCircleKeys === 'object' &&
+      !Array.isArray(overrideTrustCircleKeys)
+        ? overrideTrustCircleKeys
+        : claimed.trustCircleKeys ?? {};
+    if (typeof repos.trustCircle?.issueGrantsForSos === 'function') {
+      try {
+        const grants = await repos.trustCircle.issueGrantsForSos({
+          sosId: event.sosId,
+          ownerUid: claimed.userId,
+          trustCircleKeys,
+        });
+        for (const grant of grants) {
+          realtime?.emitToUsers?.([grant.trustedUid], 'trust_circle:sos', {
+            grant,
+            sosEvent: {
+              sosId: event.sosId,
+              senderUid: event.senderUid,
+              senderName: event.senderName,
+              status: event.status,
+              triggerSource: event.triggerSource,
+              encryptedEvent: event.encryptedEvent,
+              encryptedLocation: event.encryptedLocation,
+              createdAt: event.createdAt,
+            },
+          });
+        }
+      } catch (tcErr) {
+        console.warn('[deadManWatchdog] Non-fatal trust circle grant failure:', tcErr?.message ?? tcErr);
+      }
+    }
     telemetry?.emitSosAlert?.(event, {
       evidenceCount: watchdogEvidence ? 1 : 0,
       evidenceChainStatus: watchdogEvidence ? 'signed' : 'unsigned',

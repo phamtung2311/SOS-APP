@@ -75,6 +75,8 @@ class FakeBackendStore {
   final Map<String, Map<String, Map<String, dynamic>>>
   disasterCheckinsByFamily = {};
   final Map<String, List<Map<String, dynamic>>> elderCheckinsByFamily = {};
+  final Map<String, Map<String, dynamic>> trustCircleContacts = {};
+  final Map<String, Map<String, dynamic>> trustCircleGrants = {};
   final Map<String, Map<String, dynamic>> safeZones = {};
   final Map<String, String> avatarByUid = {};
   bool enforceFamilyForSos = false;
@@ -83,6 +85,8 @@ class FakeBackendStore {
   int _taskSeq = 0;
   int _alertSeq = 0;
   int _checkinSeq = 0;
+  int _trustContactSeq = 0;
+  int _trustGrantSeq = 0;
   final Map<String, Map<String, dynamic>> locations = {};
   final List<Map<String, dynamic>> geofenceEvents = [];
   final Map<String, Map<String, dynamic>> sosEvents = {};
@@ -161,11 +165,61 @@ class FakeBackendStore {
     timer['resolvedAt'] = nowIso;
     timer['updatedAt'] = nowIso;
     sosEvents[sosId] = event;
+    createTrustGrantsForSos(
+      event,
+      timer['trustCircleKeys'] as Map?,
+    );
     realtime.emit('sos:updated', event);
     return <String, dynamic>{
       'timer': Map<String, dynamic>.from(timer),
       'sosEvent': Map<String, dynamic>.from(event),
     };
+  }
+
+  void createTrustGrantsForSos(
+    Map<String, dynamic> sosEvent,
+    Map? trustCircleKeys,
+  ) {
+    final ownerUid = sosEvent['senderUid']?.toString() ?? '';
+    final sosId = sosEvent['sosId']?.toString() ?? '';
+    if (ownerUid.isEmpty || sosId.isEmpty) return;
+    final now = nowProvider();
+    final nowIso = now.toIso8601String();
+    final ownerName =
+        users[ownerUid]?['displayName']?.toString() ??
+        sosEvent['senderName']?.toString() ??
+        'Người dùng SOS';
+    final ownerPublicKey = users[ownerUid]?['publicKey']?.toString();
+
+    for (final c in trustCircleContacts.values) {
+      if (c['ownerUid'] != ownerUid || c['status'] != 'active') continue;
+      final trustedUid = c['trustedUid']?.toString() ?? '';
+      if (trustedUid.isEmpty) continue;
+      final contactId = c['contactId'].toString();
+      final dup = trustCircleGrants.values.any(
+        (g) => g['contactId'] == contactId && g['sosId'] == sosId,
+      );
+      if (dup) continue;
+      final ttl = (c['defaultTtlMinutes'] as num?)?.toInt() ?? 120;
+      final grantId = 'tgrant_${++_trustGrantSeq}';
+      trustCircleGrants[grantId] = <String, dynamic>{
+        'grantId': grantId,
+        'contactId': contactId,
+        'sosId': sosId,
+        'ownerUid': ownerUid,
+        'trustedUid': trustedUid,
+        'ownerName': ownerName,
+        'relationshipLabel': c['relationshipLabel'],
+        if (ownerPublicKey != null) 'ownerPublicKey': ownerPublicKey,
+        'encryptedSosKey': trustCircleKeys?[trustedUid],
+        'encryptedLocation': sosEvent['encryptedLocation'],
+        'encryptedEvent': sosEvent['encryptedEvent'],
+        'status': 'active',
+        'expiresAt': now.add(Duration(minutes: ttl)).toIso8601String(),
+        'revokedAt': null,
+        'createdAt': nowIso,
+      };
+    }
   }
 
   List<Map<String, dynamic>> sweepExpiredDeadManSwitches({DateTime? now}) {
@@ -680,6 +734,95 @@ class FakeBackendApiClient implements BackendApiClient {
       return <String, dynamic>{'call': Map<String, dynamic>.from(call)};
     }
 
+    if (segs.length >= 3 && segs[0] == 'api' && segs[1] == 'trust-circle') {
+      if (segs.length == 3 && segs[2] == 'contacts') {
+        Map<String, dynamic> hydrateContact(Map<String, dynamic> c) {
+          final owner = store.users[c['ownerUid']];
+          final trusted = store.users[c['trustedUid']];
+          return <String, dynamic>{
+            ...c,
+            if (owner?['publicKey'] != null)
+              'ownerPublicKey': owner!['publicKey'],
+            if (owner?['displayName'] != null)
+              'ownerName': owner!['displayName'],
+            if (trusted?['publicKey'] != null)
+              'trustedPublicKey': trusted!['publicKey'],
+          };
+        }
+
+        final owned = store.trustCircleContacts.values
+            .where((c) => c['ownerUid'] == actingUid && c['status'] != 'revoked')
+            .map(hydrateContact)
+            .toList();
+        final incoming = store.trustCircleContacts.values
+            .where(
+              (c) => c['trustedUid'] == actingUid && c['status'] != 'revoked',
+            )
+            .map(hydrateContact)
+            .toList();
+        return <String, dynamic>{'owned': owned, 'incoming': incoming};
+      }
+      if (segs.length == 3 && segs[2] == 'sos-feed') {
+        final now = store.nowProvider();
+        final grants = <Map<String, dynamic>>[];
+        for (final g in store.trustCircleGrants.values) {
+          if (g['trustedUid'] != actingUid) continue;
+          final sos = store.sosEvents[g['sosId']];
+          final exp = DateTime.tryParse('${g['expiresAt']}');
+          if (g['status'] == 'active' && exp != null && !exp.isAfter(now)) {
+            g['status'] = 'expired';
+          }
+          if (sos == null || sos['status'] != 'active') {
+            if (g['status'] == 'active') g['status'] = 'revoked';
+          }
+          if (g['status'] == 'active') {
+            final ownerPub = store.users[g['ownerUid']]?['publicKey'];
+            grants.add(<String, dynamic>{
+              ...g,
+              if (ownerPub != null) 'ownerPublicKey': ownerPub,
+              'encryptedLocation': sos!['encryptedLocation'],
+              'encryptedEvent': sos['encryptedEvent'],
+            });
+          }
+        }
+        return <String, dynamic>{'grants': grants};
+      }
+      if (segs.length == 4 && segs[2] == 'sos-feed') {
+        final sosId = segs[3];
+        final g = store.trustCircleGrants.values
+            .where((e) => e['sosId'] == sosId && e['trustedUid'] == actingUid)
+            .firstOrNull;
+        if (g == null) {
+          throw const NotFoundException(404, 'Trust grant not found');
+        }
+        final now = store.nowProvider();
+        final exp = DateTime.tryParse('${g['expiresAt']}');
+        final sos = store.sosEvents[sosId];
+        if (g['status'] == 'active' && exp != null && !exp.isAfter(now)) {
+          g['status'] = 'expired';
+        }
+        if (g['status'] != 'active' ||
+            sos == null ||
+            sos['status'] != 'active') {
+          throw const BackendApiException(
+            403,
+            'Trust Circle SOS grant expired or revoked',
+            code: 'TRUST_GRANT_EXPIRED',
+          );
+        }
+        final ownerPub = store.users[g['ownerUid']]?['publicKey'];
+        return <String, dynamic>{
+          'grant': <String, dynamic>{
+            ...g,
+            if (ownerPub != null) 'ownerPublicKey': ownerPub,
+            'encryptedLocation': sos['encryptedLocation'],
+            'encryptedEvent': sos['encryptedEvent'],
+          },
+          'sosEvent': Map<String, dynamic>.from(sos),
+        };
+      }
+    }
+
     throw NotFoundException(404, 'Unknown GET route: $path');
   }
 
@@ -761,6 +904,10 @@ class FakeBackendApiClient implements BackendApiClient {
           'recipientKeys': Map<String, dynamic>.from(
             (data['recipientKeys'] as Map?) ?? const <String, dynamic>{},
           ),
+          if (data['trustCircleKeys'] is Map)
+            'trustCircleKeys': Map<String, dynamic>.from(
+              data['trustCircleKeys'] as Map,
+            ),
           'lastHeartbeatAt': null,
           'triggeredSosId': null,
           'createdAt': now.toIso8601String(),
@@ -1415,8 +1562,101 @@ class FakeBackendApiClient implements BackendApiClient {
         'createdAt': store.nowProvider().toIso8601String(),
       };
       store.sosEvents[sosId] = record;
+      store.createTrustGrantsForSos(
+        record,
+        data['trustCircleKeys'] as Map?,
+      );
       store.realtime.emit('sos:updated', record);
       return <String, dynamic>{'event': Map<String, dynamic>.from(record)};
+    }
+
+    if (segs.length >= 3 && segs[0] == 'api' && segs[1] == 'trust-circle') {
+      if (segs.length == 3 && segs[2] == 'contacts') {
+        final rawEmail = data['trustedEmail']?.toString().trim().toLowerCase();
+        var trustedUid = data['trustedUid']?.toString().trim() ?? '';
+        Map<String, dynamic>? trustedUser = trustedUid.isNotEmpty
+            ? store.users[trustedUid]
+            : null;
+        if (trustedUser == null && rawEmail != null && rawEmail.isNotEmpty) {
+          trustedUser = store.users.values
+              .where(
+                (u) =>
+                    u['email']?.toString().trim().toLowerCase() == rawEmail,
+              )
+              .firstOrNull;
+          trustedUid = trustedUser?['uid']?.toString() ?? '';
+        }
+        if (trustedUid.isEmpty) {
+          throw const NotFoundException(404, 'Trusted user not found');
+        }
+        if (trustedUid == actingUid) {
+          throw const BackendApiException(
+            400,
+            'Cannot invite yourself',
+            code: 'INVALID_TRUST_TARGET',
+          );
+        }
+        final existing = store.trustCircleContacts.values
+            .where(
+              (c) =>
+                  c['ownerUid'] == actingUid && c['trustedUid'] == trustedUid,
+            )
+            .firstOrNull;
+        final ttl = ((data['defaultTtlMinutes'] as num?)?.toInt() ?? 120).clamp(
+          5,
+          1440,
+        );
+        final contactId =
+            existing?['contactId']?.toString() ??
+            'tcontact_${++store._trustContactSeq}';
+        final nowIso = store.nowProvider().toIso8601String();
+        final owner = store.users[actingUid];
+        final record = <String, dynamic>{
+          'contactId': contactId,
+          'ownerUid': actingUid,
+          'familyId': store.familyOf(actingUid)?['id'],
+          'trustedUid': trustedUid,
+          'contactName': (data['contactName'] ?? trustedUser?['displayName'] ?? 'Người tin cậy').toString().trim(),
+          'relationshipLabel':
+              (data['relationshipLabel'] ?? 'Hàng xóm').toString().trim(),
+          'status': 'pending',
+          'defaultTtlMinutes': ttl,
+          if (trustedUser?['publicKey'] != null)
+            'trustedPublicKey': trustedUser!['publicKey'],
+          if (owner?['publicKey'] != null)
+            'ownerPublicKey': owner!['publicKey'],
+          if (owner?['displayName'] != null)
+            'ownerName': owner!['displayName'],
+          'createdAt': existing?['createdAt'] ?? nowIso,
+          'updatedAt': nowIso,
+        };
+        store.trustCircleContacts[contactId] = record;
+        return <String, dynamic>{
+          'ok': true,
+          'contact': Map<String, dynamic>.from(record),
+        };
+      }
+      if (segs.length == 5 && segs[2] == 'contacts' && segs[4] == 'respond') {
+        final contactId = segs[3];
+        final c = store.trustCircleContacts[contactId];
+        if (c == null) {
+          throw const NotFoundException(404, 'Contact not found');
+        }
+        if (c['trustedUid'] != actingUid) {
+          throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+        }
+        final action = (data['action'] ?? '').toString().trim();
+        c['status'] = action == 'accept' ? 'active' : 'revoked';
+        c['updatedAt'] = store.nowProvider().toIso8601String();
+        final trustedUser = store.users[actingUid];
+        if (trustedUser?['publicKey'] != null) {
+          c['trustedPublicKey'] = trustedUser!['publicKey'];
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'contact': Map<String, dynamic>.from(c),
+        };
+      }
     }
 
     if (segs.length == 2 && segs[0] == 'api' && segs[1] == 'journeys') {
@@ -1725,6 +1965,11 @@ class FakeBackendApiClient implements BackendApiClient {
           data['recipientKeys'] as Map,
         );
       }
+      if (data['trustCircleKeys'] is Map) {
+        timer['trustCircleKeys'] = Map<String, dynamic>.from(
+          data['trustCircleKeys'] as Map,
+        );
+      }
       final nowIso = store.nowProvider().toIso8601String();
       timer['lastHeartbeatAt'] = nowIso;
       timer['updatedAt'] = nowIso;
@@ -1779,7 +2024,14 @@ class FakeBackendApiClient implements BackendApiClient {
       }
       existing['status'] = data['status'];
       if (data['status'] == 'resolved') {
-        existing['resolvedAt'] = DateTime.now().toIso8601String();
+        final resolvedAt = store.nowProvider().toIso8601String();
+        existing['resolvedAt'] = resolvedAt;
+        for (final g in store.trustCircleGrants.values) {
+          if (g['sosId'] == sosId && g['status'] == 'active') {
+            g['status'] = 'revoked';
+            g['revokedAt'] = resolvedAt;
+          }
+        }
       }
       store.realtime.emit('sos:updated', existing);
       return <String, dynamic>{'event': Map<String, dynamic>.from(existing)};
@@ -1944,6 +2196,30 @@ class FakeBackendApiClient implements BackendApiClient {
         'chatId': segs[2],
         'msgId': segs[4],
       });
+      return;
+    }
+
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'trust-circle' &&
+        segs[2] == 'contacts') {
+      final contactId = segs[3];
+      final c = store.trustCircleContacts[contactId];
+      if (c == null) {
+        throw const NotFoundException(404, 'Contact not found');
+      }
+      if (c['ownerUid'] != actingUid && c['trustedUid'] != actingUid) {
+        throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+      }
+      final nowIso = store.nowProvider().toIso8601String();
+      c['status'] = 'revoked';
+      c['updatedAt'] = nowIso;
+      for (final g in store.trustCircleGrants.values) {
+        if (g['contactId'] == contactId && g['status'] == 'active') {
+          g['status'] = 'revoked';
+          g['revokedAt'] = nowIso;
+        }
+      }
       return;
     }
 

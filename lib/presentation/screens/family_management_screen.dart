@@ -12,6 +12,7 @@ import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_group_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
 import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
+import 'package:sos_safe_family/presentation/screens/trust_circle_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/family_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/sensitive_access_gate.dart';
@@ -643,6 +644,87 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           ],
       ],
       ..._safeZonesSection(appState, family, isParent),
+      const SizedBox(height: 12),
+      Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          key: const Key('family_trust_circle_tile'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => open(const TrustCircleScreen()),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.borderLight),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.handshake_rounded,
+                    color: Color(0xFF059669),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Vòng tin cậy (SOS khẩn cấp)',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        '${appState.ownedTrustContacts.length} liên hệ ngoài gia đình • Chỉ mở khi có SOS',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (appState.activeTrustSosGrants.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    margin: const EdgeInsets.only(right: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${appState.activeTrustSosGrants.length} SOS',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
       if (isParent && appState.outgoingFamilyInvitations.isNotEmpty) ...[
         FamilySectionTitle(
           'LỜI MỜI ĐANG CHỜ (${appState.outgoingFamilyInvitations.length})',

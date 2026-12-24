@@ -26,6 +26,7 @@ import { createAvatarsRouter } from './routes/avatars.js';
 import { createFamiliesRouter } from './routes/families.js';
 import { createProtectionHealthRouter } from './routes/protectionHealth.js';
 import { createDisasterModeRouter } from './routes/disasterMode.js';
+import { createTrustCircleRouter } from './routes/trustCircle.js';
 import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
 import { createFamilyWatchdogService } from './services/familyWatchdogService.js';
 import { createFcmService } from './services/fcmService.js';
@@ -152,6 +153,14 @@ export function createApp({
     createDeadManSwitchesRouter({
       repos: activeRepos,
       watchdog: activeWatchdog,
+    }),
+  );
+  api.use(
+    '/trust-circle',
+    createTrustCircleRouter({
+      repos: activeRepos,
+      realtime,
+      fcmService,
     }),
   );
   api.use(

@@ -213,3 +213,57 @@ CREATE TABLE IF NOT EXISTS elder_daily_checkins (
 
 CREATE INDEX IF NOT EXISTS idx_elder_daily_checkins_family_date
   ON elder_daily_checkins (family_id, checkin_date DESC);
+
+-- =============================================================================
+-- R4.5 — Trust Circle Auto-Expiring SOS-Only Grant (Idempotent)
+-- =============================================================================
+
+ALTER TABLE dead_man_switches
+  ADD COLUMN IF NOT EXISTS trust_circle_keys_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE TABLE IF NOT EXISTS trust_circle_contacts (
+  contact_id TEXT PRIMARY KEY,
+  owner_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+  trusted_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  contact_name TEXT NOT NULL,
+  relationship_label TEXT NOT NULL DEFAULT 'Hàng xóm / Người thân',
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'active', 'revoked')),
+  default_ttl_minutes INTEGER NOT NULL DEFAULT 120
+    CHECK (default_ttl_minutes BETWEEN 5 AND 1440),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (owner_uid, trusted_uid),
+  CHECK (owner_uid <> trusted_uid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_trust_circle_contacts_owner
+  ON trust_circle_contacts (owner_uid, status);
+CREATE INDEX IF NOT EXISTS idx_trust_circle_contacts_trusted
+  ON trust_circle_contacts (trusted_uid, status);
+
+DROP TRIGGER IF EXISTS trg_trust_circle_contacts_updated_at ON trust_circle_contacts;
+CREATE TRIGGER trg_trust_circle_contacts_updated_at
+  BEFORE UPDATE ON trust_circle_contacts
+  FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
+
+CREATE TABLE IF NOT EXISTS trust_circle_grants (
+  grant_id TEXT PRIMARY KEY,
+  contact_id TEXT NOT NULL REFERENCES trust_circle_contacts(contact_id) ON DELETE CASCADE,
+  sos_id VARCHAR(128) NOT NULL REFERENCES sos_events(sos_id) ON DELETE CASCADE,
+  owner_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  trusted_uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  encrypted_sos_key TEXT NULL,
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'expired', 'revoked')),
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (contact_id, sos_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_trust_circle_grants_trusted_active
+  ON trust_circle_grants (trusted_uid, status, expires_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trust_circle_grants_sos
+  ON trust_circle_grants (sos_id, status);

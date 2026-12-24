@@ -141,6 +141,7 @@ class DeadManSwitchService extends ChangeNotifier {
     required this._duressPinService,
     CryptoService? cryptoService,
     this.wrapSessionKeyForPeers,
+    this.wrapTrustCircleKeysForPeers,
     this.locationProvider,
     this.onForegroundSync,
     this.onGraceWindowWarning,
@@ -161,6 +162,7 @@ class DeadManSwitchService extends ChangeNotifier {
   final DateTime Function() _clock;
 
   DeadManRecipientKeyWrapper? wrapSessionKeyForPeers;
+  DeadManRecipientKeyWrapper? wrapTrustCircleKeysForPeers;
   DeadManLocationProvider? locationProvider;
   DeadManForegroundSync? onForegroundSync;
   DeadManGraceWarningCallback? onGraceWindowWarning;
@@ -172,6 +174,7 @@ class DeadManSwitchService extends ChangeNotifier {
   DeadManTimerState? _activeTimer;
   Uint8List? _activeSessionKeyBytes;
   Map<String, String> _activeRecipientKeys = const <String, String>{};
+  Map<String, String> _activeTrustCircleKeys = const <String, String>{};
   Timer? _countdownTicker;
   Timer? _resyncTimer;
   bool _graceWarningEmitted = false;
@@ -224,6 +227,7 @@ class DeadManSwitchService extends ChangeNotifier {
     String? safetyNote,
     double? lat,
     double? lng,
+    Map<String, String>? trustCircleKeys,
   }) async {
     final durationSec = duration.inSeconds;
     if (durationSec < 60 || durationSec > 86400) {
@@ -234,6 +238,10 @@ class DeadManSwitchService extends ChangeNotifier {
     final secretKey = SecretKey(rawSessionKey);
     final recipientKeys =
         await wrapSessionKeyForPeers?.call(rawSessionKey) ?? <String, String>{};
+    final effectiveTrustKeys =
+        trustCircleKeys ??
+        (await wrapTrustCircleKeysForPeers?.call(rawSessionKey) ??
+            <String, String>{});
 
     double? effectiveLat = lat;
     double? effectiveLng = lng;
@@ -270,6 +278,8 @@ class DeadManSwitchService extends ChangeNotifier {
         'encryptedLocation': ?encryptedLocation,
         'encryptedNote': ?encryptedNote,
         'recipientKeys': recipientKeys,
+        if (effectiveTrustKeys.isNotEmpty)
+          'trustCircleKeys': effectiveTrustKeys,
       });
       final rawTimer = resp['timer'];
       if (rawTimer is! Map) {
@@ -289,6 +299,7 @@ class DeadManSwitchService extends ChangeNotifier {
     _activeTimer = timer;
     _activeSessionKeyBytes = rawSessionKey;
     _activeRecipientKeys = Map<String, String>.from(recipientKeys);
+    _activeTrustCircleKeys = Map<String, String>.from(effectiveTrustKeys);
     _graceWarningEmitted = false;
     _expiryFallbackDispatched = false;
     if (effectiveLat != null && effectiveLng != null) {
@@ -372,6 +383,7 @@ class DeadManSwitchService extends ChangeNotifier {
   Future<void> sendEncryptedHeartbeat({
     required double lat,
     required double lng,
+    Map<String, String>? trustCircleKeys,
   }) async {
     final timer = _activeTimer;
     final api = _apiProvider();
@@ -382,9 +394,19 @@ class DeadManSwitchService extends ChangeNotifier {
     final recipientKeys = _activeRecipientKeys.isNotEmpty
         ? _activeRecipientKeys
         : (await wrapSessionKeyForPeers?.call(keyBytes) ?? <String, String>{});
+    final effectiveTrustKeys = (trustCircleKeys != null &&
+            trustCircleKeys.isNotEmpty)
+        ? trustCircleKeys
+        : (_activeTrustCircleKeys.isNotEmpty
+              ? _activeTrustCircleKeys
+              : (await wrapTrustCircleKeysForPeers?.call(keyBytes) ??
+                    <String, String>{}));
     _activeSessionKeyBytes ??= keyBytes;
     if (_activeRecipientKeys.isEmpty && recipientKeys.isNotEmpty) {
       _activeRecipientKeys = Map<String, String>.from(recipientKeys);
+    }
+    if (_activeTrustCircleKeys.isEmpty && effectiveTrustKeys.isNotEmpty) {
+      _activeTrustCircleKeys = Map<String, String>.from(effectiveTrustKeys);
     }
 
     final encryptedLocation = await _crypto.encryptLocationPayload(
@@ -399,6 +421,8 @@ class DeadManSwitchService extends ChangeNotifier {
       <String, dynamic>{
         'encryptedLocation': encryptedLocation,
         if (recipientKeys.isNotEmpty) 'recipientKeys': recipientKeys,
+        if (effectiveTrustKeys.isNotEmpty)
+          'trustCircleKeys': effectiveTrustKeys,
       },
     );
     _lastHeartbeatSentAt = _now();
@@ -713,6 +737,7 @@ class DeadManSwitchService extends ChangeNotifier {
     _activeTimer = null;
     _activeSessionKeyBytes = null;
     _activeRecipientKeys = const <String, String>{};
+    _activeTrustCircleKeys = const <String, String>{};
     _graceWarningEmitted = false;
     _expiryFallbackDispatched = false;
     _lastHeartbeatSentAt = null;

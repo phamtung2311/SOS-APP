@@ -368,6 +368,40 @@ export function createSosEventsRouter({
 
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', event);
+
+      // R4.5 Trust Circle: issue auto-expiring grants to active non-family trusted contacts
+      const trustCircleKeys =
+        body.trustCircleKeys &&
+        typeof body.trustCircleKeys === 'object' &&
+        !Array.isArray(body.trustCircleKeys)
+          ? body.trustCircleKeys
+          : {};
+      if (typeof repos.trustCircle?.issueGrantsForSos === 'function') {
+        try {
+          const grants = await repos.trustCircle.issueGrantsForSos({
+            sosId: event.sosId,
+            ownerUid: req.uid,
+            trustCircleKeys,
+          });
+          for (const grant of grants) {
+            realtime?.emitToUsers?.([grant.trustedUid], 'trust_circle:sos', {
+              grant,
+              sosEvent: {
+                sosId: event.sosId,
+                senderUid: event.senderUid,
+                senderName: event.senderName,
+                status: event.status,
+                triggerSource: event.triggerSource,
+                encryptedEvent: event.encryptedEvent,
+                encryptedLocation: event.encryptedLocation,
+                createdAt: event.createdAt,
+              },
+            });
+          }
+        } catch (tcErr) {
+          console.warn('[sosEvents] Non-fatal trust circle grant failure:', tcErr?.message ?? tcErr);
+        }
+      }
       // Cảnh báo SOS vào trung tâm cảnh báo gia đình (family_alerts).
       if (familyId && repos.families?.createAlert) {
         await createFamilyAlert({
@@ -590,6 +624,12 @@ export function createSosEventsRouter({
       const updated = await repos.sosEvents.updateStatus(existing.sosId, status, {
         triggerSource,
       });
+      if (
+        (status === 'resolved' || status === 'cancelled') &&
+        typeof repos.trustCircle?.revokeGrantsForSos === 'function'
+      ) {
+        await repos.trustCircle.revokeGrantsForSos(existing.sosId).catch(() => null);
+      }
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', updated);
       telemetry?.emitSosAlert?.(updated);

@@ -334,6 +334,7 @@ function mapDmsRow(row) {
     encryptedLocation: row.encrypted_location ?? null,
     encryptedNote: row.encrypted_note ?? null,
     recipientKeys: parseJson(row.recipient_keys_json, {}),
+    trustCircleKeys: parseJson(row.trust_circle_keys_json, {}),
     triggeredSosId: row.triggered_sos_id ?? null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
@@ -1643,13 +1644,15 @@ export function createPostgresRepositories(db) {
         const rows = await tx.query(
           `INSERT INTO dead_man_switches
              (id, family_id, user_id, status, duration_sec, grace_period_sec,
-              expires_at, encrypted_location, encrypted_note, recipient_keys_json)
-           VALUES ($1,$2,$3,'armed',$4,$5,$6,$7,$8,$9::jsonb) RETURNING *`,
+              expires_at, encrypted_location, encrypted_note, recipient_keys_json,
+              trust_circle_keys_json)
+           VALUES ($1,$2,$3,'armed',$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb) RETURNING *`,
           [
             input.id, familyId, input.userId, Number(input.durationSec),
             Number(input.gracePeriodSec ?? 60), toIso(input.expiresAt),
             input.encryptedLocation ?? null, noteValue,
             JSON.stringify(input.recipientKeys ?? {}),
+            JSON.stringify(input.trustCircleKeys ?? {}),
           ],
         );
         return mapDmsRow(rows[0]);
@@ -1672,7 +1675,7 @@ export function createPostgresRepositories(db) {
     async updateHeartbeat(
       id,
       userId,
-      { encryptedLocation, encryptedNote, encryptedEvent, recipientKeys } = {},
+      { encryptedLocation, encryptedNote, encryptedEvent, recipientKeys, trustCircleKeys } = {},
     ) {
       assertZeroKnowledgeDmsField('encryptedLocation', encryptedLocation);
       assertZeroKnowledgeDmsField('encryptedNote', encryptedNote);
@@ -1687,11 +1690,13 @@ export function createPostgresRepositories(db) {
            encrypted_location = COALESCE($2, encrypted_location),
            encrypted_note = COALESCE($3, encrypted_note),
            recipient_keys_json = COALESCE($4::jsonb, recipient_keys_json),
+           trust_circle_keys_json = COALESCE($5::jsonb, trust_circle_keys_json),
            last_heartbeat_at = CURRENT_TIMESTAMP
          WHERE id = $1 AND status = 'armed' RETURNING *`,
         [
           id, encryptedLocation ?? null, noteValue ?? null,
           recipientKeys ? JSON.stringify(recipientKeys) : null,
+          trustCircleKeys ? JSON.stringify(trustCircleKeys) : null,
         ],
       );
       if (!rows.length) {
@@ -1983,6 +1988,304 @@ export function createPostgresRepositories(db) {
     };
   }
 
+  function mapTrustContactRow(r) {
+    if (!r) return null;
+    return {
+      contactId: r.contact_id,
+      ownerUid: r.owner_uid,
+      familyId: r.family_id,
+      trustedUid: r.trusted_uid,
+      contactName: r.contact_name,
+      relationshipLabel: r.relationship_label,
+      status: r.status,
+      defaultTtlMinutes: Number(r.default_ttl_minutes ?? 120),
+      trustedDisplayName: r.trusted_display_name ?? null,
+      trustedEmail: r.trusted_email ?? null,
+      trustedPublicKey: r.trusted_public_key ?? null,
+      ownerDisplayName: r.owner_display_name ?? null,
+      ownerEmail: r.owner_email ?? null,
+      ownerPublicKey: r.owner_public_key ?? null,
+      createdAt: toIso(r.created_at),
+      updatedAt: toIso(r.updated_at),
+    };
+  }
+
+  function mapTrustGrantRow(r) {
+    if (!r) return null;
+    return {
+      grantId: r.grant_id,
+      contactId: r.contact_id,
+      sosId: r.sos_id,
+      ownerUid: r.owner_uid,
+      trustedUid: r.trusted_uid,
+      encryptedSosKey: r.encrypted_sos_key ?? null,
+      status: r.status,
+      expiresAt: toIso(r.expires_at),
+      revokedAt: toIso(r.revoked_at),
+      createdAt: toIso(r.created_at),
+      contactName: r.contact_name ?? null,
+      relationshipLabel: r.relationship_label ?? null,
+      ownerName: r.owner_name ?? null,
+    };
+  }
+
+  const TRUST_CONTACT_SELECT = `
+    SELECT c.*,
+           tu.display_name AS trusted_display_name,
+           tu.email AS trusted_email,
+           tu.public_key AS trusted_public_key,
+           ou.display_name AS owner_display_name,
+           ou.email AS owner_email,
+           ou.public_key AS owner_public_key
+    FROM trust_circle_contacts c
+    INNER JOIN users tu ON tu.uid = c.trusted_uid
+    INNER JOIN users ou ON ou.uid = c.owner_uid`;
+
+  const trustCircle = {
+    async listContactsForUser(uid) {
+      const ownedRows = await db.query(
+        `${TRUST_CONTACT_SELECT}
+         WHERE c.owner_uid = $1 AND c.status IN ('pending', 'active')
+         ORDER BY c.created_at DESC`,
+        [uid],
+      );
+      const incomingRows = await db.query(
+        `${TRUST_CONTACT_SELECT}
+         WHERE c.trusted_uid = $1 AND c.status IN ('pending', 'active')
+         ORDER BY c.created_at DESC`,
+        [uid],
+      );
+      return {
+        owned: ownedRows.map(mapTrustContactRow),
+        incoming: incomingRows.map(mapTrustContactRow),
+      };
+    },
+
+    async getContactById(contactId) {
+      const rows = await db.query(
+        `${TRUST_CONTACT_SELECT} WHERE c.contact_id = $1 LIMIT 1`,
+        [contactId],
+      );
+      return rows.length ? mapTrustContactRow(rows[0]) : null;
+    },
+
+    async createOrReactivateContact({
+      contactId,
+      ownerUid,
+      familyId,
+      trustedUid,
+      contactName,
+      relationshipLabel = 'Hàng xóm / Người thân',
+      defaultTtlMinutes = 120,
+    }) {
+      await ensureUserExists(db, ownerUid);
+      await ensureUserExists(db, trustedUid);
+      const rows = await db.query(
+        `INSERT INTO trust_circle_contacts
+           (contact_id, owner_uid, family_id, trusted_uid, contact_name,
+            relationship_label, status, default_ttl_minutes)
+         VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)
+         ON CONFLICT (owner_uid, trusted_uid) DO UPDATE SET
+           family_id = EXCLUDED.family_id,
+           contact_name = EXCLUDED.contact_name,
+           relationship_label = EXCLUDED.relationship_label,
+           status = 'pending',
+           default_ttl_minutes = EXCLUDED.default_ttl_minutes
+         RETURNING contact_id`,
+        [
+          contactId,
+          ownerUid,
+          familyId,
+          trustedUid,
+          contactName,
+          relationshipLabel,
+          Number(defaultTtlMinutes),
+        ],
+      );
+      return trustCircle.getContactById(rows[0].contact_id);
+    },
+
+    async respondContact(contactId, trustedUid, action) {
+      const current = await trustCircle.getContactById(contactId);
+      if (!current) return null;
+      if (current.trustedUid !== trustedUid) return { forbidden: true };
+      if (current.status !== 'pending') return { notPending: true, contact: current };
+      const nextStatus = action === 'accept' ? 'active' : 'revoked';
+      await db.query(
+        'UPDATE trust_circle_contacts SET status = $2 WHERE contact_id = $1',
+        [contactId, nextStatus],
+      );
+      return { contact: await trustCircle.getContactById(contactId) };
+    },
+
+    async revokeContact(contactId, actorUid) {
+      const current = await trustCircle.getContactById(contactId);
+      if (!current) return null;
+      if (current.ownerUid !== actorUid && current.trustedUid !== actorUid) {
+        return { forbidden: true };
+      }
+      await db.withTransaction(async (tx) => {
+        await tx.query(
+          "UPDATE trust_circle_contacts SET status = 'revoked' WHERE contact_id = $1",
+          [contactId],
+        );
+        await tx.query(
+          `UPDATE trust_circle_grants
+           SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP
+           WHERE contact_id = $1 AND status = 'active'`,
+          [contactId],
+        );
+      });
+      return { ok: true, contactId };
+    },
+
+    async issueGrantsForSos({ sosId, ownerUid, trustCircleKeys = {}, now = new Date() }) {
+      const activeContacts = await db.query(
+        `SELECT * FROM trust_circle_contacts
+         WHERE owner_uid = $1 AND status = 'active'`,
+        [ownerUid],
+      );
+      const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+      const grants = [];
+      for (const c of activeContacts) {
+        const ttlMin = Number(c.default_ttl_minutes ?? 120);
+        const expiresAt = new Date(nowMs + ttlMin * 60 * 1000).toISOString();
+        const rawKey = trustCircleKeys?.[c.trusted_uid];
+        const encryptedSosKey =
+          typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim() : null;
+        const rows = await db.query(
+          `INSERT INTO trust_circle_grants
+             (grant_id, contact_id, sos_id, owner_uid, trusted_uid, encrypted_sos_key, status, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'active', $7::timestamptz)
+           ON CONFLICT (contact_id, sos_id) DO UPDATE SET
+             encrypted_sos_key = COALESCE(EXCLUDED.encrypted_sos_key, trust_circle_grants.encrypted_sos_key)
+           RETURNING *`,
+          [
+            `tcg_${crypto.randomUUID()}`,
+            c.contact_id,
+            sosId,
+            ownerUid,
+            c.trusted_uid,
+            encryptedSosKey,
+            expiresAt,
+          ],
+        );
+        grants.push(mapTrustGrantRow({
+          ...rows[0],
+          contact_name: c.contact_name,
+          relationship_label: c.relationship_label,
+        }));
+      }
+      return grants;
+    },
+
+    async revokeGrantsForSos(sosId) {
+      await db.query(
+        `UPDATE trust_circle_grants
+         SET status = 'revoked', revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP)
+         WHERE sos_id = $1 AND status = 'active'`,
+        [sosId],
+      );
+    },
+
+    async listActiveFeedForTrusted(trustedUid, { now = new Date() } = {}) {
+      const nowIso = toIso(now) ?? new Date().toISOString();
+      await db.query(
+        `UPDATE trust_circle_grants
+         SET status = 'expired'
+         WHERE trusted_uid = $1 AND status = 'active' AND expires_at <= $2::timestamptz`,
+        [trustedUid, nowIso],
+      );
+      const rows = await db.query(
+        `SELECT g.*,
+                c.contact_name, c.relationship_label,
+                ou.display_name AS owner_name,
+                s.family_id AS sos_family_id, s.sender_uid, s.status AS sos_status,
+                s.trigger_source, s.encrypted_event, s.encrypted_location,
+                s.encrypted_audio, s.audio_duration_sec, s.audio_mime_type,
+                s.created_at AS sos_created_at, s.updated_at AS sos_updated_at
+         FROM trust_circle_grants g
+         INNER JOIN trust_circle_contacts c ON c.contact_id = g.contact_id
+         INNER JOIN users ou ON ou.uid = g.owner_uid
+         INNER JOIN sos_events s ON s.sos_id = g.sos_id
+         WHERE g.trusted_uid = $1
+           AND g.status = 'active'
+           AND g.expires_at > $2::timestamptz
+           AND c.status = 'active'
+           AND s.status = 'active'
+         ORDER BY g.created_at DESC`,
+        [trustedUid, nowIso],
+      );
+      return rows.map((r) => ({
+        ...mapTrustGrantRow(r),
+        sosEvent: {
+          sosId: r.sos_id,
+          familyId: r.sos_family_id,
+          senderUid: r.sender_uid,
+          senderName: r.owner_name ?? 'Người thân',
+          status: r.sos_status,
+          triggerSource: r.trigger_source ?? 'manual',
+          encryptedEvent: r.encrypted_event,
+          encryptedLocation: r.encrypted_location,
+          encryptedAudio: r.encrypted_audio ?? null,
+          audioDurationSec: r.audio_duration_sec ?? null,
+          audioMimeType: r.audio_mime_type ?? null,
+          createdAt: toIso(r.sos_created_at),
+          updatedAt: toIso(r.sos_updated_at),
+        },
+      }));
+    },
+
+    async getGrantForSosAndTrusted(sosId, trustedUid, { now = new Date() } = {}) {
+      const nowIso = toIso(now) ?? new Date().toISOString();
+      await db.query(
+        `UPDATE trust_circle_grants
+         SET status = 'expired'
+         WHERE sos_id = $1 AND trusted_uid = $2 AND status = 'active' AND expires_at <= $3::timestamptz`,
+        [sosId, trustedUid, nowIso],
+      );
+      const rows = await db.query(
+        `SELECT g.*,
+                c.contact_name, c.relationship_label, c.status AS contact_status,
+                ou.display_name AS owner_name,
+                s.family_id AS sos_family_id, s.sender_uid, s.status AS sos_status,
+                s.trigger_source, s.encrypted_event, s.encrypted_location,
+                s.encrypted_audio, s.audio_duration_sec, s.audio_mime_type,
+                s.created_at AS sos_created_at, s.updated_at AS sos_updated_at
+         FROM trust_circle_grants g
+         INNER JOIN trust_circle_contacts c ON c.contact_id = g.contact_id
+         INNER JOIN users ou ON ou.uid = g.owner_uid
+         INNER JOIN sos_events s ON s.sos_id = g.sos_id
+         WHERE g.sos_id = $1 AND g.trusted_uid = $2
+         ORDER BY g.created_at DESC LIMIT 1`,
+        [sosId, trustedUid],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        grant: {
+          ...mapTrustGrantRow(r),
+          contactStatus: r.contact_status,
+        },
+        sosEvent: {
+          sosId: r.sos_id,
+          familyId: r.sos_family_id,
+          senderUid: r.sender_uid,
+          senderName: r.owner_name ?? 'Người thân',
+          status: r.sos_status,
+          triggerSource: r.trigger_source ?? 'manual',
+          encryptedEvent: r.encrypted_event,
+          encryptedLocation: r.encrypted_location,
+          encryptedAudio: r.encrypted_audio ?? null,
+          audioDurationSec: r.audio_duration_sec ?? null,
+          audioMimeType: r.audio_mime_type ?? null,
+          createdAt: toIso(r.sos_created_at),
+          updatedAt: toIso(r.sos_updated_at),
+        },
+      };
+    },
+  };
+
   return {
     users,
     families,
@@ -1999,5 +2302,6 @@ export function createPostgresRepositories(db) {
     remoteCommands,
     deadManSwitches,
     evidenceLedger,
+    trustCircle,
   };
 }
