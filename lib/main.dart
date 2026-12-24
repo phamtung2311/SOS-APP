@@ -26,6 +26,7 @@ import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
+import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
 import 'package:sos_safe_family/presentation/screens/profile_screen.dart';
@@ -684,6 +685,7 @@ class _MainScreenState extends State<MainScreen> {
   int _selectedIndex = 2;
   bool _isSosCountdownOpen = false;
   bool _isTriggeringSos = false;
+  bool _preferStandardMap = false;
 
   /// Cuộc gọi đến đang chờ người dùng xử lý (null = không có).
   CallSession? _incomingCall;
@@ -842,7 +844,24 @@ class _MainScreenState extends State<MainScreen> {
           body: Stack(
             children: [
               SizedBox.expand(
-                child: IndexedStack(index: _selectedIndex, children: _pages),
+                child: IndexedStack(
+                  index: _selectedIndex,
+                  children: [
+                    _pages[0],
+                    _pages[1],
+                    (appState.isGrandparentMode && !_preferStandardMap)
+                        ? GrandparentHomeScreen(
+                            showStandardViewAction: true,
+                            onOpenStandardView: () {
+                              if (mounted) {
+                                setState(() => _preferStandardMap = true);
+                              }
+                            },
+                          )
+                        : _pages[2],
+                    _pages[3],
+                  ],
+                ),
               ),
               // Banner cuộc gọi đến (nằm trên tất cả màn hình).
               if (_incomingCall != null)

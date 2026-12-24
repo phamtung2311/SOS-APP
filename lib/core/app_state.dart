@@ -583,6 +583,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
     // Nạp biệt danh & cài đặt khóa nhạy cảm từ local storage (không chặn UI khởi động).
     unawaited(loadSensitiveDataLockSetting());
+    unawaited(loadGrandparentModeSetting());
     loadMemberNicknames();
   }
 
@@ -1091,8 +1092,10 @@ class AppState extends ChangeNotifier {
     _families = const [];
     _familyAlerts = const [];
     _familyTasks = const [];
+    _elderCheckinsToday = const [];
     _lastFamilyAlertBanner = null;
     _lastFamilyTaskNotice = null;
+    _clearMedicationReminders();
     _globalPositionSub?.cancel();
     _globalPositionSub = null;
     _locationHeartbeatTimer?.cancel();
@@ -1221,6 +1224,8 @@ class AppState extends ChangeNotifier {
       _deviceMdm.resetSessionState();
       unawaited(_foregroundTaskService.stop());
       _clearCurrentUserInvitationState();
+    _elderCheckinsToday = const [];
+    _clearMedicationReminders();
       return;
     }
 
@@ -2499,10 +2504,15 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  // --- Gia đình: vai trò Phụ huynh/Con, cảnh báo, việc nhà ---
+  static const String _prefGrandparentUiMode = 'grandparent_ui_mode_v1';
+
+  // --- Gia đình: vai trò Phụ huynh/Con/Ông Bà, cảnh báo, việc nhà ---
   List<Family> _families = const [];
   List<FamilyAlert> _familyAlerts = const [];
   List<FamilyTask> _familyTasks = const [];
+  List<ElderCheckin> _elderCheckinsToday = const [];
+  bool _grandparentModeOverride = false;
+  final Set<String> _scheduledMedicationAlertIds = <String>{};
   List<FamilyInvitation> _incomingFamilyInvitations = const [];
   List<FamilyInvitation> _outgoingFamilyInvitations = const [];
   bool _isLoadingFamily = false;
@@ -2518,15 +2528,49 @@ class AppState extends ChangeNotifier {
   Family? get myFamily => _families.isEmpty ? null : _families.first;
   bool get hasFamily => myFamily != null;
 
-  /// 'parent' | 'child' | null (chưa có gia đình / chưa tải).
+  /// 'parent' | 'child' | 'elder' | null (chưa có gia đình / chưa tải).
   String? get myFamilyRole => myFamily?.myRole;
   bool get isFamilyParentAccount => myFamily?.iAmParent ?? false;
   bool get isFamilyChildAccount => myFamily?.iAmChild ?? false;
+  bool get isFamilyElderAccount => myFamily?.iAmElder ?? false;
+  bool get isFamilyMonitoredAccount => myFamily?.iAmMonitoredRole ?? false;
+  bool get isGrandparentModeOverride => _grandparentModeOverride;
+  bool get isGrandparentMode =>
+      (myFamily?.iAmElder ?? false) || _grandparentModeOverride;
   bool get isLoadingFamily => _isLoadingFamily;
   String? get familyError => _familyError;
 
   List<FamilyAlert> get familyAlerts => List.unmodifiable(_familyAlerts);
   List<FamilyTask> get familyTasks => List.unmodifiable(_familyTasks);
+  List<ElderCheckin> get elderCheckinsToday =>
+      List.unmodifiable(_elderCheckinsToday);
+  bool get hasElderCheckedInToday {
+    final me = _currentUserUid;
+    if (_elderCheckinsToday.isEmpty) return false;
+    if (me == null || me.isEmpty) return true;
+    return _elderCheckinsToday.any((c) => c.elderUid == me);
+  }
+
+  /// Danh sách nhắc uống thuốc hôm nay dành cho tài khoản hiện tại.
+  List<FamilyTask> get todayMedicationTasks {
+    final me = _currentUserUid;
+    final list = _familyTasks.where((t) {
+      if (t.category != 'medicine') return false;
+      if (me != null && me.isNotEmpty && t.assigneeUid.isNotEmpty) {
+        if (t.assigneeUid != me && !(myFamily?.iAmParent == true && _grandparentModeOverride)) {
+          return false;
+        }
+      }
+      return t.isForToday || (t.remindAt == null && t.dueAt == null);
+    }).toList();
+    list.sort((a, b) {
+      if (a.isOpen != b.isOpen) return a.isOpen ? -1 : 1;
+      final ta = a.sortTime ?? DateTime(2100);
+      final tb = b.sortTime ?? DateTime(2100);
+      return ta.compareTo(tb);
+    });
+    return List.unmodifiable(list);
+  }
   List<FamilyInvitation> get incomingFamilyInvitations =>
       List.unmodifiable(_incomingFamilyInvitations);
   List<FamilyInvitation> get outgoingFamilyInvitations =>
@@ -2768,14 +2812,17 @@ class AppState extends ChangeNotifier {
           _refreshFamilyTasks(api, family.id),
           _refreshIncomingInvitations(api),
           _protectionHealthService.fetchFamilyProtectionHealth(family.id),
-          _disasterModeService.fetchStatus(family.id),
+          fetchElderCheckinsToday(),
           if (family.iAmParent) _refreshOutgoingInvitations(api, family.id),
         ]);
+        unawaited(_disasterModeService.fetchStatus(family.id));
         if (!family.iAmParent) _outgoingFamilyInvitations = const [];
       } else {
         _familyAlerts = const [];
         _familyTasks = const [];
+        _elderCheckinsToday = const [];
         _outgoingFamilyInvitations = const [];
+        _clearMedicationReminders();
         await _refreshIncomingInvitations(api);
       }
     } catch (e) {
@@ -2825,8 +2872,193 @@ class AppState extends ChangeNotifier {
                 .where((t) => t.id.isNotEmpty)
                 .toList(growable: false)
           : const [];
+      _syncMedicationRemindersForTasks();
     } catch (e) {
       debugPrint('[AppState] family tasks skipped: $e');
+    }
+  }
+
+  /// Tải cài đặt Giao diện Ông/Bà (Chữ to) lưu cục bộ.
+  Future<void> loadGrandparentModeSetting() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(_prefGrandparentUiMode) ?? false;
+      if (_isDisposed) return;
+      if (_grandparentModeOverride != saved) {
+        _grandparentModeOverride = saved;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  /// Bật/tắt chế độ xem Giao diện Ông/Bà (Chữ to) và lưu bền vững.
+  Future<void> toggleGrandparentMode(bool enabled) async {
+    _grandparentModeOverride = enabled;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefGrandparentUiMode, enabled);
+    } catch (_) {}
+  }
+
+  /// Lấy danh sách check-in buổi sáng hôm nay của Ông/Bà trong gia đình.
+  Future<void> fetchElderCheckinsToday() async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) return;
+    try {
+      final resp = await api.get(
+        '/api/families/${family.id}/elder-checkin/today',
+      );
+      final raw = resp['checkins'];
+      _elderCheckinsToday = raw is List
+          ? raw
+                .whereType<Map>()
+                .map(
+                  (e) => ElderCheckin.fromJson(Map<String, dynamic>.from(e)),
+                )
+                .where((c) => c.checkinId.isNotEmpty || c.elderUid.isNotEmpty)
+                .toList(growable: false)
+          : const [];
+    } catch (e) {
+      debugPrint('[AppState] elder checkins skipped: $e');
+    }
+  }
+
+  /// Ông/Bà bấm check-in buổi sáng ("CHÀO BUỔI SÁNG — TÔI ỔN"), idempotent theo ngày.
+  Future<({bool ok, bool alreadyCheckedIn, String? error})>
+  submitElderMorningCheckin({String? note}) async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) {
+      return (ok: false, alreadyCheckedIn: false, error: 'Chưa kết nối gia đình');
+    }
+    try {
+      final body = <String, dynamic>{};
+      if (note != null && note.trim().isNotEmpty) {
+        body['note'] = note.trim();
+      }
+      final resp = await api.post(
+        '/api/families/${family.id}/elder-checkin',
+        body,
+      );
+      final raw = resp['checkin'];
+      if (raw is Map) {
+        final checkin = ElderCheckin.fromJson(Map<String, dynamic>.from(raw));
+        final exists = _elderCheckinsToday.any(
+          (c) =>
+              (c.checkinId.isNotEmpty && c.checkinId == checkin.checkinId) ||
+              (c.elderUid == checkin.elderUid &&
+                  c.checkinDate == checkin.checkinDate),
+        );
+        if (!exists) {
+          _elderCheckinsToday = [checkin, ..._elderCheckinsToday];
+        }
+      }
+      notifyListeners();
+      return (
+        ok: true,
+        alreadyCheckedIn: resp['alreadyCheckedIn'] == true,
+        error: null,
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        alreadyCheckedIn: false,
+        error: _familyErrorMessage(e, 'Không thể gửi check-in buổi sáng'),
+      );
+    }
+  }
+
+  /// Phụ huynh tạo nhắc lịch uống thuốc cho Ông/Bà hoặc thành viên.
+  Future<String?> createMedicationReminder({
+    required String targetUid,
+    required String medicationName,
+    String? dosage,
+    String? timeOfDay,
+    DateTime? dueAt,
+  }) async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) return 'Chưa kết nối gia đình';
+    if (medicationName.trim().isEmpty) return 'Vui lòng nhập tên thuốc';
+    try {
+      final resp = await api.post(
+        '/api/families/${family.id}/medication-reminders',
+        <String, dynamic>{
+          'targetUid': targetUid.trim(),
+          'medicationName': medicationName.trim(),
+          if (dosage != null && dosage.trim().isNotEmpty)
+            'dosage': dosage.trim(),
+          if (timeOfDay != null && timeOfDay.trim().isNotEmpty)
+            'timeOfDay': timeOfDay.trim(),
+          if (dueAt != null) 'dueAt': dueAt.toUtc().toIso8601String(),
+        },
+      );
+      final raw = resp['task'];
+      if (raw is Map) {
+        final task = FamilyTask.fromJson(Map<String, dynamic>.from(raw));
+        if (task.id.isNotEmpty) {
+          _familyTasks = [task, ..._familyTasks.where((t) => t.id != task.id)];
+          _syncMedicationRemindersForTasks();
+        }
+      }
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return _familyErrorMessage(e, 'Không tạo được nhắc uống thuốc');
+    }
+  }
+
+  int _medicationNotificationId(String taskId) =>
+      ('med_task_$taskId').hashCode & 0x7FFFFFFF;
+
+  void _syncMedicationRemindersForTasks() {
+    final me = _currentUserUid;
+    final activeIds = <String>{};
+    final now = DateTime.now();
+    for (final t in _familyTasks) {
+      if (t.category != 'medicine' || !t.isOpen) continue;
+      if (me != null && me.isNotEmpty && t.assigneeUid != me) continue;
+      if (!(t.isForToday || (t.remindAt == null && t.dueAt == null))) continue;
+      activeIds.add(t.id);
+      if (!_scheduledMedicationAlertIds.contains(t.id)) {
+        _scheduledMedicationAlertIds.add(t.id);
+        final due = t.remindAt ?? t.dueAt;
+        if (due == null || !due.isAfter(now)) {
+          unawaited(
+            NotificationService.instance.showFamilyAlertNotification(
+              id: _medicationNotificationId(t.id),
+              title: 'Nhắc uống thuốc',
+              body: t.title,
+              payload: 'med_task:${t.id}',
+            ),
+          );
+        }
+      }
+    }
+    final obsolete = _scheduledMedicationAlertIds
+        .where((id) => !activeIds.contains(id))
+        .toList(growable: false);
+    for (final id in obsolete) {
+      _scheduledMedicationAlertIds.remove(id);
+      unawaited(
+        NotificationService.instance.cancelNotification(
+          _medicationNotificationId(id),
+        ),
+      );
+    }
+  }
+
+  void _clearMedicationReminders() {
+    final ids = _scheduledMedicationAlertIds.toList(growable: false);
+    _scheduledMedicationAlertIds.clear();
+    for (final id in ids) {
+      unawaited(
+        NotificationService.instance.cancelNotification(
+          _medicationNotificationId(id),
+        ),
+      );
     }
   }
 
@@ -3277,6 +3509,7 @@ class AppState extends ChangeNotifier {
               ? t.copyWith(status: 'done', doneAt: DateTime.now())
               : t,
       ];
+      _syncMedicationRemindersForTasks();
       notifyListeners();
       await _refreshFamilyTasks(api, family.id);
       notifyListeners();
@@ -3321,7 +3554,7 @@ class AppState extends ChangeNotifier {
         (alert.isSignalLost || alert.isSignalRecovered) &&
         alert.childUid != null &&
         alert.childUid == _currentUserUid;
-    if (myFamily?.iAmChild == true &&
+    if (myFamily?.iAmMonitoredRole == true &&
         (alert.isSafeZoneExit ||
             alert.isSafeZoneEnter ||
             isSelfSignalAlert ||
@@ -3375,6 +3608,7 @@ class AppState extends ChangeNotifier {
         _familyTasks = exists
             ? [for (final t in _familyTasks) t.id == task.id ? task : t]
             : [task, ..._familyTasks];
+        _syncMedicationRemindersForTasks();
         _lastFamilyTaskNotice = switch (task.status) {
           'done' => 'Con vừa báo làm xong “${task.title}” — vào khen con nhé!',
           'confirmed' => 'Bố mẹ đã khen con hoàn thành “${task.title}”!',
@@ -8229,6 +8463,8 @@ class AppState extends ChangeNotifier {
     unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
     _clearCurrentUserInvitationState();
+    _elderCheckinsToday = const [];
+    _clearMedicationReminders();
     _userPublicKeyCache.clear();
     _chatKeyCache.clear();
     _chatKeyModeCache.clear();

@@ -27,6 +27,7 @@ String? _strOrNull(dynamic raw) {
 abstract final class FamilyRole {
   static const String parent = 'parent';
   static const String child = 'child';
+  static const String elder = 'elder';
 
   static String? normalize(dynamic raw) {
     final v = _str(raw).toLowerCase();
@@ -34,9 +35,15 @@ abstract final class FamilyRole {
     if (v == parent ||
         v == 'phụ huynh' ||
         v == 'guardian' ||
-        v == 'head' ||
-        v == 'elder') {
+        v == 'head') {
       return parent;
+    }
+    if (v == elder ||
+        v == 'ông/bà' ||
+        v == 'ông bà' ||
+        v == 'ong/ba' ||
+        v == 'ong ba') {
+      return elder;
     }
     if (v == child || v == 'con') return child;
     if (v == 'member') return child;
@@ -45,6 +52,7 @@ abstract final class FamilyRole {
 
   static String label(String? role) => switch (normalize(role)) {
     parent => 'Phụ huynh',
+    elder => 'Ông/Bà',
     child => 'Con',
     _ => 'Thành viên',
   };
@@ -95,6 +103,8 @@ class FamilyMember {
 
   bool get isParent => FamilyRole.normalize(role) == FamilyRole.parent;
   bool get isChild => FamilyRole.normalize(role) == FamilyRole.child;
+  bool get isElder => FamilyRole.normalize(role) == FamilyRole.elder;
+  bool get isMonitoredRole => isChild || isElder;
   String get roleLabel => FamilyRole.label(role);
 
   /// Nhãn phụ: ưu tiên quan hệ cụ thể, kèm vai trò nếu khác nhau.
@@ -180,12 +190,16 @@ class Family {
 
   bool get iAmParent => FamilyRole.normalize(myRole) == FamilyRole.parent;
   bool get iAmChild => FamilyRole.normalize(myRole) == FamilyRole.child;
+  bool get iAmElder => FamilyRole.normalize(myRole) == FamilyRole.elder;
+  bool get iAmMonitoredRole => iAmChild || iAmElder;
   String get myRoleLabel => FamilyRole.label(myRole);
 
   List<FamilyMember> get parents =>
       members.where((m) => m.isParent).toList(growable: false);
   List<FamilyMember> get children =>
       members.where((m) => m.isChild).toList(growable: false);
+  List<FamilyMember> get elders =>
+      members.where((m) => m.isElder).toList(growable: false);
 
   FamilyMember? memberByUid(String uid) {
     for (final m in members) {
@@ -327,6 +341,7 @@ class FamilyAlert {
   bool get isDisasterSafe => type == 'disaster_safe';
   bool get isDisasterNeedHelp => type == 'disaster_need_help';
   bool get isDisasterResolved => type == 'disaster_resolved';
+  bool get isElderMorningCheckin => type == 'elder_morning_checkin';
   bool get isMemberEvent =>
       isMemberJoined || isMemberRemoved || isMemberRoleChanged;
 
@@ -362,6 +377,7 @@ class FamilyAlert {
     'disaster_safe' => 'Thành viên báo tôi ổn',
     'disaster_need_help' => 'Thành viên cần giúp đỡ',
     'disaster_resolved' => 'Đã kết thúc chế độ thiên tai',
+    'elder_morning_checkin' => 'Ông/Bà đã check-in buổi sáng',
     _ => 'Thông báo gia đình',
   };
 
@@ -615,6 +631,36 @@ class FamilyMemberProtectionHealth {
       notificationsEnabled: json['notificationsEnabled'] != false,
       backgroundServiceRunning: json['backgroundServiceRunning'] != false,
       checkedAt: _parseDate(json['checkedAt']),
+    );
+  }
+}
+
+/// Bản ghi check-in buổi sáng của Ông/Bà (R4.4).
+class ElderCheckin {
+  const ElderCheckin({
+    required this.checkinId,
+    required this.familyId,
+    required this.elderUid,
+    required this.checkinDate,
+    this.checkedInAt,
+    this.note,
+  });
+
+  final String checkinId;
+  final String familyId;
+  final String elderUid;
+  final String checkinDate;
+  final DateTime? checkedInAt;
+  final String? note;
+
+  factory ElderCheckin.fromJson(Map<String, dynamic> json) {
+    return ElderCheckin(
+      checkinId: _str(json['checkinId'] ?? json['id']),
+      familyId: _str(json['familyId']),
+      elderUid: _str(json['elderUid'] ?? json['uid'] ?? json['userId']),
+      checkinDate: _str(json['checkinDate'] ?? json['date']),
+      checkedInAt: _parseDate(json['checkedInAt'] ?? json['createdAt']),
+      note: _strOrNull(json['note']),
     );
   }
 }

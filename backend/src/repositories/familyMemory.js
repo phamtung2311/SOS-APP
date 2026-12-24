@@ -21,6 +21,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
   const protectionHealthMap = new Map(); // uid -> snapshot
   const disasterSessionsMap = new Map(); // sessionId -> session
   const disasterCheckinsMap = new Map(); // `${sessionId}:${userUid}` -> checkin
+  const elderCheckinsMap = new Map(); // `${familyId}:${elderUid}:${date}` -> checkin
 
   const key = (familyId, uid) => `${familyId}:${uid}`;
   const rawMembers = (familyId) => [...membersMap.values()]
@@ -75,7 +76,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     familyId,
     uid,
     role,
-    dbRole: dbRole ?? (role === 'parent' ? 'parent' : 'child'),
+    dbRole: dbRole ?? (role === 'parent' ? 'parent' : role === 'elder' ? 'elder' : 'child'),
     relation: relation || defaultRelationForRole(role),
     guardianUid: null,
     guardianStatus: 'none',
@@ -136,8 +137,12 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       if (!m || m.status !== 'active') return null;
       if (role !== undefined) {
         m.role = role;
-        m.dbRole = role === 'parent' ? (m.dbRole === 'head' ? 'head' : 'parent') : 'child';
-        if (role === 'child') m.ghostUntil = null;
+        m.dbRole = role === 'parent'
+          ? (m.dbRole === 'head' ? 'head' : 'parent')
+          : role === 'elder'
+            ? 'elder'
+            : 'child';
+        if (role === 'child' || role === 'elder') m.ghostUntil = null;
       }
       if (relation !== undefined) m.relation = relation || defaultRelationForRole(m.role);
       return publicMember(m);
@@ -304,7 +309,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
 
     async isChild(uid) {
       return [...membersMap.values()].some(
-        (m) => m.uid === uid && m.status === 'active' && m.role === 'child',
+        (m) => m.uid === uid && m.status === 'active' && (m.role === 'child' || m.role === 'elder'),
       );
     },
 
@@ -396,7 +401,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
             familyId: membership.familyId,
             familyRole: other.role,
             relation: circleRelationFor(me, other),
-            isGuardian: (me.role === 'parent' && other.role === 'child')
+            isGuardian: (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
               || other.guardianUid === uid,
             alertEnabled: me.alertEnabled,
             canViewLocation: other.canViewLocation,
@@ -424,7 +429,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         memberUid: targetUid,
         familyId,
         relation: circleRelationFor(viewer, target),
-        isGuardian: (viewer.role === 'parent' && target.role === 'child')
+        isGuardian: (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
           || target.guardianUid === viewerUid,
         alertEnabled: viewer.alertEnabled,
         canViewLocation: target.canViewLocation,
@@ -526,7 +531,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       const target = membersMap.get(key(familyId, targetUid));
       const callerIsGuardian = (target.guardianUid === guardianUid
           && ['pending', 'accepted'].includes(target.guardianStatus))
-        || (guardian.role === 'parent' && target.role === 'child');
+        || (guardian.role === 'parent' && (target.role === 'child' || target.role === 'elder'));
       if (!callerIsGuardian) {
         if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
           return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
@@ -622,7 +627,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
 
     async listSignalMembers() {
       return [...membersMap.values()]
-        .filter((m) => m.status === 'active' && m.role === 'child')
+        .filter((m) => m.status === 'active' && (m.role === 'child' || m.role === 'elder'))
         .map((m) => {
           const loc = locationsMap.get(m.uid) ?? null;
           const u = usersMap.get(m.uid) ?? {};
@@ -936,6 +941,34 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       };
       disasterCheckinsMap.set(k, record);
       return structuredClone(record);
+    },
+
+    // --- Grandparent Morning Check-in (R4.4) ---
+    async recordElderCheckin({ checkinId, familyId, elderUid, checkinDate, note = null }) {
+      const k = `${familyId}:${elderUid}:${checkinDate}`;
+      const existing = elderCheckinsMap.get(k);
+      if (existing) {
+        return { alreadyCheckedIn: true, checkin: structuredClone(existing) };
+      }
+      const u = usersMap.get(elderUid) ?? {};
+      const record = {
+        checkinId,
+        familyId,
+        elderUid,
+        elderName: u.displayName ?? 'Ông/Bà',
+        checkinDate,
+        checkedInAt: new Date().toISOString(),
+        note,
+      };
+      elderCheckinsMap.set(k, record);
+      return { alreadyCheckedIn: false, checkin: structuredClone(record) };
+    },
+
+    async listElderCheckinsForDate(familyId, checkinDate) {
+      return [...elderCheckinsMap.values()]
+        .filter((c) => c.familyId === familyId && c.checkinDate === checkinDate)
+        .sort((a, b) => b.checkedInAt.localeCompare(a.checkedInAt))
+        .map((c) => structuredClone(c));
     },
   };
 

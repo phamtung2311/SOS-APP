@@ -282,16 +282,17 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       const current = await memberRow(db, familyId, uid);
       if (!current) return null;
       const nextRole = role ?? current.role;
-      // Chủ hộ giữ 'head' khi vẫn là phụ huynh; hạ xuống con thì thành child
-      // và mất quyền ghost ngay (trigger CSDL cũng chặn).
+      // Chủ hộ giữ 'head' khi vẫn là phụ huynh; hạ xuống con/ông bà thì mất quyền ghost ngay.
       const dbRole = nextRole === 'parent'
         ? (current.dbRole === 'head' ? 'head' : 'parent')
-        : 'child';
+        : nextRole === 'elder'
+          ? 'elder'
+          : 'child';
       const label = relation ?? current.relation;
       await db.query(
         `UPDATE family_members
          SET family_role = $3::text, family_relation = $4, relation_label = $5,
-             ghost_until = CASE WHEN $3::text = 'child' THEN NULL ELSE ghost_until END
+             ghost_until = CASE WHEN $3::text IN ('child', 'elder') THEN NULL ELSE ghost_until END
          WHERE family_id = $1 AND user_uid = $2 AND status = 'active'`,
         [familyId, uid, dbRole, relationCodeForLabel(label, nextRole), label],
       );
@@ -711,7 +712,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
             familyId,
             familyRole: other.role,
             relation: circleRelationFor(me, other),
-            isGuardian: (me.role === 'parent' && other.role === 'child')
+            isGuardian: (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
               || other.guardianUid === uid,
             alertEnabled: me.alertEnabled,
             canViewLocation: other.canViewLocation,
@@ -742,7 +743,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         memberUid: targetUid,
         familyId,
         relation: circleRelationFor(viewer, target),
-        isGuardian: (viewer.role === 'parent' && target.role === 'child')
+        isGuardian: (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
           || target.guardianUid === viewerUid,
         alertEnabled: viewer.alertEnabled,
         canViewLocation: target.canViewLocation,
@@ -1596,6 +1597,65 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         note: c.note ?? null,
         updatedAt: toIsoOrNull(c.updated_at),
       };
+    },
+
+    // --- Grandparent Morning Check-in (R4.4) ---
+    async recordElderCheckin({ checkinId, familyId, elderUid, checkinDate, note = null }) {
+      const inserted = await db.query(
+        `INSERT INTO elder_daily_checkins
+           (checkin_id, family_id, elder_uid, checkin_date, note)
+         VALUES ($1, $2, $3, $4::date, $5)
+         ON CONFLICT (family_id, elder_uid, checkin_date) DO NOTHING
+         RETURNING *`,
+        [checkinId, familyId, elderUid, checkinDate, note],
+      );
+      const alreadyCheckedIn = inserted.length === 0;
+      const rows = inserted.length
+        ? inserted
+        : await db.query(
+            `SELECT * FROM elder_daily_checkins
+             WHERE family_id = $1 AND elder_uid = $2 AND checkin_date = $3::date
+             LIMIT 1`,
+            [familyId, elderUid, checkinDate],
+          );
+      const r = rows[0];
+      const u = await db.query('SELECT display_name FROM users WHERE uid = $1', [elderUid]);
+      return {
+        alreadyCheckedIn,
+        checkin: {
+          checkinId: r.checkin_id,
+          familyId: r.family_id,
+          elderUid: r.elder_uid,
+          elderName: u[0]?.display_name ?? 'Ông/Bà',
+          checkinDate: typeof r.checkin_date === 'string'
+            ? r.checkin_date.slice(0, 10)
+            : new Date(r.checkin_date).toISOString().slice(0, 10),
+          checkedInAt: toIsoOrNull(r.checked_in_at),
+          note: r.note ?? null,
+        },
+      };
+    },
+
+    async listElderCheckinsForDate(familyId, checkinDate) {
+      const rows = await db.query(
+        `SELECT ec.*, u.display_name
+         FROM elder_daily_checkins ec
+         INNER JOIN users u ON u.uid = ec.elder_uid
+         WHERE ec.family_id = $1 AND ec.checkin_date = $2::date
+         ORDER BY ec.checked_in_at DESC`,
+        [familyId, checkinDate],
+      );
+      return rows.map((r) => ({
+        checkinId: r.checkin_id,
+        familyId: r.family_id,
+        elderUid: r.elder_uid,
+        elderName: r.display_name ?? 'Ông/Bà',
+        checkinDate: typeof r.checkin_date === 'string'
+          ? r.checkin_date.slice(0, 10)
+          : new Date(r.checkin_date).toISOString().slice(0, 10),
+        checkedInAt: toIsoOrNull(r.checked_in_at),
+        note: r.note ?? null,
+      }));
     },
   };
 

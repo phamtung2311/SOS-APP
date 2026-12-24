@@ -74,6 +74,7 @@ class FakeBackendStore {
   final Map<String, Map<String, dynamic>> disasterSessionsByFamily = {};
   final Map<String, Map<String, Map<String, dynamic>>>
   disasterCheckinsByFamily = {};
+  final Map<String, List<Map<String, dynamic>>> elderCheckinsByFamily = {};
   final Map<String, Map<String, dynamic>> safeZones = {};
   final Map<String, String> avatarByUid = {};
   bool enforceFamilyForSos = false;
@@ -81,6 +82,7 @@ class FakeBackendStore {
   int _familySeq = 0;
   int _taskSeq = 0;
   int _alertSeq = 0;
+  int _checkinSeq = 0;
   final Map<String, Map<String, dynamic>> locations = {};
   final List<Map<String, dynamic>> geofenceEvents = [];
   final Map<String, Map<String, dynamic>> sosEvents = {};
@@ -427,11 +429,27 @@ class FakeBackendApiClient implements BackendApiClient {
               .where((m) => m['uid'] == actingUid)
               .firstOrNull;
           var tasks = store.familyTasks[segs[2]] ?? const [];
-          if (me?['role'] == 'child') {
+          if (me?['role'] == 'child' || me?['role'] == 'elder') {
             tasks = tasks.where((t) => t['assigneeUid'] == actingUid).toList();
           }
           return {
             'tasks': tasks.map((t) => Map<String, dynamic>.from(t)).toList(),
+          };
+        }
+        if (segs.length == 5 &&
+            segs[3] == 'elder-checkin' &&
+            segs[4] == 'today') {
+          final now = store.nowProvider().toUtc();
+          final today =
+              '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+          final list = (store.elderCheckinsByFamily[segs[2]] ?? const [])
+              .where((c) => c['checkinDate'] == today)
+              .map((c) => Map<String, dynamic>.from(c))
+              .toList();
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'date': today,
+            'checkins': list,
           };
         }
         if (segs.length == 4 && segs[3] == 'chat') {
@@ -1069,15 +1087,110 @@ class FakeBackendApiClient implements BackendApiClient {
         }
         throw const NotFoundException(404, 'Alert not found');
       }
+      if (segs.length == 4 && segs[3] == 'elder-checkin') {
+        final now = store.nowProvider().toUtc();
+        final today =
+            '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+        final list = store.elderCheckinsByFamily.putIfAbsent(
+          familyId,
+          () => <Map<String, dynamic>>[],
+        );
+        final existing = list
+            .where(
+              (c) =>
+                  c['elderUid'] == actingUid && c['checkinDate'] == today,
+            )
+            .firstOrNull;
+        if (existing != null) {
+          return <String, dynamic>{
+            'ok': true,
+            'alreadyCheckedIn': true,
+            'checkin': Map<String, dynamic>.from(existing),
+          };
+        }
+        final checkin = <String, dynamic>{
+          'checkinId': 'checkin_${++store._checkinSeq}',
+          'familyId': familyId,
+          'elderUid': actingUid,
+          'checkinDate': today,
+          'checkedInAt': now.toIso8601String(),
+          if (data['note'] != null) 'note': data['note'],
+        };
+        list.insert(0, checkin);
+        final me = members.where((m) => m['uid'] == actingUid).firstOrNull;
+        _addAlert(
+          familyId,
+          'elder_morning_checkin',
+          'Ông/Bà đã check-in buổi sáng',
+          '${me?['displayName'] ?? 'Ông/Bà'} báo an toàn buổi sáng',
+          childUid: actingUid,
+        );
+        return <String, dynamic>{
+          'ok': true,
+          'alreadyCheckedIn': false,
+          'checkin': Map<String, dynamic>.from(checkin),
+        };
+      }
+      if (segs.length == 4 && segs[3] == 'medication-reminders') {
+        _requireParent(family);
+        final targetUid = (data['targetUid'] ?? '').toString().trim();
+        final assignee = members.where((m) => m['uid'] == targetUid).firstOrNull;
+        if (assignee == null) {
+          throw const BackendApiException(
+            400,
+            'Target member not found in family',
+            code: 'INVALID_ASSIGNEE',
+          );
+        }
+        final medName = (data['medicationName'] ?? '').toString().trim();
+        if (medName.isEmpty) {
+          throw const BackendApiException(
+            400,
+            'medicationName is required',
+            code: 'BAD_REQUEST',
+          );
+        }
+        final dosage = (data['dosage'] ?? '').toString().trim();
+        final timeOfDay = (data['timeOfDay'] ?? '').toString().trim();
+        final title = dosage.isNotEmpty ? '$medName ($dosage)' : medName;
+        final id = 'task_${++store._taskSeq}';
+        final now = store.nowProvider();
+        final task = <String, dynamic>{
+          'id': id,
+          'occurrenceId': id,
+          'taskId': id,
+          'familyId': familyId,
+          'createdBy': actingUid,
+          'assigneeUid': targetUid,
+          'title': title,
+          'description': timeOfDay.isNotEmpty ? 'Giờ uống: $timeOfDay' : null,
+          'category': 'medicine',
+          'remindAt': data['dueAt'] ?? now.toIso8601String(),
+          'dueAt': data['dueAt'] ?? now.toIso8601String(),
+          'repeat': 'daily',
+          'status': 'pending',
+          'doneAt': null,
+          'confirmedAt': null,
+          'confirmedBy': null,
+          'createdAt': now.toIso8601String(),
+        };
+        store.familyTasks.putIfAbsent(familyId, () => []).insert(0, task);
+        store.realtime.emit('family:task', {'task': task});
+        return <String, dynamic>{
+          'ok': true,
+          'task': Map<String, dynamic>.from(task),
+        };
+      }
       if (segs.length == 4 && segs[3] == 'tasks') {
         _requireParent(family);
         final assignee = members
             .where((m) => m['uid'] == data['assigneeUid'])
             .firstOrNull;
-        if (assignee == null || assignee['role'] != 'child') {
+        if (assignee == null ||
+            (assignee['role'] != 'child' && assignee['role'] != 'elder')) {
           throw const BackendApiException(
             400,
-            'Assignee must be a child in family',
+            'Assignee must be a child or elder in family',
             code: 'INVALID_ASSIGNEE',
           );
         }

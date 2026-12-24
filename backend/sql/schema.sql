@@ -665,7 +665,8 @@ CREATE TABLE IF NOT EXISTS family_alerts (
       'disaster_activated',
       'disaster_safe',
       'disaster_need_help',
-      'disaster_resolved'
+      'disaster_resolved',
+      'elder_morning_checkin'
     )
   ),
   severity VARCHAR(16) NOT NULL DEFAULT 'HIGH'
@@ -946,6 +947,22 @@ DROP TRIGGER IF EXISTS trg_family_disaster_checkins_updated_at ON family_disaste
 CREATE TRIGGER trg_family_disaster_checkins_updated_at
   BEFORE UPDATE ON family_disaster_checkins
   FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
+
+-- 30. Check-in buổi sáng hằng ngày cho Ông/Bà (R4.4)
+CREATE TABLE IF NOT EXISTS elder_daily_checkins (
+  checkin_id TEXT PRIMARY KEY,
+  family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+  elder_uid VARCHAR(128) NOT NULL,
+  checkin_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  checked_in_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  note TEXT NULL,
+  FOREIGN KEY (family_id, elder_uid)
+    REFERENCES family_members(family_id, user_uid)
+    ON DELETE CASCADE,
+  UNIQUE (family_id, elder_uid, checkin_date)
+);
+CREATE INDEX IF NOT EXISTS idx_elder_daily_checkins_family_date
+  ON elder_daily_checkins (family_id, checkin_date DESC);
 
 -- =============================================================================
 -- PHẦN 8: TRIGGER NGHIỆP VỤ & BẢO MẬT CHUYÊN SÂU (DEFENSE-IN-DEPTH)
