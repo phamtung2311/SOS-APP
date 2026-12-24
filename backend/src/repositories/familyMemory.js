@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   circleRelationFor,
+  computeDrillCadence,
   defaultRelationForRole,
   isGhostUntilActive,
   toIsoOrNull,
@@ -22,6 +23,8 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
   const disasterSessionsMap = new Map(); // sessionId -> session
   const disasterCheckinsMap = new Map(); // `${sessionId}:${userUid}` -> checkin
   const elderCheckinsMap = new Map(); // `${familyId}:${elderUid}:${date}` -> checkin
+  const drillsMap = new Map(); // drillId -> drill
+  const drillReceiptsMap = new Map(); // `${drillId}:${userUid}` -> receipt
 
   const key = (familyId, uid) => `${familyId}:${uid}`;
   const rawMembers = (familyId) => [...membersMap.values()]
@@ -969,6 +972,143 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         .filter((c) => c.familyId === familyId && c.checkinDate === checkinDate)
         .sort((a, b) => b.checkedInAt.localeCompare(a.checkedInAt))
         .map((c) => structuredClone(c));
+    },
+
+    // --- Monthly SOS Drill (R4.6) ---
+    async createSosDrill({ drillId, familyId, initiatedByUid, title, createdAt = null }) {
+      const now = toIsoOrNull(createdAt) ?? new Date().toISOString();
+      const drill = {
+        drillId,
+        familyId,
+        initiatedByUid,
+        title,
+        status: 'active',
+        isDrill: true,
+        createdAt: now,
+        completedAt: null,
+      };
+      drillsMap.set(drillId, drill);
+      for (const m of rawMembers(familyId)) {
+        const isInitiator = m.uid === initiatedByUid;
+        drillReceiptsMap.set(`${drillId}:${m.uid}`, {
+          drillId,
+          familyId,
+          userUid: m.uid,
+          deliveredAt: isInitiator ? now : null,
+          participatedAt: isInitiator ? now : null,
+          healthSnapshot: null,
+          deviceLabel: null,
+          updatedAt: now,
+        });
+      }
+      const report = await repo.getSosDrillReport(familyId, drillId);
+      return { drill: structuredClone(drill), report };
+    },
+
+    async listSosDrills(familyId, { now = new Date() } = {}) {
+      const drills = [...drillsMap.values()]
+        .filter((d) => d.familyId === familyId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((d) => structuredClone(d));
+      const cadence = computeDrillCadence(drills, now);
+      const latestReport = drills.length
+        ? await repo.getSosDrillReport(familyId, drills[0].drillId, { now })
+        : null;
+      return { drills, latestReport, cadence };
+    },
+
+    async ackSosDrill({
+      familyId,
+      drillId,
+      userUid,
+      ackType,
+      healthSnapshot = null,
+      deviceLabel = null,
+    }) {
+      const drill = drillsMap.get(drillId);
+      if (!drill || drill.familyId !== familyId) return null;
+      const now = new Date().toISOString();
+      const k = `${drillId}:${userUid}`;
+      const prev = drillReceiptsMap.get(k);
+      const receipt = {
+        drillId,
+        familyId,
+        userUid,
+        deliveredAt: prev?.deliveredAt ?? now,
+        participatedAt:
+          ackType === 'participated'
+            ? (prev?.participatedAt ?? now)
+            : (prev?.participatedAt ?? null),
+        healthSnapshot: healthSnapshot ? structuredClone(healthSnapshot) : (prev?.healthSnapshot ?? null),
+        deviceLabel: deviceLabel ?? prev?.deviceLabel ?? null,
+        updatedAt: now,
+      };
+      drillReceiptsMap.set(k, receipt);
+
+      const members = rawMembers(familyId);
+      const allParticipated = members.length > 0 && members.every((m) => {
+        const rec = drillReceiptsMap.get(`${drillId}:${m.uid}`);
+        return Boolean(rec?.participatedAt);
+      });
+      if (allParticipated) {
+        drill.status = 'completed';
+        drill.completedAt = drill.completedAt ?? now;
+      }
+
+      const report = await repo.getSosDrillReport(familyId, drillId);
+      return { receipt: structuredClone(receipt), report };
+    },
+
+    async getSosDrillReport(familyId, drillId, { now = new Date() } = {}) {
+      const drill = drillsMap.get(drillId);
+      if (!drill || drill.familyId !== familyId) return null;
+      const members = rawMembers(familyId).map(publicMember);
+
+      const memberEntries = [];
+      const notReceivedMembers = [];
+      let deliveredCount = 0;
+      let participatedCount = 0;
+
+      for (const m of members) {
+        const rec = drillReceiptsMap.get(`${drillId}:${m.uid}`);
+        const deliveredAt = rec?.deliveredAt ?? null;
+        const participatedAt = rec?.participatedAt ?? null;
+        const received = Boolean(deliveredAt || participatedAt);
+        if (deliveredAt) deliveredCount += 1;
+        if (participatedAt) participatedCount += 1;
+        if (!received) {
+          notReceivedMembers.push({
+            uid: m.uid,
+            displayName: m.displayName,
+            familyRole: m.role,
+            reason: 'NO_DELIVERY_ACK',
+          });
+        }
+        memberEntries.push({
+          uid: m.uid,
+          displayName: m.displayName,
+          familyRole: m.role,
+          deliveredAt,
+          participatedAt,
+          healthSnapshot: rec?.healthSnapshot ? structuredClone(rec.healthSnapshot) : null,
+          deviceLabel: rec?.deviceLabel ?? null,
+          received,
+        });
+      }
+
+      const drills = [...drillsMap.values()].filter((d) => d.familyId === familyId);
+      const cadence = computeDrillCadence(drills, now);
+
+      return {
+        drill: structuredClone(drill),
+        totalMembers: members.length,
+        deliveredCount,
+        participatedCount,
+        notReceivedCount: notReceivedMembers.length,
+        notReceivedMembers,
+        members: memberEntries,
+        cadence,
+      };
     },
   };
 

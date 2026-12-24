@@ -109,6 +109,7 @@ const ALERT_API_TO_DB = new Map([
   ['disaster_need_help', 'disaster_need_help'],
   ['disaster_resolved', 'disaster_resolved'],
   ['elder_morning_checkin', 'elder_morning_checkin'],
+  ['sos_drill', 'sos_drill'],
 ]);
 const ALERT_DB_TO_API = new Map([...ALERT_API_TO_DB.entries()].map(([a, b]) => [b, a]));
 export const alertTypeToDb = (type) => ALERT_API_TO_DB.get(type) ?? type;
@@ -137,6 +138,7 @@ export function alertSeverityForDbType(dbType) {
       'disaster_safe',
       'disaster_resolved',
       'elder_morning_checkin',
+      'sos_drill',
     ].includes(dbType)
   ) {
     return 'INFO';
@@ -162,4 +164,25 @@ export function toIsoOrNull(value) {
 
 export function isGhostUntilActive(ghostUntil) {
   return Boolean(ghostUntil && new Date(ghostUntil).getTime() > Date.now());
+}
+
+const DRILL_CADENCE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function computeDrillCadence(drills, now = new Date()) {
+  const list = Array.isArray(drills) ? drills : [];
+  if (!list.length) {
+    return { lastDrillAt: null, nextRecommendedAt: null, isDue: true };
+  }
+  const sorted = [...list].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+  const lastDrillAt = toIsoOrNull(sorted[0].createdAt);
+  if (!lastDrillAt) {
+    return { lastDrillAt: null, nextRecommendedAt: null, isDue: true };
+  }
+  const lastMs = new Date(lastDrillAt).getTime();
+  const nextRecommendedAt = new Date(lastMs + DRILL_CADENCE_MS).toISOString();
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const isDue = nowMs - lastMs >= DRILL_CADENCE_MS;
+  return { lastDrillAt, nextRecommendedAt, isDue };
 }

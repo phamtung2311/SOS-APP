@@ -5,6 +5,7 @@ import {
   alertTypeToDb,
   apiRoleFromDb,
   circleRelationFor,
+  computeDrillCadence,
   dbRoleFromApi,
   defaultRelationForRole,
   isGhostUntilActive,
@@ -1656,6 +1657,207 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         checkedInAt: toIsoOrNull(r.checked_in_at),
         note: r.note ?? null,
       }));
+    },
+
+    // --- Monthly SOS Drill (R4.6) ---
+    async createSosDrill({ drillId, familyId, initiatedByUid, title }) {
+      const drill = await db.withTransaction(async (tx) => {
+        const rows = await tx.query(
+          `INSERT INTO sos_drills (drill_id, family_id, initiated_by_uid, title, status, is_drill)
+           VALUES ($1, $2, $3, $4, 'active', TRUE)
+           RETURNING *`,
+          [drillId, familyId, initiatedByUid, title],
+        );
+        const members = await listMembersRaw(tx, familyId);
+        for (const m of members) {
+          const isInitiator = m.uid === initiatedByUid;
+          await tx.query(
+            `INSERT INTO sos_drill_receipts
+               (drill_id, family_id, user_uid, delivered_at, participated_at)
+             VALUES ($1, $2, $3,
+                     CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END,
+                     CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END)
+             ON CONFLICT (drill_id, user_uid) DO NOTHING`,
+            [drillId, familyId, m.uid, isInitiator],
+          );
+        }
+        const r = rows[0];
+        return {
+          drillId: r.drill_id,
+          familyId: r.family_id,
+          initiatedByUid: r.initiated_by_uid,
+          title: r.title,
+          status: r.status,
+          isDrill: Boolean(r.is_drill),
+          createdAt: toIsoOrNull(r.created_at),
+          completedAt: toIsoOrNull(r.completed_at),
+        };
+      });
+      const report = await repo.getSosDrillReport(familyId, drill.drillId);
+      return { drill, report };
+    },
+
+    async listSosDrills(familyId, { now = new Date() } = {}) {
+      const rows = await db.query(
+        `SELECT * FROM sos_drills WHERE family_id = $1 ORDER BY created_at DESC LIMIT 50`,
+        [familyId],
+      );
+      const drills = rows.map((r) => ({
+        drillId: r.drill_id,
+        familyId: r.family_id,
+        initiatedByUid: r.initiated_by_uid,
+        title: r.title,
+        status: r.status,
+        isDrill: Boolean(r.is_drill),
+        createdAt: toIsoOrNull(r.created_at),
+        completedAt: toIsoOrNull(r.completed_at),
+      }));
+      const cadence = computeDrillCadence(drills, now);
+      const latestReport = drills.length
+        ? await repo.getSosDrillReport(familyId, drills[0].drillId, { now, drills })
+        : null;
+      return { drills, latestReport, cadence };
+    },
+
+    async ackSosDrill({
+      familyId,
+      drillId,
+      userUid,
+      ackType,
+      healthSnapshot = null,
+      deviceLabel = null,
+    }) {
+      const drillRows = await db.query(
+        'SELECT * FROM sos_drills WHERE family_id = $1 AND drill_id = $2 LIMIT 1',
+        [familyId, drillId],
+      );
+      if (!drillRows.length) return null;
+
+      const isParticipated = ackType === 'participated';
+      const snapJson = healthSnapshot ? JSON.stringify(healthSnapshot) : null;
+      const rows = await db.query(
+        `INSERT INTO sos_drill_receipts
+           (drill_id, family_id, user_uid, delivered_at, participated_at,
+            health_snapshot_json, device_label)
+         VALUES ($1, $2, $3, CURRENT_TIMESTAMP,
+                 CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END,
+                 $5::jsonb, $6)
+         ON CONFLICT (drill_id, user_uid) DO UPDATE SET
+           delivered_at = COALESCE(sos_drill_receipts.delivered_at, CURRENT_TIMESTAMP),
+           participated_at = CASE
+             WHEN $4 THEN COALESCE(sos_drill_receipts.participated_at, CURRENT_TIMESTAMP)
+             ELSE sos_drill_receipts.participated_at END,
+           health_snapshot_json = COALESCE($5::jsonb, sos_drill_receipts.health_snapshot_json),
+           device_label = COALESCE($6, sos_drill_receipts.device_label)
+         RETURNING *`,
+        [drillId, familyId, userUid, isParticipated, snapJson, deviceLabel],
+      );
+
+      const members = await listMembersRaw(db, familyId);
+      const receiptRows = await db.query(
+        'SELECT * FROM sos_drill_receipts WHERE drill_id = $1',
+        [drillId],
+      );
+      const participatedUids = new Set(
+        receiptRows.filter((r) => r.participated_at).map((r) => r.user_uid),
+      );
+      if (members.length > 0 && members.every((m) => participatedUids.has(m.uid))) {
+        await db.query(
+          `UPDATE sos_drills
+           SET status = 'completed', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)
+           WHERE drill_id = $1`,
+          [drillId],
+        );
+      }
+
+      const r = rows[0];
+      const receipt = {
+        drillId: r.drill_id,
+        familyId: r.family_id,
+        userUid: r.user_uid,
+        deliveredAt: toIsoOrNull(r.delivered_at),
+        participatedAt: toIsoOrNull(r.participated_at),
+        healthSnapshot: parseJson(r.health_snapshot_json, null),
+        deviceLabel: r.device_label ?? null,
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+      const report = await repo.getSosDrillReport(familyId, drillId);
+      return { receipt, report };
+    },
+
+    async getSosDrillReport(familyId, drillId, { now = new Date(), drills = null } = {}) {
+      const drillRows = await db.query(
+        'SELECT * FROM sos_drills WHERE family_id = $1 AND drill_id = $2 LIMIT 1',
+        [familyId, drillId],
+      );
+      if (!drillRows.length) return null;
+      const d = drillRows[0];
+      const drill = {
+        drillId: d.drill_id,
+        familyId: d.family_id,
+        initiatedByUid: d.initiated_by_uid,
+        title: d.title,
+        status: d.status,
+        isDrill: Boolean(d.is_drill),
+        createdAt: toIsoOrNull(d.created_at),
+        completedAt: toIsoOrNull(d.completed_at),
+      };
+
+      const members = await listMembersRaw(db, familyId);
+      const receiptRows = await db.query(
+        'SELECT * FROM sos_drill_receipts WHERE drill_id = $1',
+        [drillId],
+      );
+      const byUid = new Map(receiptRows.map((r) => [r.user_uid, r]));
+
+      const memberEntries = [];
+      const notReceivedMembers = [];
+      let deliveredCount = 0;
+      let participatedCount = 0;
+
+      for (const m of members) {
+        const rec = byUid.get(m.uid);
+        const deliveredAt = rec ? toIsoOrNull(rec.delivered_at) : null;
+        const participatedAt = rec ? toIsoOrNull(rec.participated_at) : null;
+        const received = Boolean(deliveredAt || participatedAt);
+        if (deliveredAt) deliveredCount += 1;
+        if (participatedAt) participatedCount += 1;
+        if (!received) {
+          notReceivedMembers.push({
+            uid: m.uid,
+            displayName: m.displayName,
+            familyRole: m.role,
+            reason: 'NO_DELIVERY_ACK',
+          });
+        }
+        memberEntries.push({
+          uid: m.uid,
+          displayName: m.displayName,
+          familyRole: m.role,
+          deliveredAt,
+          participatedAt,
+          healthSnapshot: rec ? parseJson(rec.health_snapshot_json, null) : null,
+          deviceLabel: rec?.device_label ?? null,
+          received,
+        });
+      }
+
+      const allDrills = drills ?? (await db.query(
+        'SELECT created_at FROM sos_drills WHERE family_id = $1 ORDER BY created_at DESC LIMIT 50',
+        [familyId],
+      )).map((r) => ({ createdAt: toIsoOrNull(r.created_at) }));
+      const cadence = computeDrillCadence(allDrills, now);
+
+      return {
+        drill,
+        totalMembers: members.length,
+        deliveredCount,
+        participatedCount,
+        notReceivedCount: notReceivedMembers.length,
+        notReceivedMembers,
+        members: memberEntries,
+        cadence,
+      };
     },
   };
 

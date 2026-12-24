@@ -342,6 +342,7 @@ class FamilyAlert {
   bool get isDisasterNeedHelp => type == 'disaster_need_help';
   bool get isDisasterResolved => type == 'disaster_resolved';
   bool get isElderMorningCheckin => type == 'elder_morning_checkin';
+  bool get isSosDrill => type == 'sos_drill';
   bool get isMemberEvent =>
       isMemberJoined || isMemberRemoved || isMemberRoleChanged;
 
@@ -378,6 +379,7 @@ class FamilyAlert {
     'disaster_need_help' => 'Thành viên cần giúp đỡ',
     'disaster_resolved' => 'Đã kết thúc chế độ thiên tai',
     'elder_morning_checkin' => 'Ông/Bà đã check-in buổi sáng',
+    'sos_drill' => 'Diễn tập SOS hằng tháng',
     _ => 'Thông báo gia đình',
   };
 

@@ -77,6 +77,9 @@ class FakeBackendStore {
   final Map<String, List<Map<String, dynamic>>> elderCheckinsByFamily = {};
   final Map<String, Map<String, dynamic>> trustCircleContacts = {};
   final Map<String, Map<String, dynamic>> trustCircleGrants = {};
+  final Map<String, List<Map<String, dynamic>>> sosDrillsByFamily = {};
+  final Map<String, Map<String, Map<String, dynamic>>>
+  sosDrillReceiptsByDrill = {};
   final Map<String, Map<String, dynamic>> safeZones = {};
   final Map<String, String> avatarByUid = {};
   bool enforceFamilyForSos = false;
@@ -87,6 +90,7 @@ class FakeBackendStore {
   int _checkinSeq = 0;
   int _trustContactSeq = 0;
   int _trustGrantSeq = 0;
+  int _drillSeq = 0;
   final Map<String, Map<String, dynamic>> locations = {};
   final List<Map<String, dynamic>> geofenceEvents = [];
   final Map<String, Map<String, dynamic>> sosEvents = {};
@@ -438,6 +442,60 @@ class FakeBackendApiClient implements BackendApiClient {
     return Map<String, dynamic>.from(chat);
   }
 
+  Map<String, dynamic> _buildDrillReport(
+    Map<String, dynamic> family,
+    Map<String, dynamic> drill,
+  ) {
+    final drillId = drill['drillId'].toString();
+    final familyId = family['id'].toString();
+    final membersList = family['members'] as List<Map<String, dynamic>>;
+    final receiptsMap =
+        store.sosDrillReceiptsByDrill[drillId] ??
+        const <String, Map<String, dynamic>>{};
+    final memberReceipts = <Map<String, dynamic>>[];
+    for (final m in membersList) {
+      final uid = m['uid'].toString();
+      final r = receiptsMap[uid];
+      final user = store.users[uid] ?? const <String, dynamic>{};
+      memberReceipts.add(<String, dynamic>{
+        'uid': uid,
+        'displayName': user['displayName'] ?? m['displayName'] ?? 'Thành viên',
+        'familyRole': m['role'],
+        'delivered': r?['delivered'] == true,
+        'deliveredAt': r?['deliveredAt'],
+        'participated': r?['participated'] == true,
+        'participatedAt': r?['participatedAt'],
+        'healthSnapshot': r?['healthSnapshot'],
+        'deviceLabel': r?['deviceLabel'],
+      });
+    }
+    final notReceived = memberReceipts
+        .where((m) => m['delivered'] != true)
+        .toList();
+    final drills = store.sosDrillsByFamily[familyId] ?? const [];
+    final latestCreated = drills.isEmpty
+        ? null
+        : DateTime.tryParse('${drills.first['createdAt']}');
+    final now = store.nowProvider();
+    final nextRec = latestCreated?.add(const Duration(days: 30));
+    final isDue = latestCreated == null || now.difference(latestCreated).inDays >= 30;
+    return <String, dynamic>{
+      'drill': Map<String, dynamic>.from(drill),
+      'totalMembers': memberReceipts.length,
+      'deliveredCount': memberReceipts.where((m) => m['delivered'] == true).length,
+      'participatedCount':
+          memberReceipts.where((m) => m['participated'] == true).length,
+      'notReceivedCount': notReceived.length,
+      'notReceivedMembers': notReceived,
+      'members': memberReceipts,
+      'cadence': <String, dynamic>{
+        'lastDrillAt': latestCreated?.toIso8601String(),
+        'nextRecommendedAt': nextRec?.toIso8601String(),
+        'isDue': isDue,
+      },
+    };
+  }
+
   @override
   Future<Map<String, dynamic>> get(String path) async {
     recordedCalls.add((method: 'GET', path: path, body: null));
@@ -508,6 +566,40 @@ class FakeBackendApiClient implements BackendApiClient {
         }
         if (segs.length == 4 && segs[3] == 'chat') {
           return {'chat': _ensureFamilyChat(f)};
+        }
+        if (segs.length == 4 && segs[3] == 'drills') {
+          final drills = store.sosDrillsByFamily[segs[2]] ?? const [];
+          final latest = drills.isEmpty ? null : drills.first;
+          final latestReport =
+              latest == null ? null : _buildDrillReport(f, latest);
+          final latestCreated = latest == null
+              ? null
+              : DateTime.tryParse('${latest['createdAt']}');
+          final now = store.nowProvider();
+          final isDue = latestCreated == null ||
+              now.difference(latestCreated).inDays >= 30;
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'drills': drills.map((d) => Map<String, dynamic>.from(d)).toList(),
+            'latestReport': latestReport,
+            'cadence': <String, dynamic>{
+              'lastDrillAt': latestCreated?.toIso8601String(),
+              'nextRecommendedAt': latestCreated
+                  ?.add(const Duration(days: 30))
+                  .toIso8601String(),
+              'isDue': isDue,
+            },
+          };
+        }
+        if (segs.length == 6 && segs[3] == 'drills' && segs[5] == 'report') {
+          final drills = store.sosDrillsByFamily[segs[2]] ?? const [];
+          final drill = drills
+              .where((d) => d['drillId'] == segs[4])
+              .firstOrNull;
+          if (drill == null) {
+            throw const NotFoundException(404, 'Drill not found');
+          }
+          return _buildDrillReport(f, drill);
         }
         if (segs.length == 4 && segs[3] == 'disaster') {
           final session = store.disasterSessionsByFamily[segs[2]];
@@ -1233,6 +1325,104 @@ class FakeBackendApiClient implements BackendApiClient {
           }
         }
         throw const NotFoundException(404, 'Alert not found');
+      }
+      if (segs.length == 4 && segs[3] == 'drills') {
+        _requireParent(family);
+        final now = store.nowProvider();
+        final drillId = 'drill_${++store._drillSeq}';
+        final initiator = members.where((m) => m['uid'] == actingUid).firstOrNull;
+        final drill = <String, dynamic>{
+          'drillId': drillId,
+          'familyId': familyId,
+          'initiatedByUid': actingUid,
+          'initiatedByName': initiator?['displayName'] ?? 'Phụ huynh',
+          'isDrill': true,
+          'title': (data['title'] ??
+                  '[DIỄN TẬP AN TOÀN] Kiểm tra phản ứng SOS hằng tháng')
+              .toString(),
+          'createdAt': now.toIso8601String(),
+        };
+        store.sosDrillsByFamily.putIfAbsent(familyId, () => []).insert(0, drill);
+        final receipts = store.sosDrillReceiptsByDrill.putIfAbsent(
+          drillId,
+          () => <String, Map<String, dynamic>>{},
+        );
+        for (final m in members) {
+          final uid = m['uid'].toString();
+          receipts[uid] = <String, dynamic>{
+            'uid': uid,
+            'delivered': uid == actingUid,
+            'deliveredAt': uid == actingUid ? now.toIso8601String() : null,
+            'participated': false,
+            'participatedAt': null,
+            'healthSnapshot': null,
+            'deviceLabel': null,
+          };
+        }
+        _addAlert(
+          familyId,
+          'sos_drill',
+          '[DIỄN TẬP AN TOÀN] Diễn tập SOS hằng tháng',
+          'Đây là buổi diễn tập kiểm tra thiết bị, KHÔNG phải SOS thật.',
+          childUid: actingUid,
+        );
+        store.realtime.emit('family:drill', <String, dynamic>{
+          'familyId': familyId,
+          'drill': Map<String, dynamic>.from(drill),
+        });
+        final report = _buildDrillReport(family, drill);
+        return <String, dynamic>{
+          'ok': true,
+          'drill': Map<String, dynamic>.from(drill),
+          'report': report,
+        };
+      }
+      if (segs.length == 6 && segs[3] == 'drills' && segs[5] == 'ack') {
+        final drillId = segs[4];
+        final drills = store.sosDrillsByFamily[familyId] ?? const [];
+        final drill = drills
+            .where((d) => d['drillId'] == drillId)
+            .firstOrNull;
+        if (drill == null) {
+          throw const NotFoundException(404, 'Drill not found');
+        }
+        final receipts = store.sosDrillReceiptsByDrill.putIfAbsent(
+          drillId,
+          () => <String, Map<String, dynamic>>{},
+        );
+        final nowIso = store.nowProvider().toIso8601String();
+        final r = receipts.putIfAbsent(
+          actingUid,
+          () => <String, dynamic>{
+            'uid': actingUid,
+            'delivered': false,
+            'deliveredAt': null,
+            'participated': false,
+            'participatedAt': null,
+            'healthSnapshot': null,
+            'deviceLabel': null,
+          },
+        );
+        final ackType = (data['ackType'] ?? 'delivered').toString();
+        r['delivered'] = true;
+        r['deliveredAt'] ??= nowIso;
+        if (ackType == 'participated') {
+          r['participated'] = true;
+          r['participatedAt'] ??= nowIso;
+          if (data['healthSnapshot'] is Map) {
+            r['healthSnapshot'] = Map<String, dynamic>.from(
+              data['healthSnapshot'] as Map,
+            );
+          }
+        }
+        if (data['deviceLabel'] != null) {
+          r['deviceLabel'] = data['deviceLabel'];
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'receipt': Map<String, dynamic>.from(r),
+          'report': _buildDrillReport(family, drill),
+        };
       }
       if (segs.length == 4 && segs[3] == 'elder-checkin') {
         final now = store.nowProvider().toUtc();

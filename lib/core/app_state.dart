@@ -22,6 +22,7 @@ import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
 import 'package:sos_safe_family/data/models/medical_card.dart';
+import 'package:sos_safe_family/data/models/sos_drill.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/data/models/trust_circle.dart';
 import 'package:sos_safe_family/data/services/ai_risk_analysis_service.dart';
@@ -58,6 +59,7 @@ import 'package:sos_safe_family/data/services/realtime_socket_service.dart';
 import 'package:sos_safe_family/data/services/replay_guard.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
 import 'package:sos_safe_family/data/services/sos_audio_service.dart';
+import 'package:sos_safe_family/data/services/sos_drill_service.dart';
 import 'package:sos_safe_family/data/services/sos_evidence_service.dart';
 import 'package:sos_safe_family/data/services/sos_service.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
@@ -356,6 +358,7 @@ class AppState extends ChangeNotifier {
     OfflineMapCacheService? offlineMapCacheService,
     DisasterModeService? disasterModeService,
     TrustCircleService? trustCircleService,
+    SosDrillService? sosDrillService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -469,6 +472,9 @@ class AppState extends ChangeNotifier {
           currentPublicKeyProvider: () => _userProfile?.publicKeyB64,
         );
     _trustCircleService.addListener(_onTrustCircleChanged);
+    _sosDrillService =
+        sosDrillService ?? SosDrillService(apiProvider: _tryGetApi);
+    _sosDrillService.addListener(_onSosDrillChanged);
     _deadManSwitchService = DeadManSwitchService(
       apiProvider: _tryGetApi,
       biometricService: _biometric,
@@ -621,6 +627,7 @@ class AppState extends ChangeNotifier {
   late final OfflineMapCacheService _offlineMapCacheService;
   late final DisasterModeService _disasterModeService;
   late final TrustCircleService _trustCircleService;
+  late final SosDrillService _sosDrillService;
   AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
@@ -674,6 +681,52 @@ class AppState extends ChangeNotifier {
       _trustCircleService.revokeContact(contactId);
 
   void _onTrustCircleChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  SosDrillService get sosDrillService => _sosDrillService;
+  SosDrillReport? get latestSosDrillReport => _sosDrillService.latestReport;
+  SosDrillCadence get sosDrillCadence => _sosDrillService.cadence;
+  SosDrill? get activeSosDrillNotice => _sosDrillService.activeDrillNotice;
+
+  void clearSosDrillNotice() => _sosDrillService.clearActiveDrillNotice();
+
+  Future<void> refreshSosDrills() async {
+    final family = myFamily;
+    if (family == null) return;
+    await _sosDrillService.fetchDrills(family.id);
+  }
+
+  Future<({SosDrillReport? report, String? error})>
+  startMonthlySosDrill() async {
+    final family = myFamily;
+    if (family == null) {
+      return (report: null, error: 'Chưa tham gia gia đình');
+    }
+    return _sosDrillService.startDrill(family.id);
+  }
+
+  Future<String?> participateInSosDrill({String? drillId}) async {
+    final family = myFamily;
+    if (family == null) return 'Chưa tham gia gia đình';
+    final targetId =
+        drillId ??
+        _sosDrillService.activeDrillNotice?.drillId ??
+        _sosDrillService.latestReport?.drill.drillId ??
+        (_sosDrillService.drills.isNotEmpty
+            ? _sosDrillService.drills.first.drillId
+            : '');
+    if (targetId.isEmpty) {
+      return 'Hiện chưa có đợt diễn tập SOS nào';
+    }
+    return _sosDrillService.ackParticipated(
+      familyId: family.id,
+      drillId: targetId,
+      healthSnapshot: _protectionHealthService.snapshot?.toSyncPayload(),
+    );
+  }
+
+  void _onSosDrillChanged() {
     if (!_isDisposed) notifyListeners();
   }
   DisasterSession? get activeDisasterSession =>
@@ -1138,6 +1191,8 @@ class AppState extends ChangeNotifier {
     _familyAlertSub = null;
     _familyTaskSub?.cancel();
     _familyTaskSub = null;
+    _familyDrillSub?.cancel();
+    _familyDrillSub = null;
     _families = const [];
     _familyAlerts = const [];
     _familyTasks = const [];
@@ -1365,6 +1420,14 @@ class AppState extends ChangeNotifier {
     final type = (message.data['type'] ?? '').toString().trim();
     if (type.startsWith('family')) {
       unawaited(refreshFamilyData());
+    }
+    if (type == 'sos_drill') {
+      unawaited(
+        _sosDrillService.handleIncomingDrillSignal(
+          message.data,
+          fallbackFamilyId: myFamily?.id,
+        ),
+      );
     }
     if (type == 'sos') {
       final sosId = (message.data['sosId'] ?? '').toString().trim();
@@ -2571,6 +2634,7 @@ class AppState extends ChangeNotifier {
   String? _lastFamilyTaskNotice;
   StreamSubscription<Map<String, dynamic>>? _familyAlertSub;
   StreamSubscription<Map<String, dynamic>>? _familyTaskSub;
+  StreamSubscription<Map<String, dynamic>>? _familyDrillSub;
 
   List<Family> get families => List.unmodifiable(_families);
 
@@ -2867,6 +2931,7 @@ class AppState extends ChangeNotifier {
         ]);
         unawaited(_disasterModeService.fetchStatus(family.id));
         unawaited(_trustCircleService.refreshAll());
+        unawaited(_sosDrillService.fetchDrills(family.id));
         if (!family.iAmParent) _outgoingFamilyInvitations = const [];
       } else {
         _familyAlerts = const [];
@@ -7312,12 +7377,21 @@ class AppState extends ChangeNotifier {
     if (realtime != null) {
       _familyAlertSub?.cancel();
       _familyTaskSub?.cancel();
+      _familyDrillSub?.cancel();
       _familyAlertSub = realtime
           .events('family:alert')
           .listen(_handleFamilyAlertPayload);
       _familyTaskSub = realtime
           .events('family:task')
           .listen(_handleFamilyTaskPayload);
+      _familyDrillSub = realtime.events('family:drill').listen((data) {
+        unawaited(
+          _sosDrillService.handleIncomingDrillSignal(
+            data,
+            fallbackFamilyId: myFamily?.id,
+          ),
+        );
+      });
       realtime.events('sos:ack').listen(_handleSosAckPayload);
       realtime.events('ghost:updated').listen(_handleGhostPayload);
       _sosEventsSub = realtime
@@ -8514,6 +8588,7 @@ class AppState extends ChangeNotifier {
     _protectionHealthService.clearSession();
     _disasterModeService.clearSession();
     _trustCircleService.clearSession();
+    _sosDrillService.clearSession();
     unawaited(_emergencyMedicalCardService.wipe());
     unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
@@ -8630,6 +8705,8 @@ class AppState extends ChangeNotifier {
     _disasterModeService.dispose();
     _trustCircleService.removeListener(_onTrustCircleChanged);
     _trustCircleService.dispose();
+    _sosDrillService.removeListener(_onSosDrillChanged);
+    _sosDrillService.dispose();
     _offlineMapCacheService.dispose();
     _lifecycleListener?.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
@@ -8658,6 +8735,7 @@ class AppState extends ChangeNotifier {
     _journeyUpdatedSub?.cancel();
     _familyAlertSub?.cancel();
     _familyTaskSub?.cancel();
+    _familyDrillSub?.cancel();
     _globalPositionSub?.cancel();
     for (final sub in _chatSubscriptions.values) {
       sub.cancel();

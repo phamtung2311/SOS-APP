@@ -12,6 +12,7 @@ import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_group_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
 import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
+import 'package:sos_safe_family/presentation/screens/sos_drill_screen.dart';
 import 'package:sos_safe_family/presentation/screens/trust_circle_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/family_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
@@ -716,6 +717,69 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                       ),
                     ),
                   ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          key: const Key('family_sos_drill_tile'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => open(const SosDrillScreen()),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.borderLight),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.campaign_rounded,
+                    color: Color(0xFFB45309),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Diễn tập SOS hằng tháng',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        appState.sosDrillCadence.isDue
+                            ? 'Đến kỳ kiểm tra định kỳ • Không tạo SOS thật'
+                            : 'Đã diễn tập tháng này • Xem báo cáo nhận tin',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 const Icon(
                   Icons.chevron_right_rounded,
                   color: AppColors.textSecondary,

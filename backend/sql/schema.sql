@@ -667,7 +667,8 @@ CREATE TABLE IF NOT EXISTS family_alerts (
       'disaster_safe',
       'disaster_need_help',
       'disaster_resolved',
-      'elder_morning_checkin'
+      'elder_morning_checkin',
+      'sos_drill'
     )
   ),
   severity VARCHAR(16) NOT NULL DEFAULT 'HIGH'
@@ -1011,6 +1012,47 @@ CREATE INDEX IF NOT EXISTS idx_trust_circle_grants_trusted_active
   ON trust_circle_grants (trusted_uid, status, expires_at DESC);
 CREATE INDEX IF NOT EXISTS idx_trust_circle_grants_sos
   ON trust_circle_grants (sos_id, status);
+
+-- 33. Diễn tập SOS hằng tháng (R4.6 — Tách biệt hoàn toàn khỏi sos_events)
+CREATE TABLE IF NOT EXISTS sos_drills (
+  drill_id TEXT PRIMARY KEY,
+  family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+  initiated_by_uid VARCHAR(128) NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'completed')),
+  is_drill BOOLEAN NOT NULL DEFAULT TRUE CHECK (is_drill = TRUE),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  completed_at TIMESTAMPTZ NULL,
+  FOREIGN KEY (family_id, initiated_by_uid)
+    REFERENCES family_members(family_id, user_uid)
+    ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sos_drills_family_time
+  ON sos_drills (family_id, created_at DESC);
+
+-- 34. Biên nhận tham gia & thiết bị nhận thông báo diễn tập SOS (R4.6)
+CREATE TABLE IF NOT EXISTS sos_drill_receipts (
+  drill_id TEXT NOT NULL REFERENCES sos_drills(drill_id) ON DELETE CASCADE,
+  family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
+  user_uid VARCHAR(128) NOT NULL,
+  delivered_at TIMESTAMPTZ NULL,
+  participated_at TIMESTAMPTZ NULL,
+  health_snapshot_json JSONB NULL,
+  device_label TEXT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (drill_id, user_uid),
+  FOREIGN KEY (family_id, user_uid)
+    REFERENCES family_members(family_id, user_uid)
+    ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sos_drill_receipts_family
+  ON sos_drill_receipts (family_id, drill_id);
+
+DROP TRIGGER IF EXISTS trg_sos_drill_receipts_updated_at ON sos_drill_receipts;
+CREATE TRIGGER trg_sos_drill_receipts_updated_at
+  BEFORE UPDATE ON sos_drill_receipts
+  FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
 
 -- =============================================================================
 -- PHẦN 8: TRIGGER NGHIỆP VỤ & BẢO MẬT CHUYÊN SÂU (DEFENSE-IN-DEPTH)
