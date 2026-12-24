@@ -322,6 +322,7 @@ class FamilyAlert {
   bool get isProtectionHealthDegraded => type == 'protection_health_degraded';
   bool get isProtectionHealthRecovered =>
       type == 'protection_health_recovered';
+  bool get isPickupRequest => type == 'pickup_request';
   bool get isMemberEvent =>
       isMemberJoined || isMemberRemoved || isMemberRoleChanged;
 
@@ -351,6 +352,7 @@ class FamilyAlert {
     'member_role_changed' => 'Cập nhật vai trò',
     'protection_health_degraded' => 'Sức khỏe bảo vệ suy giảm',
     'protection_health_recovered' => 'Sức khỏe bảo vệ đã khôi phục',
+    'pickup_request' => 'Yêu cầu đón con',
     _ => 'Thông báo gia đình',
   };
 

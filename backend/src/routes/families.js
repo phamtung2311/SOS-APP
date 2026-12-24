@@ -528,6 +528,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
     'task_done',
     'task_overdue',
     'protection_health_degraded',
+    'pickup_request',
   ]);
 
   router.get('/:familyId/alerts', async (req, res, next) => {
@@ -570,6 +571,160 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const alert = await repos.families.markAlertRead(family.id, req.params.alertId, req.uid);
       if (!alert) return next(httpError(404, 'NOT_FOUND', 'Alert not found'));
       res.json({ alert });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- "Đón con với" (Discreet Fake-Call + Parent Location Ping, R4.1) ---
+  const FORBIDDEN_PICKUP_KEYS = new Set([
+    'lat',
+    'lng',
+    'latitude',
+    'longitude',
+    'note',
+    'message',
+    'plaintext',
+    'noteplaintext',
+    'note_plaintext',
+    'locationplaintext',
+    'address',
+  ]);
+
+  function findForbiddenPickupKey(value, visited = new Set()) {
+    if (!value || typeof value !== 'object') return null;
+    if (visited.has(value)) return null;
+    visited.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const hit = findForbiddenPickupKey(item, visited);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    for (const [k, v] of Object.entries(value)) {
+      if (FORBIDDEN_PICKUP_KEYS.has(String(k).trim().toLowerCase())) return k;
+      const nested = findForbiddenPickupKey(v, visited);
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  function checkEncryptedStringField(fieldName, value) {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== 'string') {
+      return `${fieldName} (must be encrypted string)`;
+    }
+    const trimmed = value.trim();
+    if (/^-?\d{1,2}\.\d+\s*,\s*-?\d{1,3}\.\d+$/.test(trimmed)) {
+      return `${fieldName} (plaintext coordinates)`;
+    }
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const hit = findForbiddenPickupKey(parsed);
+        if (hit) return hit;
+      } catch {
+        // Non-JSON ciphertext string
+      }
+    }
+    return null;
+  }
+
+  router.post('/:familyId/pickup-ping', async (req, res, next) => {
+    try {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      const body = req.body ?? {};
+
+      const forbiddenKey =
+        findForbiddenPickupKey(body) ??
+        checkEncryptedStringField('encryptedLocation', body.encryptedLocation) ??
+        checkEncryptedStringField('encryptedNote', body.encryptedNote);
+      if (forbiddenKey) {
+        return next(
+          httpError(
+            400,
+            'ZERO_KNOWLEDGE_VIOLATION',
+            `Plaintext field "${forbiddenKey}" is forbidden by Zero-Knowledge policy.`,
+          ),
+        );
+      }
+
+      const encryptedLocation =
+        typeof body.encryptedLocation === 'string' ? body.encryptedLocation.trim() : '';
+      if (!encryptedLocation) {
+        return next(badRequest('encryptedLocation is required'));
+      }
+
+      const encryptedNote =
+        typeof body.encryptedNote === 'string' && body.encryptedNote.trim()
+          ? body.encryptedNote.trim()
+          : null;
+
+      const recipientKeys =
+        body.recipientKeys &&
+        typeof body.recipientKeys === 'object' &&
+        !Array.isArray(body.recipientKeys)
+          ? body.recipientKeys
+          : {};
+
+      const callerLabel =
+        typeof body.callerLabel === 'string' && body.callerLabel.trim()
+          ? body.callerLabel.trim().slice(0, 64)
+          : 'Mẹ';
+
+      const profile = await repos.users.getByUid(req.uid).catch(() => null);
+      const requesterName = profile?.displayName || me.displayName || req.user?.name || 'Thành viên';
+
+      const alert = await repos.families.createAlert({
+        id: `falert_${crypto.randomUUID()}`,
+        familyId: family.id,
+        childUid: req.uid,
+        type: 'pickup_request',
+        notifyScope: 'parents_only',
+        title: `${requesterName} gửi yêu cầu Đón con với`,
+        body: 'Yêu cầu đón an toàn kèm vị trí mã hóa E2EE.',
+        metadata: {
+          callerLabel,
+          encryptedLocation,
+          encryptedNote,
+          recipientKeys,
+          requesterUid: req.uid,
+          requesterName,
+        },
+      });
+
+      const parentUids = (family.members ?? [])
+        .filter((m) => m.role === 'parent' && m.uid !== req.uid)
+        .map((m) => m.uid);
+
+      if (parentUids.length > 0) {
+        realtime?.emitToUsers?.(parentUids, 'family:alert', alert);
+        try {
+          const tokenRows = await repos.users?.getFcmTokensByUids?.(parentUids);
+          const tokens = (Array.isArray(tokenRows) ? tokenRows : [])
+            .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))
+            .filter((t) => typeof t === 'string' && t.trim().length > 0);
+          if (tokens.length > 0) {
+            await fcmService?.sendFamilyAlertNotification?.({
+              tokens,
+              title: alert.title,
+              body: alert.body,
+              data: {
+                type: 'family_alert',
+                alertType: 'pickup_request',
+                alertId: alert.id,
+                familyId: family.id,
+                childUid: req.uid,
+              },
+            });
+          }
+        } catch {
+          // Non-fatal FCM failure
+        }
+      }
+
+      res.status(201).json({ ok: true, alert });
     } catch (err) {
       next(err);
     }

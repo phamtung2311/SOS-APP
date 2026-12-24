@@ -412,11 +412,12 @@ class FakeBackendApiClient implements BackendApiClient {
         final f = _requireFamily(segs[2]);
         if (segs.length == 3) return {'family': _familyJson(f)};
         if (segs.length == 4 && segs[3] == 'alerts') {
-          return {
-            'alerts': (store.familyAlerts[segs[2]] ?? const [])
-                .map((a) => Map<String, dynamic>.from(a))
-                .toList(),
-          };
+          final isParent = _isParent(f);
+          final list = (store.familyAlerts[segs[2]] ?? const [])
+              .where((a) => isParent || a['type'] != 'pickup_request')
+              .map((a) => Map<String, dynamic>.from(a))
+              .toList();
+          return {'alerts': list};
         }
         if (segs.length == 4 && segs[3] == 'tasks') {
           final me = (f['members'] as List<Map<String, dynamic>>)
@@ -875,6 +876,39 @@ class FakeBackendApiClient implements BackendApiClient {
       final familyId = segs[2];
       final family = _requireFamily(familyId);
       final members = family['members'] as List<Map<String, dynamic>>;
+      if (segs.length == 4 && segs[3] == 'pickup-ping') {
+        _rejectPlaintextDmsKeys({
+          for (final k in data.keys)
+            if (k == 'note' || k == 'lat' || k == 'lng' || k == 'latitude' || k == 'longitude' || k == 'plaintext' || k == 'notePlaintext')
+              k: data[k],
+        });
+        final encLoc = (data['encryptedLocation'] ?? '').toString().trim();
+        if (encLoc.isEmpty) {
+          throw const BackendApiException(
+            400,
+            'encryptedLocation is required',
+            code: 'BAD_REQUEST',
+          );
+        }
+        final callerLabel = (data['callerLabel'] ?? 'Mẹ').toString().trim();
+        final alert = _addAlert(
+          familyId,
+          'pickup_request',
+          'Con cần đón kín đáo',
+          'Gửi qua nút Đón con với ($callerLabel)',
+          childUid: actingUid,
+        );
+        alert['notifyScope'] = 'parents_only';
+        alert['metadata'] = <String, dynamic>{
+          'callerLabel': callerLabel,
+          'encryptedLocation': encLoc,
+          if (data['encryptedNote'] != null)
+            'encryptedNote': data['encryptedNote'],
+          if (data['recipientKeys'] != null)
+            'recipientKeys': data['recipientKeys'],
+        };
+        return <String, dynamic>{'ok': true, 'alert': alert};
+      }
       if (segs.length == 4 && segs[3] == 'invite-codes') {
         _requireParent(family);
         String code;

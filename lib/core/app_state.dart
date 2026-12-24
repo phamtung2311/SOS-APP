@@ -44,6 +44,7 @@ import 'package:sos_safe_family/data/services/native_security_service.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
 import 'package:sos_safe_family/data/services/offline_sms_service.dart';
+import 'package:sos_safe_family/data/services/pickup_ping_service.dart';
 import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/data/services/push_service.dart';
@@ -343,6 +344,7 @@ class AppState extends ChangeNotifier {
     OfflineSmsService? offlineSmsService,
     ProtectionHealthService? protectionHealthService,
     FallCrashService? fallCrashService,
+    PickupPingService? pickupPingService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -501,6 +503,13 @@ class AppState extends ChangeNotifier {
     _fallCrashService.onAutoSos = _handleFallCrashAutoSos;
     _fallCrashService.onCountdownStarted = _handleFallCrashCountdownStarted;
     _fallCrashService.addListener(_onFallCrashChanged);
+    _pickupPingService =
+        pickupPingService ??
+        PickupPingService(
+          apiProvider: _tryGetApi,
+          cryptoService: _crypto,
+          wrapKeyForParents: _wrapRawKeyForParents,
+        );
     try {
       FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
     } catch (_) {}
@@ -554,6 +563,7 @@ class AppState extends ChangeNotifier {
   late final OfflineSmsService _offlineSmsService;
   late final ProtectionHealthService _protectionHealthService;
   late final FallCrashService _fallCrashService;
+  late final PickupPingService _pickupPingService;
   AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
@@ -571,6 +581,7 @@ class AppState extends ChangeNotifier {
   ProtectionHealthService get protectionHealthService =>
       _protectionHealthService;
   FallCrashService get fallCrashService => _fallCrashService;
+  PickupPingService get pickupPingService => _pickupPingService;
   bool get isFallCrashCountdownActive => _fallCrashService.isCountdownActive;
   void Function(FallCrashDetectionEvent event)? onFallCrashCountdownRequested;
   ProtectionHealthSnapshot? get protectionHealthSnapshot =>
@@ -6573,6 +6584,56 @@ class AppState extends ChangeNotifier {
       }
     }
     return wrapped;
+  }
+
+  Future<Map<String, String>> _wrapRawKeyForParents(Uint8List rawKey) async {
+    final family = myFamily;
+    final parentUids = family == null
+        ? const <String>[]
+        : family.parents
+              .map((m) => m.uid)
+              .where((uid) => uid.isNotEmpty && uid != _currentUserUid)
+              .toList(growable: false);
+    if (parentUids.isEmpty) {
+      return _wrapRawKeyForAcceptedPeers(rawKey);
+    }
+    final wrapped = <String, String>{};
+    for (final uid in parentUids) {
+      try {
+        final peerKey = await resolveSosSessionKey(
+          targetUid: uid,
+          sessionKeyId: 'pickup_${family!.id}',
+        );
+        final enc = await _crypto.encryptMediaBytes(rawKey, peerKey);
+        wrapped[uid] = base64Encode(enc.toTransportBytes());
+      } catch (_) {}
+    }
+    return wrapped;
+  }
+
+  /// Gửi yêu cầu **"Đón con với" (R4.1)** kín đáo tới phụ huynh và chuẩn bị cuộc gọi giả.
+  Future<PickupPingResult> triggerPickupPing({
+    required String callerLabel,
+    Duration delay = Duration.zero,
+    String? note,
+  }) async {
+    final lat = _currentLocation?.latitude ?? _lastPosition?.latitude ?? 0.0;
+    final lng = _currentLocation?.longitude ?? _lastPosition?.longitude ?? 0.0;
+    final accuracy = _lastPosition?.accuracy;
+    final result = await _pickupPingService.sendPickupPing(
+      familyId: myFamily?.id,
+      lat: lat,
+      lng: lng,
+      accuracy: accuracy,
+      callerLabel: callerLabel,
+      note: note,
+    );
+    final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+    addAuditLog(
+      '$hhmm - Đã kích hoạt "Đón con với" ($callerLabel${delay.inSeconds > 0 ? ', trễ ${delay.inSeconds}s' : ''}${result.offlineFallback ? ', ngoại tuyến' : ''})',
+      location: (lat != 0 || lng != 0) ? LatLng(lat, lng) : null,
+    );
+    return result;
   }
 
   Future<String?> _dispatchCovertDuressSos({

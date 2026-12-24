@@ -660,7 +660,8 @@ CREATE TABLE IF NOT EXISTS family_alerts (
       'member_removed',
       'member_role_changed',
       'protection_health_degraded',
-      'protection_health_recovered'
+      'protection_health_recovered',
+      'pickup_request'
     )
   ),
   severity VARCHAR(16) NOT NULL DEFAULT 'HIGH'

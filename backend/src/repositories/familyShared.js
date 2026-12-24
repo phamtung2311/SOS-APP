@@ -92,6 +92,7 @@ const ALERT_API_TO_DB = new Map([
   ['member_role_changed', 'member_role_changed'],
   ['protection_health_degraded', 'protection_health_degraded'],
   ['protection_health_recovered', 'protection_health_recovered'],
+  ['pickup_request', 'pickup_request'],
 ]);
 const ALERT_DB_TO_API = new Map([...ALERT_API_TO_DB.entries()].map(([a, b]) => [b, a]));
 export const alertTypeToDb = (type) => ALERT_API_TO_DB.get(type) ?? type;

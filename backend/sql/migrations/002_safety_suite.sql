@@ -127,7 +127,8 @@ BEGIN
         'member_removed',
         'member_role_changed',
         'protection_health_degraded',
-        'protection_health_recovered'
+        'protection_health_recovered',
+        'pickup_request'
       )
     );
 END $$;
