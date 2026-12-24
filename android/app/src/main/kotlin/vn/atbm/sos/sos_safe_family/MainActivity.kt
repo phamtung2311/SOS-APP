@@ -58,6 +58,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var sosTriggerBridge: SosTriggerBridge? = null
     private var offlineSmsHandler: OfflineSmsHandler? = null
     private var protectionHealthHandler: ProtectionHealthHandler? = null
+    private var sensorStreamHandler: SensorStreamHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -69,6 +70,9 @@ class MainActivity : FlutterFragmentActivity() {
             attach(flutterEngine)
         }
         protectionHealthHandler = ProtectionHealthHandler(applicationContext).apply {
+            attach(flutterEngine)
+        }
+        sensorStreamHandler = SensorStreamHandler(applicationContext).apply {
             attach(flutterEngine)
         }
 
@@ -426,6 +430,8 @@ class MainActivity : FlutterFragmentActivity() {
         offlineSmsHandler = null
         protectionHealthHandler?.detach()
         protectionHealthHandler = null
+        sensorStreamHandler?.detach()
+        sensorStreamHandler = null
         if (::encryptedDbHelper.isInitialized) {
             encryptedDbHelper.close()
         }

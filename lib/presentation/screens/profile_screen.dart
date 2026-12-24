@@ -10,6 +10,7 @@ import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
+import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/offline_sms_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
 import 'package:sos_safe_family/presentation/screens/quick_trigger_settings_screen.dart';
@@ -1057,6 +1058,48 @@ class ProfileScreen extends StatelessWidget {
                           ),
                         );
                       },
+                    );
+                  },
+                ),
+                ListTile(
+                  key: const Key('profile_fall_crash_tile'),
+                  leading: const AppIconBox(
+                    icon: Icons.sensors_rounded,
+                    iconColor: AppColors.danger,
+                    backgroundColor: AppColors.dangerBg,
+                  ),
+                  title: const Text(
+                    'Phát hiện ngã & va chạm xe máy',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    state.fallCrashService.isEnabled
+                        ? 'Đang bật • Đếm ngược ${state.fallCrashService.countdownSeconds}s'
+                        : 'Đang tắt • Tự rung & đếm ngược phát SOS',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: StatusPill(
+                    label: state.fallCrashService.isEnabled ? 'Đang bật' : 'Tắt',
+                    foregroundColor: state.fallCrashService.isEnabled
+                        ? AppColors.safeGreen
+                        : AppColors.textSecondary,
+                    backgroundColor: state.fallCrashService.isEnabled
+                        ? AppColors.safeBg
+                        : AppColors.surfaceSubtle,
+                    fontSize: 11,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const FallCrashSettingsScreen(),
+                      ),
                     );
                   },
                 ),

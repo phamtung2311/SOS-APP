@@ -32,6 +32,8 @@ import 'package:sos_safe_family/data/services/device_mdm_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
 import 'package:sos_safe_family/data/services/external_sos_trigger_service.dart';
+import 'package:sos_safe_family/data/services/fall_crash_detector.dart';
+import 'package:sos_safe_family/data/services/fall_crash_service.dart';
 import 'package:sos_safe_family/data/services/key_backup_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/data/services/journey_share_link_service.dart';
@@ -340,6 +342,7 @@ class AppState extends ChangeNotifier {
     ExternalSosTriggerService? externalSosTriggerService,
     OfflineSmsService? offlineSmsService,
     ProtectionHealthService? protectionHealthService,
+    FallCrashService? fallCrashService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -487,6 +490,17 @@ class AppState extends ChangeNotifier {
     _externalSosTriggerService =
         externalSosTriggerService ?? ExternalSosTriggerService();
     _externalSosTriggerService.onTrigger = _handleExternalSosTrigger;
+    _fallCrashService =
+        fallCrashService ??
+        FallCrashService(
+          speedMpsProvider: () =>
+              (_lastPosition != null && _lastPosition!.speed >= 0)
+              ? _lastPosition!.speed
+              : null,
+        );
+    _fallCrashService.onAutoSos = _handleFallCrashAutoSos;
+    _fallCrashService.onCountdownStarted = _handleFallCrashCountdownStarted;
+    _fallCrashService.addListener(_onFallCrashChanged);
     try {
       FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
     } catch (_) {}
@@ -511,6 +525,7 @@ class AppState extends ChangeNotifier {
     unawaited(_externalSosTriggerService.initialize());
     unawaited(_offlineSmsService.initialize());
     unawaited(_protectionHealthService.checkHealth());
+    unawaited(_fallCrashService.initialize());
     try {
       _lifecycleListener = AppLifecycleListener(
         onResume: () {
@@ -538,6 +553,7 @@ class AppState extends ChangeNotifier {
   late final ExternalSosTriggerService _externalSosTriggerService;
   late final OfflineSmsService _offlineSmsService;
   late final ProtectionHealthService _protectionHealthService;
+  late final FallCrashService _fallCrashService;
   AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
@@ -554,6 +570,9 @@ class AppState extends ChangeNotifier {
   OfflineSmsService get offlineSmsService => _offlineSmsService;
   ProtectionHealthService get protectionHealthService =>
       _protectionHealthService;
+  FallCrashService get fallCrashService => _fallCrashService;
+  bool get isFallCrashCountdownActive => _fallCrashService.isCountdownActive;
+  void Function(FallCrashDetectionEvent event)? onFallCrashCountdownRequested;
   ProtectionHealthSnapshot? get protectionHealthSnapshot =>
       _protectionHealthService.snapshot;
   List<FamilyMemberProtectionHealth> get familyProtectionHealth =>
@@ -562,6 +581,29 @@ class AppState extends ChangeNotifier {
 
   void _onProtectionHealthChanged() {
     if (!_isDisposed) notifyListeners();
+  }
+
+  void _onFallCrashChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  void _handleFallCrashCountdownStarted(FallCrashDetectionEvent event) {
+    if (_isDisposed) return;
+    final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+    addAuditLog(
+      '$hhmm - ${event.isCrash ? "Phát hiện va chạm xe máy" : "Phát hiện ngã"} (${event.peakG.toStringAsFixed(1)}g): bắt đầu đếm ngược ${_fallCrashService.countdownSeconds}s',
+    );
+    onFallCrashCountdownRequested?.call(event);
+    notifyListeners();
+  }
+
+  Future<void> _handleFallCrashAutoSos(FallCrashDetectionEvent event) async {
+    if (_isDisposed) return;
+    try {
+      await triggerSos(triggerSource: event.kind);
+    } catch (e) {
+      debugPrint('[AppState] Auto SOS from ${event.kind} failed: $e');
+    }
   }
 
   Future<ProtectionHealthSnapshot> refreshProtectionHealth({
@@ -3721,6 +3763,9 @@ class AppState extends ChangeNotifier {
     _isMockGps = position.isMocked;
     final LatLng loc = LatLng(position.latitude, position.longitude);
     _currentLocation = loc;
+    _fallCrashService.updateLatestSpeedMps(
+      position.speed >= 0 ? position.speed : null,
+    );
 
     if (position.isMocked) {
       unawaited(
@@ -8161,6 +8206,8 @@ class AppState extends ChangeNotifier {
     _offlineSmsService.dispose();
     _protectionHealthService.removeListener(_onProtectionHealthChanged);
     _protectionHealthService.dispose();
+    _fallCrashService.removeListener(_onFallCrashChanged);
+    _fallCrashService.dispose();
     _lifecycleListener?.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();
