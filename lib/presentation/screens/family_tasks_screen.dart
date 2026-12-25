@@ -101,8 +101,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
             filteredToday.isNotEmpty || filteredOthers.isNotEmpty;
 
         return Scaffold(
-          backgroundColor: AppColors.backgroundLight,
-          appBar: AppBar(
+                    appBar: AppBar(
             title: const Text(
               'Việc nhà',
               style: TextStyle(fontWeight: FontWeight.w800),

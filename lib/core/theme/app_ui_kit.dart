@@ -1,27 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 
-/// Bộ thành phần giao diện & token tái sử dụng theo chuẩn "AURA SAFETY V2".
+/// Bộ thành phần giao diện & token tái sử dụng theo phong cách "NGỌN ĐÈN NHÀ".
+/// Hỗ trợ đầy đủ Chế độ Sáng / Tối và cỡ chữ hệ thống lớn (tối thiểu 14sp).
 class AppUiKit {
   const AppUiKit._();
 
-  /// Màu track bật duy nhất cho toàn bộ công tắc (`Switch`) trong ứng dụng.
+  /// Màu track bật duy nhất cho công tắc (`Switch`) — xanh lá an toàn `#2E9E6B`.
   static const Color switchActiveColor = AppColors.safeGreen;
 
-  /// `SwitchThemeData` thống nhất cho `AppTheme.lightTheme.switchTheme`.
   static SwitchThemeData get switchTheme => SwitchThemeData(
         thumbColor: const WidgetStatePropertyAll<Color>(Colors.white),
         trackColor: WidgetStateProperty.resolveWith<Color>((states) {
           if (states.contains(WidgetState.selected)) {
             return switchActiveColor;
           }
-          return const Color(0xFFDDE3EC);
+          return const Color(0xFFCFDCE8);
         }),
         trackOutlineColor:
             const WidgetStatePropertyAll<Color>(Colors.transparent),
       );
 
-  /// Công tắc chuẩn thống nhất dùng [Switch.adaptive].
+  static SwitchThemeData get darkSwitchTheme => SwitchThemeData(
+        thumbColor: const WidgetStatePropertyAll<Color>(Colors.white),
+        trackColor: WidgetStateProperty.resolveWith<Color>((states) {
+          if (states.contains(WidgetState.selected)) {
+            return AppColors.darkSafeGreen;
+          }
+          return const Color(0xFF2D4866);
+        }),
+        trackOutlineColor:
+            const WidgetStatePropertyAll<Color>(Colors.transparent),
+      );
+
   static Widget adaptiveSwitch({
     Key? key,
     required bool value,
@@ -29,22 +40,29 @@ class AppUiKit {
     Color? activeTrackColor,
     MaterialTapTargetSize? materialTapTargetSize,
   }) {
-    return Switch.adaptive(
-      key: key,
-      value: value,
-      onChanged: onChanged,
-      materialTapTargetSize: materialTapTargetSize,
-      activeThumbColor: Colors.white,
-      activeTrackColor: activeTrackColor ?? switchActiveColor,
-      inactiveThumbColor: Colors.white,
-      inactiveTrackColor: const Color(0xFFDDE3EC),
-      trackOutlineColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
+    return Builder(
+      builder: (context) {
+        final palette = AppPalette.of(context);
+        return Switch.adaptive(
+          key: key,
+          value: value,
+          onChanged: onChanged,
+          materialTapTargetSize: materialTapTargetSize,
+          activeThumbColor: Colors.white,
+          activeTrackColor: activeTrackColor ?? palette.safe,
+          inactiveThumbColor: Colors.white,
+          inactiveTrackColor: palette.isDark
+              ? const Color(0xFF2D4866)
+              : const Color(0xFFCFDCE8),
+          trackOutlineColor:
+              const WidgetStatePropertyAll<Color>(Colors.transparent),
+        );
+      },
     );
   }
 
-  /// Decoration cho Header editorial V2 (nền canvas `#F2F4F8` hoặc trắng sạch).
   static BoxDecoration cleanAppBarDecoration({
-    Color color = AppColors.backgroundLight,
+    Color color = AppColors.mistWhite,
     Color? borderColor,
     double borderWidth = 0.0,
   }) {
@@ -59,99 +77,114 @@ class AppUiKit {
   }
 
   /// Khung header an toàn vùng tai thỏ (`SafeArea(bottom: false)`).
+  /// Nếu không truyền `backgroundColor`, tự động dùng nền Sáng/Tối theo `AppPalette`.
   static Widget cleanHeaderBar({
     Key? key,
     required Widget child,
-    Color backgroundColor = AppColors.backgroundLight,
+    Color? backgroundColor,
     Color? borderColor,
     EdgeInsetsGeometry? padding,
     bool safeTop = true,
   }) {
-    return Container(
-      key: key,
-      decoration: cleanAppBarDecoration(
-        color: backgroundColor,
-        borderColor: borderColor,
-      ),
-      child: SafeArea(
-        top: safeTop,
-        bottom: false,
-        child: padding != null ? Padding(padding: padding, child: child) : child,
-      ),
+    return Builder(
+      builder: (context) {
+        final palette = AppPalette.of(context);
+        final resolvedBg =
+            (backgroundColor == null ||
+                backgroundColor == AppColors.backgroundLight)
+            ? palette.background
+            : backgroundColor;
+        return Container(
+          key: key,
+          decoration: cleanAppBarDecoration(
+            color: resolvedBg,
+            borderColor: borderColor,
+          ),
+          child: SafeArea(
+            top: safeTop,
+            bottom: false,
+            child: padding != null
+                ? Padding(padding: padding, child: child)
+                : child,
+          ),
+        );
+      },
     );
   }
 
-  /// Nút tròn nổi tinh tế trên header hoặc bản đồ (40×40 hoặc 42×42).
+  /// Nút tròn nổi thoáng dễ bấm (mặc định 48×48dp chuẩn tiếp cận).
   static Widget floatingCircleButton({
     Key? key,
     required IconData icon,
     required VoidCallback? onTap,
     String? tooltip,
-    double size = 40,
-    double iconSize = 20,
-    Color backgroundColor = AppColors.surface,
-    Color iconColor = AppColors.primary,
+    double size = 48,
+    double iconSize = 22,
+    Color? backgroundColor,
+    Color? iconColor,
     bool showDot = false,
-    Color dotColor = AppColors.danger,
+    Color dotColor = AppColors.lanternGold,
   }) {
-    final btn = Material(
-      color: backgroundColor,
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: key,
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Icon(icon, size: iconSize, color: iconColor),
-              if (showDot)
-                Positioned(
-                  top: size * 0.2,
-                  right: size * 0.2,
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: dotColor,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.5),
+    return Builder(
+      builder: (context) {
+        final palette = AppPalette.of(context);
+        final resolvedBg = backgroundColor ?? palette.surface;
+        final resolvedIcon = iconColor ?? palette.textPrimary;
+
+        final btn = Material(
+          color: resolvedBg,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: key,
+            onTap: onTap,
+            customBorder: const CircleBorder(),
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(icon, size: iconSize, color: resolvedIcon),
+                  if (showDot)
+                    Positioned(
+                      top: size * 0.2,
+                      right: size * 0.2,
+                      child: Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: resolvedBg, width: 1.6),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        );
 
-    final decorated = Container(
-      decoration: const BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x140F172A),
-            blurRadius: 12,
-            offset: Offset(0, 4),
+        final decorated = Container(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: palette.border, width: 1),
+            boxShadow: palette.cardShadow,
           ),
-        ],
-      ),
-      child: btn,
-    );
+          child: btn,
+        );
 
-    if (tooltip != null && tooltip.isNotEmpty) {
-      return Tooltip(message: tooltip, child: decorated);
-    }
-    return decorated;
+        if (tooltip != null && tooltip.isNotEmpty) {
+          return Tooltip(message: tooltip, child: decorated);
+        }
+        return decorated;
+      },
+    );
   }
 }
 
-/// Tiêu đề phân nhóm chuẩn Aura Safety V2:
-/// `13sp`, `FontWeight.w700`, `letterSpacing: 0.4`, [AppColors.textSecondary].
+/// Tiêu đề phân nhóm chuẩn "Ngọn đèn nhà" — chữ >= 14sp, rõ ràng cho mọi lứa tuổi.
 class SectionHeader extends StatelessWidget {
   const SectionHeader(
     this.title, {
@@ -166,13 +199,14 @@ class SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final titleWidget = Text(
       title,
-      style: const TextStyle(
-        fontSize: 13,
+      style: TextStyle(
+        fontSize: 14,
         fontWeight: FontWeight.w700,
-        letterSpacing: 0.4,
-        color: AppColors.textSecondary,
+        letterSpacing: 0.3,
+        color: palette.textSecondary,
       ),
     );
 
@@ -190,8 +224,7 @@ class SectionHeader extends StatelessWidget {
   }
 }
 
-/// Thẻ nhóm bề mặt trắng `#FFFFFF`, bo góc lớn `22dp`, không viền xám dày,
-/// sử dụng đổ bóng môi trường mềm 2 tầng ([AppColors.ambientShadow]).
+/// Thẻ nhóm bề mặt tự thích ứng Sáng / Tối, bo góc 22dp, đổ bóng mềm.
 class GroupedSurfaceCard extends StatelessWidget {
   const GroupedSurfaceCard({
     super.key,
@@ -201,9 +234,9 @@ class GroupedSurfaceCard extends StatelessWidget {
     this.showDividers = true,
     this.dividerIndent = 64.0,
     this.borderRadius = AppColors.cardRadius,
-    this.backgroundColor = AppColors.surface,
+    this.backgroundColor,
     this.borderColor,
-    this.shadows = AppColors.ambientShadow,
+    this.shadows,
   });
 
   final List<Widget> children;
@@ -212,12 +245,21 @@ class GroupedSurfaceCard extends StatelessWidget {
   final bool showDividers;
   final double dividerIndent;
   final double borderRadius;
-  final Color backgroundColor;
+  final Color? backgroundColor;
   final Color? borderColor;
   final List<BoxShadow>? shadows;
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final resolvedBg =
+        (backgroundColor == null || backgroundColor == AppColors.surface)
+        ? palette.surface
+        : backgroundColor!;
+    final resolvedBorder = borderColor ??
+        (palette.isDark ? palette.border : null);
+    final resolvedShadows = shadows ?? palette.cardShadow;
+
     final List<Widget> items;
     if (!showDividers || children.length <= 1) {
       items = children;
@@ -231,7 +273,7 @@ class GroupedSurfaceCard extends StatelessWidget {
               height: 1,
               thickness: 1,
               indent: dividerIndent,
-              color: AppColors.divider,
+              color: palette.divider,
             ),
           );
         }
@@ -247,15 +289,15 @@ class GroupedSurfaceCard extends StatelessWidget {
     return Container(
       margin: margin,
       decoration: BoxDecoration(
-        color: backgroundColor,
+        color: resolvedBg,
         borderRadius: BorderRadius.circular(borderRadius),
-        border: borderColor != null
+        border: resolvedBorder != null
             ? Border.all(
-                color: borderColor!,
+                color: resolvedBorder,
                 width: AppColors.cardBorderWidth,
               )
             : null,
-        boxShadow: shadows,
+        boxShadow: resolvedShadows,
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(borderRadius),
@@ -270,7 +312,7 @@ class GroupedSurfaceCard extends StatelessWidget {
   }
 }
 
-/// Nhãn trạng thái bo tròn gọn gàng kèm icon vector tùy chọn.
+/// Nhãn trạng thái bo tròn gọn gàng kèm icon (không chỉ phân biệt bằng màu).
 class StatusPill extends StatelessWidget {
   const StatusPill({
     super.key,
@@ -279,10 +321,10 @@ class StatusPill extends StatelessWidget {
     this.foregroundColor = AppColors.safeGreen,
     this.backgroundColor = AppColors.safeBg,
     this.borderColor,
-    this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    this.iconSize = 14,
-    this.fontSize = 12,
-    this.fontWeight = FontWeight.w600,
+    this.padding = const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+    this.iconSize = 15,
+    this.fontSize = 14,
+    this.fontWeight = FontWeight.w700,
   });
 
   final String label;
@@ -297,10 +339,31 @@ class StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    Color fg = foregroundColor;
+    Color bg = backgroundColor;
+    if (palette.isDark) {
+      if (bg == AppColors.safeBg) {
+        bg = palette.safeBg;
+        if (fg == AppColors.safeGreen) fg = palette.safe;
+      } else if (bg == AppColors.dangerBg) {
+        bg = palette.dangerBg;
+      } else if (bg == AppColors.warningBg || bg == AppColors.lanternGoldBg) {
+        bg = palette.goldBg;
+        fg = palette.gold;
+      } else if (bg == AppColors.accentBlueBg) {
+        bg = palette.accentBg;
+        fg = palette.accent;
+      } else if (bg == AppColors.surfaceSubtle) {
+        bg = palette.surfaceSubtle;
+        fg = palette.textSecondary;
+      }
+    }
+
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: backgroundColor,
+        color: bg,
         borderRadius: BorderRadius.circular(999),
         border: borderColor != null
             ? Border.all(color: borderColor!, width: 1)
@@ -310,7 +373,7 @@ class StatusPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: iconSize, color: foregroundColor),
+            Icon(icon, size: iconSize, color: fg),
             const SizedBox(width: 5),
           ],
           Flexible(
@@ -321,7 +384,7 @@ class StatusPill extends StatelessWidget {
               style: TextStyle(
                 fontSize: fontSize,
                 fontWeight: fontWeight,
-                color: foregroundColor,
+                color: fg,
                 height: 1.2,
               ),
             ),
@@ -332,16 +395,16 @@ class StatusPill extends StatelessWidget {
   }
 }
 
-/// Hộp icon squircle `40×40` bo góc `13dp` với nền gradient pastel mềm — Aura Safety V2.
+/// Hộp icon squircle `42×42` bo góc `13dp` ấm áp, thích ứng Sáng / Tối.
 class AppIconSquircle extends StatelessWidget {
   const AppIconSquircle({
     super.key,
     required this.icon,
-    this.iconColor = AppColors.accentBlue,
-    this.gradientStart = const Color(0xFFEFF6FF),
-    this.gradientEnd = const Color(0xFFDBEAFE),
-    this.size = 40,
-    this.iconSize = 20,
+    this.iconColor = AppColors.nightBlue,
+    this.gradientStart = AppColors.accentBlueBg,
+    this.gradientEnd = const Color(0xFFD6E5F2),
+    this.size = 42,
+    this.iconSize = 21,
     this.borderRadius = 13,
   });
 
@@ -355,32 +418,43 @@ class AppIconSquircle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final start = palette.isDark
+        ? iconColor.withValues(alpha: 0.22)
+        : gradientStart;
+    final end = palette.isDark
+        ? iconColor.withValues(alpha: 0.14)
+        : gradientEnd;
+    final resolvedIcon = palette.isDark && iconColor == AppColors.nightBlue
+        ? palette.gold
+        : iconColor;
+
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [gradientStart, gradientEnd],
+          colors: [start, end],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(borderRadius),
       ),
       alignment: Alignment.center,
-      child: Icon(icon, size: iconSize, color: iconColor),
+      child: Icon(icon, size: iconSize, color: resolvedIcon),
     );
   }
 }
 
-/// Hộp icon chuẩn tương thích ngược (dùng `AppIconSquircle` bên trong).
+/// Hộp icon chuẩn thích ứng Sáng / Tối.
 class AppIconBox extends StatelessWidget {
   const AppIconBox({
     super.key,
     required this.icon,
-    this.iconColor = AppColors.primary,
+    this.iconColor = AppColors.nightBlue,
     this.backgroundColor = AppColors.surfaceSubtle,
-    this.size = 40,
-    this.iconSize = 19,
+    this.size = 42,
+    this.iconSize = 21,
     this.borderRadius = 13,
   });
 
@@ -393,28 +467,45 @@ class AppIconBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    Color resolvedIcon = iconColor;
+    Color resolvedBg = backgroundColor;
+
+    if (palette.isDark) {
+      if (resolvedIcon == AppColors.nightBlue ||
+          resolvedIcon == AppColors.accentBlue ||
+          resolvedIcon == AppColors.accentBlueDark) {
+        resolvedIcon = palette.gold;
+        resolvedBg = palette.goldBg;
+      } else if (resolvedBg == AppColors.safeBg) {
+        resolvedIcon = palette.safe;
+        resolvedBg = palette.safeBg;
+      } else if (resolvedBg == AppColors.dangerBg) {
+        resolvedBg = palette.dangerBg;
+      } else if (resolvedBg == AppColors.warningBg ||
+          resolvedBg == AppColors.lanternGoldBg) {
+        resolvedIcon = palette.gold;
+        resolvedBg = palette.goldBg;
+      } else {
+        resolvedBg = resolvedIcon.withValues(alpha: 0.20);
+      }
+    }
+
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            backgroundColor,
-            Color.lerp(backgroundColor, iconColor, 0.08) ?? backgroundColor,
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: resolvedBg,
         borderRadius: BorderRadius.circular(borderRadius),
       ),
       alignment: Alignment.center,
-      child: Icon(icon, size: iconSize, color: iconColor),
+      child: Icon(icon, size: iconSize, color: resolvedIcon),
     );
   }
 }
 
-/// Thanh Sliding Segmented Control chuẩn V2 (nền `#F1F5F9` bo `14dp`,
-/// khối chọn trắng nổi đổ bóng mềm).
+/// Thanh Sliding Segmented Control chuẩn "Ngọn đèn nhà" — dễ đọc >= 14sp,
+/// thích ứng Sáng / Tối và không cắt chữ khi cỡ chữ hệ thống lớn.
 class SlidingSegmentedControl extends StatelessWidget {
   const SlidingSegmentedControl({
     super.key,
@@ -431,11 +522,12 @@ class SlidingSegmentedControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: AppColors.surfaceSubtle,
-        borderRadius: BorderRadius.circular(14),
+        color: palette.surfaceSubtle,
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: List.generate(labels.length, (i) {
@@ -448,31 +540,36 @@ class SlidingSegmentedControl extends StatelessWidget {
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
-                decoration: BoxDecoration(
-                  color: isSelected ? AppColors.surface : Colors.transparent,
-                  borderRadius: BorderRadius.circular(11),
-                  boxShadow: isSelected
-                      ? const [
-                          BoxShadow(
-                            color: Color(0x120F172A),
-                            blurRadius: 8,
-                            offset: Offset(0, 2),
-                          ),
-                        ]
-                      : null,
+                padding: const EdgeInsets.symmetric(
+                  vertical: 10,
+                  horizontal: 6,
                 ),
-                child: Text(
-                  labels[i],
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    color: isSelected
-                        ? AppColors.textPrimary
-                        : AppColors.textSecondary,
+                decoration: BoxDecoration(
+                  color: isSelected ? palette.surface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  border: isSelected
+                      ? Border.all(
+                          color: palette.gold.withValues(alpha: 0.55),
+                          width: 1,
+                        )
+                      : null,
+                  boxShadow: isSelected ? palette.cardShadow : null,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    labels[i],
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: isSelected
+                          ? FontWeight.w700
+                          : FontWeight.w600,
+                      color: isSelected
+                          ? palette.textPrimary
+                          : palette.textSecondary,
+                    ),
                   ),
                 ),
               ),
@@ -484,7 +581,7 @@ class SlidingSegmentedControl extends StatelessWidget {
   }
 }
 
-/// Nút CTA thương hiệu gradient Deep Indigo-Blue `#2563EB -> #1D4ED8`, cao 52-54dp, bo 16-18dp.
+/// Nút CTA nổi bật phong cách "Ngọn đèn nhà".
 class BrandGradientButton extends StatelessWidget {
   const BrandGradientButton({
     super.key,
@@ -494,6 +591,7 @@ class BrandGradientButton extends StatelessWidget {
     this.height = 54,
     this.borderRadius = 18,
     this.gradient = AppColors.brandGradient,
+    this.foregroundColor = Colors.white,
     this.isLoading = false,
   });
 
@@ -503,6 +601,7 @@ class BrandGradientButton extends StatelessWidget {
   final double height;
   final double borderRadius;
   final LinearGradient gradient;
+  final Color foregroundColor;
   final bool isLoading;
 
   @override
@@ -511,7 +610,7 @@ class BrandGradientButton extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1.0 : 0.55,
       child: Container(
-        height: height,
+        constraints: BoxConstraints(minHeight: height),
         decoration: BoxDecoration(
           gradient: gradient,
           borderRadius: BorderRadius.circular(borderRadius),
@@ -530,34 +629,40 @@ class BrandGradientButton extends StatelessWidget {
           child: InkWell(
             onTap: enabled ? onPressed : null,
             borderRadius: BorderRadius.circular(borderRadius),
-            child: Center(
-              child: isLoading
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (icon != null) ...[
-                          Icon(icon, color: Colors.white, size: 20),
-                          const SizedBox(width: 8),
-                        ],
-                        Text(
-                          label,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.2,
-                          ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              child: Center(
+                child: isLoading
+                    ? SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: foregroundColor,
                         ),
-                      ],
-                    ),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (icon != null) ...[
+                            Icon(icon, color: foregroundColor, size: 21),
+                            const SizedBox(width: 8),
+                          ],
+                          Flexible(
+                            child: Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: foregroundColor,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.1,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
             ),
           ),
         ),

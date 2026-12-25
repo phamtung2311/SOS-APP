@@ -248,8 +248,7 @@ class FallCrashSettingsScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text(
           'Phát Hiện Ngã & Va Chạm',
           style: TextStyle(fontWeight: FontWeight.w700),

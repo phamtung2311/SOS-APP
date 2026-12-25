@@ -159,8 +159,7 @@ class _QuickTriggerSettingsScreenState
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text(
           'SOS Không Cần Mở App',
           style: TextStyle(fontWeight: FontWeight.w700),

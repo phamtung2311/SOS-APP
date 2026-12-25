@@ -14,6 +14,7 @@ Future<void> openSosConfirmDialog(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 100));
     if (tester.any(find.byKey(const Key('safety_hub_sos_btn')))) break;
   }
+  await tester.pump(const Duration(milliseconds: 350));
   expect(find.byKey(const Key('safety_hub_sos_btn')), findsOneWidget);
   await tester.tap(find.byKey(const Key('safety_hub_sos_btn')));
   for (int i = 0; i < 10; i++) {
@@ -187,10 +188,12 @@ void main() {
     // Lớp vòng tròn geofence được vẽ trên bản đồ.
     expect(find.byType(CircleLayer), findsOneWidget);
 
-    // Nút mở danh sách vùng an toàn.
-    final geofenceBtn = find.byWidgetPredicate(
-      (w) => w is FloatingActionButton && w.heroTag == 'geofence_list_btn',
-    );
+    // Mở bảng Công cụ an toàn kéo từ dưới lên -> chọn Vùng an toàn.
+    await tester.tap(find.byKey(const Key('open_safety_tools_cue')));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final geofenceBtn = find.byKey(const Key('safety_tool_safe_zones'));
     expect(geofenceBtn, findsOneWidget);
 
     await tester.tap(geofenceBtn);
@@ -199,7 +202,6 @@ void main() {
     }
 
     // BottomSheet hiển thị 2 vùng mẫu.
-    expect(find.text('Vùng an toàn'), findsOneWidget);
     expect(find.text('Nhà riêng'), findsOneWidget);
     expect(find.text('Cơ quan / Trường học'), findsOneWidget);
   });

@@ -130,8 +130,7 @@ class _TrustCircleScreenState extends State<TrustCircleScreen> {
     final owned = state.ownedTrustContacts;
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text('Vòng tin cậy (SOS khẩn cấp)'),
         backgroundColor: Colors.white,
         foregroundColor: AppColors.textPrimary,

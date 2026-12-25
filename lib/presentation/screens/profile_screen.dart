@@ -475,18 +475,19 @@ class ProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final user = state.userProfile;
+    final palette = AppPalette.of(context);
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
+      backgroundColor: palette.background,
       body: SafeArea(
         bottom: false,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 128),
           children: [
-            // Header editorial V2 + nút Thông báo
+            // Header phong cách Ngọn đèn nhà + nút Thông báo
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -494,18 +495,18 @@ class ProfileScreen extends StatelessWidget {
                         'Cá nhân',
                         style: TextStyle(
                           fontSize: 26,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                          letterSpacing: -0.6,
+                          fontWeight: FontWeight.w800,
+                          color: palette.textPrimary,
+                          letterSpacing: -0.4,
                           height: 1.15,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
                         'Hồ sơ & trung tâm bảo mật',
                         style: TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
+                          fontSize: 14,
+                          color: palette.textSecondary,
                         ),
                       ),
                     ],
@@ -514,7 +515,7 @@ class ProfileScreen extends StatelessWidget {
                 AppUiKit.floatingCircleButton(
                   icon: Icons.notifications_none_rounded,
                   tooltip: 'Thông báo & Nhật ký',
-                  size: 40,
+                  size: 46,
                   showDot: state.auditLogs.isNotEmpty,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const AuditLogScreen()),
@@ -524,22 +525,16 @@ class ProfileScreen extends StatelessWidget {
             ),
             const SizedBox(height: 16),
 
-            // Hero Profile & Security Card (Midnight Slate #0F172A -> #1E3A5F)
+            // Hero Profile & Security Card (Xanh đêm #17324D + ánh vàng đèn ấm)
             Container(
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF0F172A), Color(0xFF1E3A5F)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+                gradient: AppColors.heroGradient,
                 borderRadius: BorderRadius.circular(AppColors.heroRadius),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x2A0B132B),
-                    blurRadius: 24,
-                    offset: Offset(0, 10),
-                  ),
-                ],
+                border: Border.all(
+                  color: AppColors.lanternGold.withValues(alpha: 0.30),
+                  width: 1,
+                ),
+                boxShadow: AppColors.dockShadow,
               ),
               clipBehavior: Clip.antiAlias,
               child: Stack(
@@ -552,7 +547,7 @@ class ProfileScreen extends StatelessWidget {
                       height: 140,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.accentBlue.withValues(alpha: 0.22),
+                        color: AppColors.lanternGold.withValues(alpha: 0.20),
                       ),
                     ),
                   ),
@@ -564,7 +559,7 @@ class ProfileScreen extends StatelessWidget {
                       height: 110,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.safeGreen.withValues(alpha: 0.14),
+                        color: AppColors.safeGreen.withValues(alpha: 0.16),
                       ),
                     ),
                   ),
@@ -722,8 +717,8 @@ class ProfileScreen extends StatelessWidget {
                                     ),
                                   ),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.accentBlue,
-                                    foregroundColor: Colors.white,
+                                    backgroundColor: AppColors.lanternGold,
+                                    foregroundColor: AppColors.nightBlue,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(14),
                                     ),
@@ -787,27 +782,30 @@ class ProfileScreen extends StatelessWidget {
                     iconColor: AppColors.safeGreen,
                     backgroundColor: AppColors.safeBg,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Tài khoản đang đăng nhập',
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
                   subtitle: Text(
                     user != null ? user.email : 'Chưa đăng nhập',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: palette.textSecondary,
                     ),
                   ),
                   trailing: user != null
                       ? IconButton(
                           tooltip: 'Sao chép UID',
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.copy_rounded,
-                            size: 18,
-                            color: AppColors.accentBlue,
+                            size: 19,
+                            color: palette.isDark
+                                ? AppColors.lanternGold
+                                : AppColors.nightBlue,
                           ),
                           onPressed: () async {
                             await Clipboard.setData(
@@ -904,28 +902,29 @@ class ProfileScreen extends StatelessWidget {
                         },
                 ),
                 ListTile(
-                  leading: const AppIconBox(
+                  leading: AppIconBox(
                     icon: Icons.shield_outlined,
-                    iconColor: AppColors.danger,
-                    backgroundColor: AppColors.dangerBg,
+                    iconColor: palette.goldText,
+                    backgroundColor: palette.goldBg,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Bảo mật',
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
-                  subtitle: const Text(
+                  subtitle: Text(
                     'Sinh trắc học, chống chụp màn hình & nhật ký',
                     style: TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                      fontSize: 14,
+                      color: palette.textSecondary,
                     ),
                   ),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right_rounded,
-                    color: AppColors.iconInactive,
+                    color: palette.iconInactive,
                   ),
                   onTap: () {
                     Navigator.push(
@@ -941,20 +940,21 @@ class ProfileScreen extends StatelessWidget {
                     iconColor: AppColors.safeGreen,
                     backgroundColor: AppColors.safeBg,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Giao diện Ông/Bà (Chữ to)',
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
                   subtitle: Text(
                     state.isFamilyElderAccount
                         ? 'Tài khoản Ông/Bà tự động bật giao diện chữ lớn'
                         : 'Phóng to chữ & nút bấm cho người cao tuổi',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: palette.textSecondary,
                     ),
                   ),
                   value: state.isGrandparentMode,
@@ -966,24 +966,28 @@ class ProfileScreen extends StatelessWidget {
                   key: const Key('profile_grandparent_tile'),
                   leading: const AppIconBox(
                     icon: Icons.accessibility_new_rounded,
-                    iconColor: AppColors.accentBlue,
+                    iconColor: AppColors.nightBlue,
                     backgroundColor: AppColors.accentBlueBg,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Mở bảng điều khiển Ông/Bà',
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
-                  subtitle: const Text(
+                  subtitle: Text(
                     'Check-in buổi sáng, uống thuốc & gọi khẩn cấp cỡ lớn',
                     style: TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                      fontSize: 14,
+                      color: palette.textSecondary,
                     ),
                   ),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                  trailing: Icon(
+                    Icons.chevron_right_rounded,
+                    color: palette.iconInactive,
+                  ),
                   onTap: () {
                     Navigator.push(
                       context,
@@ -996,27 +1000,28 @@ class ProfileScreen extends StatelessWidget {
                 ListTile(
                   leading: const AppIconBox(
                     icon: Icons.phone_android_rounded,
-                    iconColor: AppColors.accentBlue,
+                    iconColor: AppColors.nightBlue,
                     backgroundColor: AppColors.accentBlueBg,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Thiết bị liên kết',
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
                   subtitle: Text(
                     '${kIsWeb ? 'Web' : (Platform.isIOS ? 'iOS' : 'Android')} • Đã xác thực bảo mật',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: palette.textSecondary,
                     ),
                   ),
                   trailing: const StatusPill(
                     label: 'Đang dùng',
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    fontSize: 11,
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    fontSize: 13.5,
                   ),
                   onTap: () {
                     final osName = kIsWeb
@@ -1056,25 +1061,26 @@ class ProfileScreen extends StatelessWidget {
                   },
                 ),
                 ListTile(
-                  leading: const AppIconBox(
+                  leading: AppIconBox(
                     icon: Icons.key_rounded,
-                    iconColor: Color(0xFF7E57C2),
-                    backgroundColor: Color(0xFFF3E8FF),
+                    iconColor: palette.goldText,
+                    backgroundColor: palette.goldBg,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Khóa bảo mật cá nhân',
                     style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
                   subtitle: Text(
                     user != null
                         ? 'Vân tay: ${user.publicKeyFingerprint}'
                         : 'Khóa riêng tư lưu trữ trong Android Keystore',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: palette.textSecondary,
                     ),
                   ),
                   trailing: user != null
@@ -1547,28 +1553,29 @@ class _SecurityScreenState extends State<SecurityScreen> {
             ? 'Đang kiểm tra'
             : (tamper.isScreenCaptureProtected ? 'Đang bật' : 'Đã tắt');
 
+        final secPalette = AppPalette.of(context);
         return Scaffold(
-          backgroundColor: AppColors.backgroundLight,
+          backgroundColor: secPalette.background,
           appBar: AppBar(
-            title: const Text(
+            title: Text(
               'Bảo mật & cài đặt',
               style: TextStyle(
-                fontSize: 18,
+                fontSize: 19,
                 fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
+                color: secPalette.textPrimary,
               ),
             ),
-            backgroundColor: AppColors.surface,
-            foregroundColor: AppColors.textPrimary,
+            backgroundColor: secPalette.surface,
+            foregroundColor: secPalette.textPrimary,
             surfaceTintColor: Colors.transparent,
             elevation: 0,
             scrolledUnderElevation: 0,
-            bottom: const PreferredSize(
-              preferredSize: Size.fromHeight(1),
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(1),
               child: Divider(
                 height: 1,
                 thickness: 1,
-                color: AppColors.borderLight,
+                color: secPalette.border,
               ),
             ),
           ),

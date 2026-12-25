@@ -97,8 +97,7 @@ class _ProtectionHealthScreenState extends State<ProtectionHealthScreen> {
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text(
           'Sức Khỏe Bảo Vệ',
           style: TextStyle(fontWeight: FontWeight.w700),

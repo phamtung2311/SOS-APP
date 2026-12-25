@@ -19,13 +19,10 @@ import 'package:sos_safe_family/data/services/directions_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/data/services/trip_share_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
-import 'package:sos_safe_family/presentation/screens/dead_man_switch_screen.dart';
 import 'package:sos_safe_family/presentation/screens/disaster_mode_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
-import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
-import 'package:sos_safe_family/presentation/screens/location_access_log_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/ai_risk_badge.dart';
 import 'package:sos_safe_family/presentation/widgets/bump_map_widgets.dart';
@@ -976,9 +973,9 @@ class _MapScreenState extends State<MapScreen> {
                 initialZoom: 15.0,
                 onTap: (tapPosition, point) {
                   if (_sheetController.isAttached &&
-                      _sheetController.size > 0.20) {
+                      _sheetController.size > 0.45) {
                     _sheetController.animateTo(
-                      0.14,
+                      0.32,
                       duration: const Duration(milliseconds: 280),
                       curve: Curves.easeOutCubic,
                     );
@@ -989,12 +986,23 @@ class _MapScreenState extends State<MapScreen> {
                 },
               ),
               children: [
-                // Nền bản đồ tiếng Việt sắc nét (không yêu cầu API key).
+                // Nền bản đồ tiếng Việt sắc nét; chế độ tối chuyển sang xanh đêm dịu mắt.
                 TileLayer(
                   urlTemplate:
                       'https://mt{s}.google.com/vt/lyrs=m&hl=vi&x={x}&y={y}&z={z}',
                   subdomains: const ['0', '1', '2', '3'],
                   userAgentPackageName: 'vn.atbm.sos.sos_safe_family',
+                  tileBuilder: Theme.of(context).brightness == Brightness.dark
+                      ? (context, tileWidget, tile) => ColorFiltered(
+                          colorFilter: const ColorFilter.matrix(<double>[
+                            -0.258, -0.507, -0.095, 0, 230,
+                            -0.255, -0.502, -0.093, 0, 238,
+                            -0.234, -0.460, -0.086, 0, 248,
+                            0, 0, 0, 1, 0,
+                          ]),
+                          child: tileWidget,
+                        )
+                      : null,
                 ),
                 // Vùng an toàn (geofence) — chỉ vẽ đường viền bán kính tính bằng mét,
                 // nền trong suốt để bản đồ luôn sáng trắng rõ ràng khi phóng to bên trong.
@@ -1235,8 +1243,7 @@ class _MapScreenState extends State<MapScreen> {
               ],
             ),
           ),
-          // Thanh trên kính mờ: chồng avatar gia đình + trạng thái an toàn
-          // bên trái, thông báo và xem toàn bộ gia đình bên phải.
+          // Thanh trên tối giản "Ngọn đèn nhà": chỉ 1 thẻ trạng thái + 1 nút chuông.
           if (appState.activeDirectionRoute == null)
             Positioned(
               top: 0,
@@ -1246,225 +1253,179 @@ class _MapScreenState extends State<MapScreen> {
                 bottom: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Builder(
-                          builder: (context) {
-                            final sharingMembers = appState.familyMembers
-                                .where((m) => m.isAccepted && m.isSharing)
-                                .toList();
-                            return Align(
-                              alignment: Alignment.centerLeft,
+                  child: Builder(
+                    builder: (context) {
+                      final palette = AppPalette.of(context);
+                      final sharingMembers = appState.familyMembers
+                          .where((m) => m.isAccepted && m.isSharing)
+                          .toList();
+                      final bool hasFamily = appState.hasFamily;
+                      final bool hasAlert =
+                          appState.isSosActive ||
+                          (appState.lastGeofenceAlert?.isExit ?? false) ||
+                          familyAlertBanner != null;
+
+                      late final IconData statusIcon;
+                      late final Color statusFg;
+                      late final Color statusBg;
+                      late final String titleText;
+                      late final String subtitleText;
+
+                      if (appState.isSosActive) {
+                        statusIcon = Icons.sos_rounded;
+                        statusFg = AppColors.danger;
+                        statusBg = palette.dangerBg;
+                        titleText = 'Đang có cảnh báo SOS';
+                        subtitleText = 'Chạm để xem vị trí khẩn cấp';
+                      } else if (!hasFamily) {
+                        statusIcon = Icons.home_outlined;
+                        statusFg = palette.goldText;
+                        statusBg = palette.goldBg;
+                        titleText = 'Chưa có nhà';
+                        subtitleText = _myLocation == null
+                            ? 'Đang lấy vị trí GPS...'
+                            : (_isMockGps ? 'GPS giả lập' : 'GPS đã sẵn sàng');
+                      } else if (hasAlert) {
+                        statusIcon = Icons.warning_amber_rounded;
+                        statusFg = AppColors.danger;
+                        statusBg = palette.dangerBg;
+                        titleText = 'Gia đình cần chú ý';
+                        subtitleText = sharingMembers.isEmpty
+                            ? 'Có cảnh báo mới'
+                            : '${sharingMembers.length} người đang chia sẻ';
+                      } else if (_isMockGps) {
+                        statusIcon = Icons.warning_amber_rounded;
+                        statusFg = palette.goldText;
+                        statusBg = palette.goldBg;
+                        titleText = sharingMembers.isEmpty
+                            ? 'Nhà của bạn'
+                            : '${sharingMembers.length} người thân';
+                        subtitleText = 'Phát hiện GPS giả lập';
+                      } else {
+                        statusIcon = Icons.verified_user_rounded;
+                        statusFg = palette.safe;
+                        statusBg = palette.safeBg;
+                        titleText = sharingMembers.isEmpty
+                            ? 'Nhà của bạn'
+                            : '${sharingMembers.length} người thân • An toàn';
+                        subtitleText = _myLocation == null
+                            ? 'Đang lấy vị trí GPS...'
+                            : 'GPS xác thực';
+                      }
+
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: GestureDetector(
+                              key: const Key('map_status_card'),
+                              onTap: hasFamily
+                                  ? () {
+                                      appState.exitIsolatedMapMode();
+                                      _fitAllFamilyMembers(appState);
+                                    }
+                                  : null,
                               child: BumpGlass(
-                                radius: 999,
-                                alpha: 0.90,
+                                radius: 22,
+                                alpha: 0.94,
                                 child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    8,
-                                    6,
-                                    8,
-                                    6,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
                                   ),
                                   child: Row(
-                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (sharingMembers.isNotEmpty) ...[
-                                        SizedBox(
-                                          width:
-                                              30 +
-                                              (sharingMembers.length.clamp(
-                                                        1,
-                                                        3,
-                                                      ) -
-                                                      1) *
-                                                  20.0,
-                                          height: 30,
-                                          child: Stack(
-                                            clipBehavior: Clip.none,
-                                            children: [
-                                              for (
-                                                int i = 0;
-                                                i <
-                                                    sharingMembers.length.clamp(
-                                                      0,
-                                                      3,
-                                                    );
-                                                i++
-                                              )
-                                                Positioned(
-                                                  left: i * 20.0,
-                                                  child: BumpAvatar(
-                                                    member: sharingMembers[i],
-                                                    size: 30,
-                                                    showStatusDot: false,
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
+                                      Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          color: statusBg,
+                                          shape: BoxShape.circle,
                                         ),
-                                        const SizedBox(width: 8),
-                                      ],
-                                      Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            sharingMembers.isEmpty
-                                                ? 'Chưa có người thân'
-                                                : '${sharingMembers.length} người thân',
-                                            style: const TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: BumpStyle.ink,
-                                              height: 1.15,
+                                        child: Icon(
+                                          statusIcon,
+                                          size: 20,
+                                          color: statusFg,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              titleText,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w800,
+                                                color: palette.textPrimary,
+                                                height: 1.2,
+                                              ),
                                             ),
-                                          ),
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Container(
-                                                width: 6,
-                                                height: 6,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: _isMockGps
-                                                      ? const Color(0xFFF59E0B)
-                                                      : BumpStyle.live,
-                                                ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              subtitleText,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w500,
+                                                color: palette.textSecondary,
+                                                height: 1.2,
                                               ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                _myLocation == null
-                                                    ? 'Đang lấy GPS...'
-                                                    : (_isMockGps
-                                                          ? 'GPS giả lập'
-                                                          : 'GPS xác thực'),
-                                                style: const TextStyle(
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: BumpStyle.inkSoft,
-                                                  height: 1.15,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
                               ),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      _BumpGlassCircleButton(
-                        icon: Icons.notifications_none_rounded,
-                        tooltip: 'Thông báo & Nhật ký',
-                        showDot: appState.auditLogs.isNotEmpty,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const AuditLogScreen(),
                             ),
-                          );
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      _BumpGlassCircleButton(
-                        key: const Key('fit_family_btn'),
-                        icon: Icons.groups_rounded,
-                        tooltip: 'Xem toàn bộ gia đình',
-                        onTap: () {
-                          appState.exitIsolatedMapMode();
-                          _fitAllFamilyMembers(appState);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          // Ghi nguồn dữ liệu bản đồ.
-          if (appState.activeDirectionRoute == null &&
-              _selectedMemberId == null)
-            Positioned(
-              left: 18,
-              bottom: MediaQuery.sizeOf(context).height * 0.23 + 8,
-              child: Text(
-                '© Google Maps',
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
-                  color: BumpStyle.inkSoft.withValues(alpha: 0.75),
-                ),
-              ),
-            ),
-          // Nút kín đáo "Đón con với" + "Chế độ thiên tai" phía dưới trái
-          if (appState.activeDirectionRoute == null &&
-              _selectedMemberId == null)
-            Positioned(
-              left: 14,
-              bottom: MediaQuery.sizeOf(context).height * 0.25 + 24,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Material(
-                    color: Colors.white.withValues(alpha: 0.94),
-                    elevation: 3,
-                    borderRadius: BorderRadius.circular(999),
-                    child: InkWell(
-                      key: const Key('map_location_access_log_btn'),
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const LocationAccessLogScreen(),
                           ),
-                        );
-                      },
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 9,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.visibility_rounded,
-                              size: 17,
-                              color: AppColors.accentBlue,
-                            ),
-                            SizedBox(width: 6),
-                            Text(
-                              'Ai đã xem vị trí',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                          const SizedBox(width: 10),
+                          _BumpGlassCircleButton(
+                            key: const Key('map_bell_btn'),
+                            icon: Icons.notifications_none_rounded,
+                            tooltip: 'Thông báo & Nhật ký',
+                            showDot: appState.auditLogs.isNotEmpty || hasAlert,
+                            dotColor: hasAlert
+                                ? AppColors.danger
+                                : AppColors.lanternGold,
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const AuditLogScreen(),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                  const SizedBox(height: 8),
-                  Material(
-                    color: appState.activeDisasterSession?.isActive == true
-                        ? AppColors.dangerBg
-                        : Colors.white.withValues(alpha: 0.94),
-                    elevation: 3,
-                    borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          if (appState.activeDisasterSession?.isActive == true)
+            Positioned(
+              top: 112,
+              left: 16,
+              right: 16,
+              child: Builder(
+                builder: (context) {
+                  final palette = AppPalette.of(context);
+                  return Material(
+                    key: const Key('active_disaster_banner'),
+                    color: palette.dangerBg,
+                    borderRadius: BorderRadius.circular(16),
+                    elevation: 2,
                     child: InkWell(
-                      key: const Key('disaster_mode_button'),
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(16),
                       onTap: () {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
@@ -1475,87 +1436,33 @@ class _MapScreenState extends State<MapScreen> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
-                          vertical: 9,
+                          vertical: 11,
                         ),
                         child: Row(
-                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.thunderstorm_rounded,
-                              size: 17,
-                              color:
-                                  appState.activeDisasterSession?.isActive ==
-                                      true
-                                  ? AppColors.danger
-                                  : AppColors.warningAmber,
+                              color: AppColors.danger,
+                              size: 22,
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Chế độ thiên tai',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color:
-                                    appState.activeDisasterSession?.isActive ==
-                                        true
-                                    ? AppColors.danger
-                                    : AppColors.textPrimary,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Chế độ thiên tai đang bật: ${appState.activeDisasterSession!.meetingPointName} — Bấm báo Tôi ổn / Cần giúp',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.danger,
+                                  height: 1.3,
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-          if (appState.activeDisasterSession?.isActive == true)
-            Positioned(
-              top: 104,
-              left: 16,
-              right: 16,
-              child: Material(
-                key: const Key('active_disaster_banner'),
-                color: AppColors.dangerBg,
-                borderRadius: BorderRadius.circular(14),
-                elevation: 2,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const DisasterModeScreen(),
-                      ),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.thunderstorm_rounded,
-                          color: AppColors.danger,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Chế độ thiên tai đang bật: ${appState.activeDisasterSession!.meetingPointName} — Bấm báo Tôi ổn / Cần giúp',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.danger,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
           // Banner cảnh báo Con cái rời vùng an toàn (E2EE)
@@ -1646,164 +1553,73 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
-          // Thanh công cụ bản đồ thống nhất bên cạnh phải phía trên DraggableSheet / thẻ thành viên
+          // Trên bản đồ chỉ giữ duy nhất nút "Về vị trí của tôi" ở góc phải (toàn bộ công cụ khác đã gom vào bảng "Công cụ an toàn" kéo từ dưới lên).
           if (!(MediaQuery.sizeOf(context).height < 640 &&
               (appState.activeDirectionRoute != null ||
                   (targetMemberId != null &&
                       targetMemberId != appState.currentUserUid))))
             Positioned(
-              bottom: appState.activeDirectionRoute != null
-                  ? 332
-                  : ((targetMemberId != null &&
-                            targetMemberId != appState.currentUserUid)
-                        ? 260
-                        : (_selectedMemberId != null
-                              ? 258
-                              : MediaQuery.sizeOf(context).height * 0.25)),
+              bottom: () {
+                final dockClearance =
+                    MediaQuery.viewPaddingOf(context).bottom + 104.0;
+                if (appState.activeDirectionRoute != null) return 332.0;
+                if (targetMemberId != null &&
+                    targetMemberId != appState.currentUserUid) {
+                  return 270.0;
+                }
+                if (_selectedMemberId != null) return 284.0;
+                final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+                final hasFamily = appState.hasFamily ||
+                    appState.familyMembers.any((m) => m.isAccepted && m.isSharing);
+                final baseCardHeight = hasFamily ? 268.0 : 168.0;
+                final scaledCardHeight =
+                    baseCardHeight + ((textScale - 1.0).clamp(0.0, 0.5) * 76.0);
+                return dockClearance + scaledCardHeight + 12.0;
+              }(),
               right: 14,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.88),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.7),
-                  ),
-                  boxShadow: BumpStyle.floatShadow,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox(
-                          width: 42,
-                          height: 42,
-                          child: FloatingActionButton.small(
-                            heroTag: 'geofence_list_btn',
-                            elevation: 0,
-                            focusElevation: 0,
-                            hoverElevation: 0,
-                            highlightElevation: 0,
-                            disabledElevation: 0,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            backgroundColor: Colors.transparent,
-                            foregroundColor: const Color(0xFF1E293B),
-                            shape: const RoundedRectangleBorder(
-                              borderRadius: BorderRadius.vertical(
-                                top: Radius.circular(18),
-                              ),
-                            ),
-                            tooltip: 'Vùng an toàn',
-                            onPressed: () =>
-                                _showGeofenceListSheet(context, appState),
-                            child: const Icon(Icons.shield_outlined, size: 20),
+              child: Builder(
+                builder: (context) {
+                  final palette = AppPalette.of(context);
+                  return Tooltip(
+                    message: 'Về vị trí của tôi',
+                    child: GestureDetector(
+                      key: const Key('recenter_gps_btn'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () async {
+                        await _determinePosition();
+                        await appState.refreshLocationsNow();
+                      },
+                      child: BumpGlass(
+                        radius: 999,
+                        alpha: 0.96,
+                        child: SizedBox(
+                          width: 50,
+                          height: 50,
+                          child: Center(
+                            child: _isLoadingLocation
+                                ? SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: palette.isDark
+                                          ? AppColors.lanternGold
+                                          : AppColors.nightBlue,
+                                    ),
+                                  )
+                                : Icon(
+                                    Icons.my_location_rounded,
+                                    size: 24,
+                                    color: palette.isDark
+                                        ? AppColors.lanternGold
+                                        : AppColors.nightBlue,
+                                  ),
                           ),
                         ),
-                        Container(
-                          width: 42,
-                          height: 1,
-                          color: AppColors.divider,
-                        ),
-                        Tooltip(
-                          message: 'Hẹn giờ Check-in an toàn',
-                          child: InkWell(
-                            key: const Key('dead_man_switch_btn'),
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      DeadManSwitchScreen(appState: appState),
-                                ),
-                              );
-                            },
-                            child: Container(
-                              width: 42,
-                              height: 42,
-                              color: appState.deadManSwitchService.isArmed
-                                  ? AppColors.dangerBg
-                                  : Colors.transparent,
-                              alignment: Alignment.center,
-                              child: Icon(
-                                Icons.timer_outlined,
-                                size: 20,
-                                color: appState.deadManSwitchService.isArmed
-                                    ? AppColors.danger
-                                    : const Color(0xFF1E293B),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          width: 42,
-                          height: 1,
-                          color: AppColors.divider,
-                        ),
-                        Tooltip(
-                          message: 'Việc nhà',
-                          child: InkWell(
-                            key: const Key('family_tasks_btn'),
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const FamilyTasksScreen(),
-                                ),
-                              );
-                            },
-                            child: const SizedBox(
-                              width: 42,
-                              height: 42,
-                              child: Center(
-                                child: Icon(
-                                  Icons.checklist_rounded,
-                                  size: 20,
-                                  color: Color(0xFF1E293B),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          width: 42,
-                          height: 1,
-                          color: AppColors.divider,
-                        ),
-                        Tooltip(
-                          message: 'Về vị trí tôi',
-                          child: InkWell(
-                            key: const Key('recenter_gps_btn'),
-                            onTap: () async {
-                              await _determinePosition();
-                              await appState.refreshLocationsNow();
-                            },
-                            child: SizedBox(
-                              width: 42,
-                              height: 42,
-                              child: Center(
-                                child: _isLoadingLocation
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: AppColors.accentBlue,
-                                        ),
-                                      )
-                                    : const Icon(
-                                        CupertinoIcons.location_fill,
-                                        size: 19,
-                                        color: AppColors.accentBlue,
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
 
@@ -1857,8 +1673,12 @@ class _MapScreenState extends State<MapScreen> {
               },
             )
           else if (_selectedMemberId == null)
-            Positioned.fill(
+            Positioned(
               key: const ValueKey('find_my_sheet_positioned'),
+              top: MediaQuery.viewPaddingOf(context).top + 82,
+              left: 0,
+              right: 0,
+              bottom: MediaQuery.viewPaddingOf(context).bottom + 104,
               child: FindMyDraggableSheet(
                 appState: appState,
                 myLocation: _myLocation,
@@ -1917,6 +1737,11 @@ class _MapScreenState extends State<MapScreen> {
                   _mapController.move(fence.center, 16.0);
                 },
                 onTripShareTap: () => _showTripShareDialog(context),
+                onOpenSafeZones: () => _showGeofenceListSheet(context, appState),
+                onFitFamily: () {
+                  appState.exitIsolatedMapMode();
+                  _fitAllFamilyMembers(appState);
+                },
               ),
             ),
         ],
@@ -2837,7 +2662,7 @@ class SingleMemberMapCard extends StatelessWidget {
   }
 }
 
-/// Nút tròn kính mờ nổi trên bản đồ (thông báo, xem toàn bộ gia đình).
+/// Nút tròn kính mờ nổi trên bản đồ (chuông thông báo — chuẩn 48×48dp dễ bấm).
 class _BumpGlassCircleButton extends StatelessWidget {
   const _BumpGlassCircleButton({
     super.key,
@@ -2845,15 +2670,18 @@ class _BumpGlassCircleButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.showDot = false,
+    this.dotColor = AppColors.lanternGold,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
   final bool showDot;
+  final Color dotColor;
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     return Tooltip(
       message: tooltip,
       child: GestureDetector(
@@ -2861,25 +2689,25 @@ class _BumpGlassCircleButton extends StatelessWidget {
         onTap: onTap,
         child: BumpGlass(
           radius: 999,
-          alpha: 0.90,
+          alpha: 0.94,
           child: SizedBox(
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Icon(icon, size: 21, color: BumpStyle.ink),
+                Icon(icon, size: 23, color: palette.textPrimary),
                 if (showDot)
                   Positioned(
                     top: 10,
                     right: 10,
                     child: Container(
-                      width: 8,
-                      height: 8,
+                      width: 9,
+                      height: 9,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: BumpStyle.danger,
-                        border: Border.all(color: Colors.white, width: 1.5),
+                        color: dotColor,
+                        border: Border.all(color: palette.surface, width: 1.6),
                       ),
                     ),
                   ),

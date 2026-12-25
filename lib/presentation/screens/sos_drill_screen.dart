@@ -85,8 +85,7 @@ class _SosDrillScreenState extends State<SosDrillScreen> {
     final activeDrill = state.activeSosDrillNotice ?? report?.drill;
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text('Diễn tập SOS hằng tháng'),
         backgroundColor: Colors.white,
         foregroundColor: AppColors.textPrimary,

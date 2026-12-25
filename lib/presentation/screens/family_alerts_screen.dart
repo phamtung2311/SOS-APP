@@ -72,8 +72,7 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
             .where((alert) => _matchesFilter(alert, appState.currentUserUid))
             .toList(growable: false);
         return Scaffold(
-          backgroundColor: AppColors.backgroundLight,
-          appBar: AppBar(
+                    appBar: AppBar(
             title: const Text('Cảnh báo gia đình'),
             backgroundColor: AppColors.backgroundLight,
             elevation: 0,

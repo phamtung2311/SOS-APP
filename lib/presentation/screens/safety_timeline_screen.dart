@@ -124,8 +124,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
         return SensitiveAccessGate(
           title: 'Nhật ký bảo mật',
           child: Scaffold(
-            backgroundColor: AppColors.backgroundLight,
-            appBar: PreferredSize(
+                        appBar: PreferredSize(
               preferredSize: const Size.fromHeight(60),
               child: AppUiKit.cleanHeaderBar(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

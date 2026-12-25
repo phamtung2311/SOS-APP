@@ -54,10 +54,8 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
         member.nickname != null && member.nickname!.trim().isNotEmpty;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF2F2F7),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFF2F2F7),
-        elevation: 0,
+            appBar: AppBar(
+                elevation: 0,
         scrolledUnderElevation: 0,
         leading: const BackButton(color: Color(0xFF007AFF)),
         title: const Text(

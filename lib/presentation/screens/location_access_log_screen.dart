@@ -35,8 +35,7 @@ class _LocationAccessLogScreenState extends State<LocationAccessLogScreen> {
     final logs = state.locationAccessLogs;
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text('Ai đã xem vị trí của tôi'),
         backgroundColor: Colors.white,
         foregroundColor: AppColors.textPrimary,

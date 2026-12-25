@@ -1921,9 +1921,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final chatPalette = AppPalette.of(context);
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: chatPalette.surface,
         elevation: 0,
         titleSpacing: 0,
         toolbarHeight: 78,
@@ -1933,8 +1934,8 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
               children: [
                 CircleAvatar(
                   radius: 20,
-                  backgroundColor: const Color(0xFF7E57C2),
-                  foregroundColor: Colors.white,
+                  backgroundColor: AppColors.nightBlue,
+                  foregroundColor: AppColors.lanternGold,
                   backgroundImage:
                       (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
                       ? NetworkImage(

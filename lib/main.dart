@@ -177,6 +177,8 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
           },
         ),
         theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.system,
         builder: (context, child) {
           return MessengerNotificationOverlay(
             child: child ?? const SizedBox.shrink(),
@@ -789,9 +791,9 @@ class _MainScreenState extends State<MainScreen> {
     required AppState appState,
   }) {
     final isSelected = _selectedIndex == index;
-    // Dock đen kính mờ kiểu Bump: tab chọn là viên thuốc trắng, chữ đen.
-    const activeColor = Color(0xFF111318);
-    const inactiveColor = Color(0x99FFFFFF);
+    // Thanh điều hướng Xanh đêm #17324D: mục chọn nổi bằng vàng đèn #F2B544.
+    const activeColor = AppColors.lanternGold;
+    const inactiveColor = Color(0xCCEDF3F8);
 
     return Expanded(
       child: _BottomNavItem(
@@ -1002,8 +1004,8 @@ class _MainScreenState extends State<MainScreen> {
                   label: AppConstants.navTabs[1],
                   appState: appState,
                 ),
-                // Chừa khoảng giữa cân đối cho nút SOS elevated 56dp + viền trắng 4dp.
-                const SizedBox(width: 64),
+                // Chừa khoảng giữa cân đối cho nút SOS tròn đỏ lớn 72dp.
+                const SizedBox(width: 80),
                 _buildNavItem(
                   index: 2,
                   icon: Icons.map_outlined,
@@ -1026,14 +1028,15 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  /// Nút Trung tâm An toàn đặt ở chính giữa Floating Pill Dock.
-  /// - Chạm nhẹ: mở bảng Trung tâm An toàn (SOS, Đón con với, Thẻ y tế, Thiên tai, Bảo vệ).
+  /// Nút SOS tròn đỏ to nhất ở chính giữa thanh điều hướng Xanh đêm.
+  /// Giữ nguyên cơ chế kích hoạt:
+  /// - Chạm: mở bảng Công cụ an toàn (có nút Phát SOS 3-2-1 ở đầu bảng).
   /// - Nhấn giữ: vào thẳng đếm ngược SOS 3-2-1.
   Widget _buildSosFab(BuildContext context, AppState appState) {
     final disabled = appState.isSosActive || _isTriggeringSos;
     return RadarSosFab(
       isActive: appState.isSosActive,
-      hubMode: true,
+      hubMode: false,
       onTap: () => showSafetyHubSheet(
         context: context,
         appState: appState,
@@ -1124,7 +1127,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 }
 
-/// Định vị nút SOS nổi ở chính giữa Floating Pill Dock V2.
+/// Định vị nút SOS tròn đỏ to nhất (72dp) ở chính giữa thanh điều hướng.
 class _ElevatedCenterSosFabLocation extends FloatingActionButtonLocation {
   const _ElevatedCenterSosFabLocation();
 
@@ -1134,12 +1137,12 @@ class _ElevatedCenterSosFabLocation extends FloatingActionButtonLocation {
         (scaffoldGeometry.scaffoldSize.width -
             scaffoldGeometry.floatingActionButtonSize.width) /
         2.0;
-    final double fabY = scaffoldGeometry.contentBottom - 18.0;
+    final double fabY = scaffoldGeometry.contentBottom - 22.0;
     return Offset(fabX, fabY);
   }
 }
 
-/// Thanh Điều Hướng Nổi "Floating Pill Dock" — Aura Safety V2.
+/// Thanh Điều Hướng Xanh Đêm `#17324D` — phong cách "Ngọn đèn nhà".
 class _FlatBottomNavBar extends StatelessWidget {
   const _FlatBottomNavBar({required this.child});
 
@@ -1149,30 +1152,25 @@ class _FlatBottomNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: Container(
           key: navBarKey,
-          height: 68,
+          height: 74,
           decoration: BoxDecoration(
-            color: const Color(0xFF111318).withValues(alpha: 0.92),
-            borderRadius: BorderRadius.circular(34),
+            color: palette.navBar,
+            borderRadius: BorderRadius.circular(32),
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.16),
-              width: 1.0,
+              color: AppColors.lanternGold.withValues(alpha: 0.28),
+              width: 1.1,
             ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x38111318),
-                blurRadius: 28,
-                offset: Offset(0, 12),
-              ),
-            ],
+            boxShadow: AppColors.dockShadow,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(34),
+            borderRadius: BorderRadius.circular(32),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: child,
@@ -1391,10 +1389,18 @@ class _BottomNavItemState extends State<_BottomNavItem> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
             decoration: BoxDecoration(
-              color: selected ? Colors.white : Colors.transparent,
+              color: selected
+                  ? AppColors.lanternGold.withValues(alpha: 0.18)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(20),
+              border: selected
+                  ? Border.all(
+                      color: AppColors.lanternGold.withValues(alpha: 0.45),
+                      width: 1,
+                    )
+                  : null,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1411,7 +1417,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                         selected ? widget.activeIcon : widget.icon,
                         key: ValueKey<bool>(selected),
                         color: color,
-                        size: 22,
+                        size: 24,
                       ),
                     ),
                     if (widget.showBadge)
@@ -1419,31 +1425,36 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                         top: -2,
                         right: -4,
                         child: Container(
-                          width: 8,
-                          height: 8,
+                          width: 9,
+                          height: 9,
                           decoration: BoxDecoration(
                             color: AppColors.danger,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 1.5),
+                            border: Border.all(
+                              color: AppColors.nightBlue,
+                              width: 1.5,
+                            ),
                           ),
                         ),
                       ),
                   ],
                 ),
-                const SizedBox(height: 2),
-                AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 180),
-                  style: TextStyle(
-                    fontFamily: AppTheme.fontFamily,
-                    fontSize: 9.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: color,
-                    letterSpacing: -0.2,
-                  ),
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                const SizedBox(height: 3),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 180),
+                    style: TextStyle(
+                      fontFamily: AppTheme.fontFamily,
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: color,
+                      height: 1.1,
+                    ),
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                    ),
                   ),
                 ),
               ],

@@ -77,10 +77,11 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
   @override
   Widget build(BuildContext context) {
     final appState = AppScope.of(context);
+    final palette = AppPalette.of(context);
     return SensitiveAccessGate(
       title: 'Gia đình của bạn',
       child: Scaffold(
-        backgroundColor: AppColors.backgroundLight,
+        backgroundColor: palette.background,
         body: SafeArea(
           bottom: false,
           child: RefreshIndicator(
@@ -102,10 +103,13 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                       const SizedBox(height: 28),
                       const Center(child: CircularProgressIndicator()),
                       const SizedBox(height: 10),
-                      const Center(
+                      Center(
                         child: Text(
                           'Đang tải thông tin gia đình…',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            color: palette.textSecondary,
+                          ),
                         ),
                       ),
                     ] else if (family == null)
@@ -124,6 +128,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
 
   Widget _header(AppState appState) {
     final family = appState.myFamily;
+    final palette = AppPalette.of(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -131,25 +136,25 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Gia đình',
                 style: TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
-                  color: AppColors.textPrimary,
+                  letterSpacing: -0.4,
+                  color: palette.textPrimary,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 family == null
-                    ? 'Tạo gia đình hoặc nhập mã mời để bắt đầu'
+                    ? 'Tạo nhà hoặc nhập mã mời để bắt đầu'
                     : 'Thành viên, việc nhà và cảnh báo của cả nhà',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textSecondary,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: palette.textSecondary,
                 ),
               ),
             ],
@@ -191,7 +196,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                   ButtonSegment(
                     value: 1,
                     label: Text(
-                      'Nhập mã mời 6 số',
+                      'Nhập mã mời',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -202,17 +207,21 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 onSelectionChanged: (values) =>
                     setState(() => _noFamilyTab = values.first),
                 style: SegmentedButton.styleFrom(
-                  backgroundColor: AppColors.surfaceSubtle,
-                  foregroundColor: AppColors.textSecondary,
-                  selectedBackgroundColor: AppColors.accentBlue,
-                  selectedForegroundColor: Colors.white,
-                  side: const BorderSide(color: AppColors.borderLight),
+                  backgroundColor: AppPalette.of(context).surfaceSubtle,
+                  foregroundColor: AppPalette.of(context).textSecondary,
+                  selectedBackgroundColor: AppPalette.of(context).isDark
+                      ? AppColors.lanternGold
+                      : AppColors.nightBlue,
+                  selectedForegroundColor: AppPalette.of(context).isDark
+                      ? AppColors.nightBlue
+                      : Colors.white,
+                  side: BorderSide(color: AppPalette.of(context).border),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
                   textStyle: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
@@ -250,32 +259,36 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
   }
 
   Widget _createFamilyForm(AppState appState) {
+    final palette = AppPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Row(
+        Row(
           children: [
-            Icon(Icons.family_restroom_rounded, color: AppColors.accentBlue),
-            SizedBox(width: 10),
+            Icon(
+              Icons.family_restroom_rounded,
+              color: palette.isDark ? AppColors.lanternGold : AppColors.nightBlue,
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 'Tạo gia đình của bạn',
                 style: TextStyle(
-                  fontSize: 17,
+                  fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
+                  color: palette.textPrimary,
                 ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Người tạo gia đình là Phụ huynh. Sau đó bạn tạo mã mời để thêm con hoặc phụ huynh khác.',
           style: TextStyle(
-            fontSize: 13,
-            height: 1.4,
-            color: AppColors.textSecondary,
+            fontSize: 14.5,
+            height: 1.45,
+            color: palette.textSecondary,
           ),
         ),
         const SizedBox(height: 16),
@@ -289,29 +302,29 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
             icon: Icons.home_rounded,
           ),
         ),
-        const SizedBox(height: 12),
-        Row(
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text(
+            Text(
               'Bạn là:',
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 14.5,
                 fontWeight: FontWeight.w700,
-                color: AppColors.textSecondary,
+                color: palette.textSecondary,
               ),
             ),
-            const SizedBox(width: 10),
-            for (final rel in const ['Bố', 'Mẹ']) ...[
+            for (final rel in const ['Bố', 'Mẹ'])
               ChoiceChip(
-                label: Text(rel),
+                label: Text(rel, style: const TextStyle(fontSize: 14.5)),
                 selected: _creatorRelation == rel,
                 onSelected: (_) => setState(() => _creatorRelation = rel),
               ),
-              const SizedBox(width: 8),
-            ],
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         FilledButton.icon(
           key: const Key('create_family_btn'),
           onPressed: _busy
@@ -333,9 +346,11 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           icon: const Icon(Icons.add_home_rounded),
           label: const Text('Tạo gia đình'),
           style: FilledButton.styleFrom(
+            backgroundColor: AppColors.lanternGold,
+            foregroundColor: AppColors.nightBlue,
             padding: const EdgeInsets.symmetric(vertical: 15),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
             ),
           ),
         ),
@@ -344,32 +359,33 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
   }
 
   Widget _joinFamilyForm(AppState appState) {
+    final palette = AppPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Row(
+        Row(
           children: [
-            Icon(Icons.key_rounded, color: Color(0xFF059669)),
-            SizedBox(width: 10),
+            Icon(Icons.key_rounded, color: palette.safe),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 'Tham gia bằng mã mời',
                 style: TextStyle(
-                  fontSize: 17,
+                  fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
+                  color: palette.textPrimary,
                 ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Nhập mã mời 6 số do phụ huynh trong gia đình cấp. Vai trò Phụ huynh/Con đi theo mã mời.',
           style: TextStyle(
-            fontSize: 13,
-            height: 1.4,
-            color: AppColors.textSecondary,
+            fontSize: 14.5,
+            height: 1.45,
+            color: palette.textSecondary,
           ),
         ),
         const SizedBox(height: 16),
@@ -379,10 +395,11 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           keyboardType: TextInputType.number,
           maxLength: 6,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          style: const TextStyle(
-            fontSize: 18,
+          style: TextStyle(
+            fontSize: 20,
             fontWeight: FontWeight.w800,
             letterSpacing: 4,
+            color: palette.textPrimary,
           ),
           decoration: _fieldDecoration(
             label: 'Mã mời 6 số',
@@ -391,8 +408,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
             counterText: '',
           ),
         ),
-        const SizedBox(height: 14),
-        OutlinedButton.icon(
+        const SizedBox(height: 16),
+        FilledButton.icon(
           key: const Key('join_family_btn'),
           onPressed: _busy
               ? null
@@ -409,10 +426,12 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 },
           icon: const Icon(Icons.group_add_rounded),
           label: const Text('Tham gia gia đình'),
-          style: OutlinedButton.styleFrom(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.lanternGold,
+            foregroundColor: AppColors.nightBlue,
             padding: const EdgeInsets.symmetric(vertical: 15),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
             ),
           ),
         ),
@@ -426,22 +445,23 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     required IconData icon,
     String? counterText,
   }) {
+    final palette = AppPalette.of(context);
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(14),
-      borderSide: const BorderSide(color: AppColors.borderLight),
+      borderSide: BorderSide(color: palette.border),
     );
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      prefixIcon: Icon(icon),
+      prefixIcon: Icon(icon, color: palette.textSecondary),
       filled: true,
-      fillColor: AppColors.surfaceSubtle,
+      fillColor: palette.surfaceSubtle,
       counterText: counterText,
       border: border,
       enabledBorder: border,
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: AppColors.accentBlue, width: 1.4),
+        borderSide: const BorderSide(color: AppColors.lanternGold, width: 1.6),
       ),
     );
   }
@@ -1378,46 +1398,55 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     ),
   );
 
-  Widget _card({required Widget child}) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: AppColors.borderLight),
-      boxShadow: AppColors.softShadow,
-    ),
-    child: child,
-  );
+  Widget _card({required Widget child}) {
+    final palette = AppPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: palette.border),
+        boxShadow: palette.cardShadow,
+      ),
+      child: child,
+    );
+  }
 
   Widget _notice({
     required IconData icon,
     required Color color,
     required String text,
-  }) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: color.withValues(alpha: 0.25)),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, color: color, size: 20),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontSize: 13,
-              height: 1.4,
-              color: AppColors.textPrimary,
+  }) {
+    final palette = AppPalette.of(context);
+    final resolvedColor = palette.isDark && color == AppColors.accentBlue
+        ? AppColors.lanternGold
+        : color;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: resolvedColor.withValues(alpha: palette.isDark ? 0.16 : 0.08),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: resolvedColor.withValues(alpha: 0.30)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: resolvedColor, size: 21),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.45,
+                color: palette.textPrimary,
+              ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   Widget _incomingInvitationsSection(AppState appState) {
     final invites = appState.incomingFamilyInvitations;

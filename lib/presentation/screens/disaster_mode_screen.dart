@@ -183,8 +183,7 @@ class _DisasterModeScreenState extends State<DisasterModeScreen> {
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text(
           'Chế Độ Thiên Tai',
           style: TextStyle(fontWeight: FontWeight.w700),

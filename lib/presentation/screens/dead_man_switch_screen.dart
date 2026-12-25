@@ -297,8 +297,7 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
             : _estimatedCheckInLabel();
 
         return Scaffold(
-          backgroundColor: AppColors.backgroundLight,
-          appBar: AppBar(
+                    appBar: AppBar(
             title: const Text(
               'Hẹn giờ Check-in an toàn',
               style: TextStyle(
