@@ -21,7 +21,6 @@ import 'package:sos_safe_family/data/services/trip_share_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/dead_man_switch_screen.dart';
 import 'package:sos_safe_family/presentation/screens/disaster_mode_screen.dart';
-import 'package:sos_safe_family/presentation/screens/fake_call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
@@ -1508,42 +1507,6 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Material(
-                    color: Colors.white.withValues(alpha: 0.94),
-                    elevation: 3,
-                    borderRadius: BorderRadius.circular(999),
-                    child: InkWell(
-                      key: const Key('pickup_ping_button'),
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => _showPickupPingSheet(context, appState),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.phone_in_talk_rounded,
-                              size: 18,
-                              color: AppColors.accentBlue,
-                            ),
-                            SizedBox(width: 6),
-                            Text(
-                              'Đón con với',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -1959,146 +1922,6 @@ class _MapScreenState extends State<MapScreen> {
         ],
       ),
     );
-  }
-
-  Future<void> _showPickupPingSheet(
-    BuildContext context,
-    AppState appState,
-  ) async {
-    var selectedCaller = 'Mẹ';
-    var selectedDelaySec = 0;
-    final noteCtrl = TextEditingController();
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          key: const Key('pickup_ping_sheet'),
-          padding: EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            20 + MediaQuery.viewInsetsOf(ctx).bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Row(
-                children: [
-                  Icon(
-                    Icons.phone_in_talk_rounded,
-                    color: AppColors.accentBlue,
-                  ),
-                  SizedBox(width: 8),
-                  Text(
-                    'Đón con với (Cuộc gọi giả)',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Tạo cuộc gọi giả để bạn có cớ rời đi kín đáo, đồng thời gửi vị trí mã hóa tới bố mẹ.',
-                style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'Người gọi hiển thị',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: ['Mẹ', 'Bố', 'Anh/Chị']
-                    .map(
-                      (label) => ChoiceChip(
-                        label: Text(label),
-                        selected: selectedCaller == label,
-                        onSelected: (_) =>
-                            setModalState(() => selectedCaller = label),
-                      ),
-                    )
-                    .toList(),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Độ trễ đổ chuông',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: [0, 5, 15]
-                    .map(
-                      (sec) => ChoiceChip(
-                        label: Text(sec == 0 ? 'Ngay (0s)' : '${sec}s'),
-                        selected: selectedDelaySec == sec,
-                        onSelected: (_) =>
-                            setModalState(() => selectedDelaySec = sec),
-                      ),
-                    )
-                    .toList(),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('pickup_ping_note_field'),
-                controller: noteCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Ghi chú kín cho bố mẹ (tùy chọn)',
-                  hintText: 'VD: Đang ở cổng trường / quán cà phê...',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                key: const Key('pickup_ping_confirm_btn'),
-                onPressed: () async {
-                  final delay = Duration(seconds: selectedDelaySec);
-                  final note = noteCtrl.text.trim();
-                  Navigator.of(ctx).pop();
-                  unawaited(
-                    appState.triggerPickupPing(
-                      callerLabel: selectedCaller,
-                      delay: delay,
-                      note: note.isEmpty ? null : note,
-                    ),
-                  );
-                  if (delay > Duration.zero) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Cuộc gọi từ $selectedCaller sẽ đến sau ${delay.inSeconds}s.',
-                          ),
-                          duration: const Duration(seconds: 2),
-                        ),
-                      );
-                    }
-                    await Future<void>.delayed(delay);
-                  }
-                  if (!context.mounted) return;
-                  await Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          FakeCallScreen(callerLabel: selectedCaller),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.call_rounded),
-                label: const Text('Bắt đầu cuộc gọi giả & báo vị trí'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    noteCtrl.dispose();
   }
 }
 

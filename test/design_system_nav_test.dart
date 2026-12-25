@@ -193,20 +193,32 @@ void main() {
     });
 
     testWidgets(
-        'FAB SOS luôn sẵn sàng ở trung tâm thanh điều hướng, hiển thị chữ SOS',
+        'FAB Trung tâm An toàn luôn sẵn sàng ở trung tâm thanh điều hướng, hiển thị icon khiên',
         (tester) async {
       await tester.pumpWidget(const SOSFamilyApp());
       await tester.pump();
 
       expect(find.byKey(radarSosFabKey), findsOneWidget);
-      expect(find.text('SOS'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(radarSosFabKey),
+          matching: find.byIcon(Icons.shield_rounded),
+        ),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text('Bản đồ'));
       for (int i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(find.byKey(radarSosFabKey), findsOneWidget);
-      expect(find.text('SOS'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(radarSosFabKey),
+          matching: find.byIcon(Icons.shield_rounded),
+        ),
+        findsOneWidget,
+      );
     });
   });
 

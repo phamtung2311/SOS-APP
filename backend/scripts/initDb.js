@@ -7,6 +7,7 @@ import { env } from '../src/config/env.js';
 const { Client } = pg;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const schemaPath = path.resolve(__dirname, '../sql/schema.sql');
+const migrationsDir = path.resolve(__dirname, '../sql/migrations');
 
 async function main() {
   const schemaSql = fs.readFileSync(schemaPath, 'utf8');
@@ -54,6 +55,17 @@ async function main() {
   await targetClient.connect();
   try {
     await targetClient.query(schemaSql);
+    if (fs.existsSync(migrationsDir)) {
+      const migrationFiles = fs
+        .readdirSync(migrationsDir)
+        .filter((f) => f.endsWith('.sql'))
+        .sort();
+      for (const file of migrationFiles) {
+        const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+        await targetClient.query(sql);
+        console.log(`[db:init] Applied migration: ${file}`);
+      }
+    }
     const tables = await targetClient.query(
       `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
     );

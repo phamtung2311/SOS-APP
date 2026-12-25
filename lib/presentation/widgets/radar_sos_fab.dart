@@ -11,6 +11,7 @@ class RadarSosFab extends StatefulWidget {
     super.key,
     required this.isActive,
     this.compact = false,
+    this.hubMode = false,
     this.onLongPressStart,
     this.onLongPressEnd,
     this.onLongPressCancel,
@@ -19,6 +20,7 @@ class RadarSosFab extends StatefulWidget {
 
   final bool isActive;
   final bool compact;
+  final bool hubMode;
 
   final GestureLongPressStartCallback? onLongPressStart;
   final GestureLongPressEndCallback? onLongPressEnd;
@@ -145,9 +147,9 @@ class _RadarSosFabState extends State<RadarSosFab>
       return _buildCompactPill(context);
     }
 
-    const double coreSize = 56.0;
-    const double borderWidth = 4.0;
-    const double outerSize = coreSize + borderWidth * 2;
+    final double coreSize = widget.hubMode && !widget.isActive ? 46.0 : 56.0;
+    final double borderWidth = widget.hubMode && !widget.isActive ? 3.0 : 4.0;
+    final double outerSize = coreSize + borderWidth * 2;
 
     return SizedBox(
       key: radarSosFabKey,
@@ -198,11 +200,19 @@ class _RadarSosFabState extends State<RadarSosFab>
               child: Container(
                 width: outerSize,
                 height: outerSize,
-                padding: const EdgeInsets.all(borderWidth),
-                decoration: const BoxDecoration(
+                padding: EdgeInsets.all(borderWidth),
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: Colors.white,
-                  boxShadow: AppColors.sosGlowShadow,
+                  boxShadow: widget.hubMode && !widget.isActive
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x282563EB),
+                            blurRadius: 14,
+                            offset: Offset(0, 4),
+                          ),
+                        ]
+                      : AppColors.sosGlowShadow,
                 ),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 220),
@@ -217,7 +227,16 @@ class _RadarSosFabState extends State<RadarSosFab>
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           )
-                        : AppColors.sosGradient,
+                        : (widget.hubMode
+                              ? const LinearGradient(
+                                  colors: [
+                                    Color(0xFF2563EB),
+                                    Color(0xFF1D4ED8),
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                )
+                              : AppColors.sosGradient),
                   ),
                   child: Center(
                     child: widget.isActive
@@ -226,16 +245,22 @@ class _RadarSosFabState extends State<RadarSosFab>
                             color: Colors.white,
                             size: 28,
                           )
-                        : const Text(
-                            'SOS',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.0,
-                              height: 1.0,
-                            ),
-                          ),
+                        : (widget.hubMode
+                              ? const Icon(
+                                  Icons.shield_rounded,
+                                  color: Colors.white,
+                                  size: 26,
+                                )
+                              : const Text(
+                                  'SOS',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.0,
+                                    height: 1.0,
+                                  ),
+                                )),
                   ),
                 ),
               ),

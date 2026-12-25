@@ -36,6 +36,7 @@ export 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
 import 'package:sos_safe_family/presentation/widgets/incoming_call_banner.dart';
 import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
+import 'package:sos_safe_family/presentation/widgets/safety_hub_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/sos_coordinate_share_sheet.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -1025,12 +1026,19 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  /// Nút SOS elevated đặt ở chính giữa Floating Pill Dock.
+  /// Nút Trung tâm An toàn đặt ở chính giữa Floating Pill Dock.
+  /// - Chạm nhẹ: mở bảng Trung tâm An toàn (SOS, Đón con với, Thẻ y tế, Thiên tai, Bảo vệ).
+  /// - Nhấn giữ: vào thẳng đếm ngược SOS 3-2-1.
   Widget _buildSosFab(BuildContext context, AppState appState) {
     final disabled = appState.isSosActive || _isTriggeringSos;
     return RadarSosFab(
       isActive: appState.isSosActive,
-      onTap: disabled ? null : () => _openSosCountdown(appState),
+      hubMode: true,
+      onTap: () => showSafetyHubSheet(
+        context: context,
+        appState: appState,
+        onTriggerSos: () => _openSosCountdown(appState),
+      ),
       onLongPressStart: disabled ? null : (_) => _openSosCountdown(appState),
     );
   }
