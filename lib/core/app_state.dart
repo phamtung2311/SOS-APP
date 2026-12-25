@@ -8,6 +8,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,11 +16,16 @@ import 'package:sos_safe_family/data/models/ai_risk_assessment.dart';
 import 'package:sos_safe_family/data/models/call_session.dart';
 import 'package:sos_safe_family/data/models/chat_notification.dart';
 import 'package:sos_safe_family/data/models/direction_route.dart';
+import 'package:sos_safe_family/data/models/disaster_session.dart';
 import 'package:sos_safe_family/data/models/encrypted_sos_payload.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
+import 'package:sos_safe_family/data/models/location_access_log.dart';
+import 'package:sos_safe_family/data/models/medical_card.dart';
+import 'package:sos_safe_family/data/models/sos_drill.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
+import 'package:sos_safe_family/data/models/trust_circle.dart';
 import 'package:sos_safe_family/data/services/ai_risk_analysis_service.dart';
 import 'package:sos_safe_family/data/services/auth_service.dart';
 import 'package:sos_safe_family/data/services/backend_api_client.dart';
@@ -28,8 +34,13 @@ import 'package:sos_safe_family/data/services/call_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 import 'package:sos_safe_family/data/services/dead_man_switch_service.dart';
 import 'package:sos_safe_family/data/services/device_mdm_service.dart';
+import 'package:sos_safe_family/data/services/disaster_mode_service.dart';
 import 'package:sos_safe_family/data/services/duress_pin_service.dart';
+import 'package:sos_safe_family/data/services/emergency_medical_card_service.dart';
 import 'package:sos_safe_family/data/services/encrypted_local_db_service.dart';
+import 'package:sos_safe_family/data/services/external_sos_trigger_service.dart';
+import 'package:sos_safe_family/data/services/fall_crash_detector.dart';
+import 'package:sos_safe_family/data/services/fall_crash_service.dart';
 import 'package:sos_safe_family/data/services/key_backup_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/data/services/journey_share_link_service.dart';
@@ -39,16 +50,22 @@ import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/native_security_service.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
+import 'package:sos_safe_family/data/services/offline_map_cache_service.dart';
+import 'package:sos_safe_family/data/services/offline_sms_service.dart';
+import 'package:sos_safe_family/data/services/pickup_ping_service.dart';
+import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/data/services/push_service.dart';
 import 'package:sos_safe_family/data/services/realtime_socket_service.dart';
 import 'package:sos_safe_family/data/services/replay_guard.dart';
 import 'package:sos_safe_family/data/services/secure_storage_service.dart';
 import 'package:sos_safe_family/data/services/sos_audio_service.dart';
+import 'package:sos_safe_family/data/services/sos_drill_service.dart';
 import 'package:sos_safe_family/data/services/sos_evidence_service.dart';
 import 'package:sos_safe_family/data/services/sos_service.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
 import 'package:sos_safe_family/data/services/trip_share_service.dart';
+import 'package:sos_safe_family/data/services/trust_circle_service.dart';
 import 'package:uuid/uuid.dart';
 
 /// Trạng thái ủy quyền chia sẻ vị trí & kết nối 2 chiều giữa hai người dùng.
@@ -333,6 +350,16 @@ class AppState extends ChangeNotifier {
     NativeSecurityService? nativeSecurityService,
     DeviceMdmService? deviceMdmService,
     LocationForegroundTaskService? foregroundTaskService,
+    ExternalSosTriggerService? externalSosTriggerService,
+    OfflineSmsService? offlineSmsService,
+    ProtectionHealthService? protectionHealthService,
+    FallCrashService? fallCrashService,
+    PickupPingService? pickupPingService,
+    EmergencyMedicalCardService? emergencyMedicalCardService,
+    OfflineMapCacheService? offlineMapCacheService,
+    DisasterModeService? disasterModeService,
+    TrustCircleService? trustCircleService,
+    SosDrillService? sosDrillService,
     Future<int?> Function()? batteryLevelReader,
     SharedPreferences? preferences,
   }) : _crypto = cryptoService ?? CryptoService(),
@@ -418,12 +445,45 @@ class AppState extends ChangeNotifier {
       onRecordCovertAudio: _recordCovertDuressAudio,
       onResolveCovertSos: _resolveCovertDuressSos,
     );
+    _offlineSmsService =
+        offlineSmsService ??
+        OfflineSmsService(secureStorage: _storage, cryptoService: _crypto);
+    _protectionHealthService =
+        protectionHealthService ??
+        ProtectionHealthService(
+          apiProvider: _tryGetApi,
+          isLocationSharingActive: () =>
+              _isMyLocationSharingEnabled ||
+              isLocationLockedByGuardian ||
+              _deadManSwitchService.isArmed,
+          onRestartBackgroundService: () => _foregroundTaskService.syncServiceState(
+            isSharingLocation:
+                _isMyLocationSharingEnabled || _deadManSwitchService.isArmed,
+            isSosActive: isSosActive,
+          ),
+        );
+    _protectionHealthService.addListener(_onProtectionHealthChanged);
+    _trustCircleService =
+        trustCircleService ??
+        TrustCircleService(
+          apiProvider: _tryGetApi,
+          secureStorage: _storage,
+          cryptoService: _crypto,
+          currentUidProvider: () => _currentUserUid,
+          currentPublicKeyProvider: () => _userProfile?.publicKeyB64,
+        );
+    _trustCircleService.addListener(_onTrustCircleChanged);
+    _sosDrillService =
+        sosDrillService ?? SosDrillService(apiProvider: _tryGetApi);
+    _sosDrillService.addListener(_onSosDrillChanged);
     _deadManSwitchService = DeadManSwitchService(
       apiProvider: _tryGetApi,
       biometricService: _biometric,
       duressPinService: _duressPinService,
       cryptoService: _crypto,
       wrapSessionKeyForPeers: _wrapRawKeyForAcceptedPeers,
+      wrapTrustCircleKeysForPeers: (rawKey) =>
+          _trustCircleService.wrapSosKeyForTrustCircle(rawKey),
       locationProvider: () async {
         final loc = _currentLocation;
         return loc == null ? null : (loc.latitude, loc.longitude);
@@ -434,9 +494,83 @@ class AppState extends ChangeNotifier {
           isSosActive: isSosActive,
         );
       },
+      onLocalExpiryFallback: (timer) =>
+          _deadManSwitchService.handleServerBackedExpiry(timer),
+      onRefreshSosEvents: refreshSosEventsFromServer,
+      isOfflineSmsEnabled: () => _offlineSmsService.isEnabled,
+      onOfflineSmsFallback: (DeadManTimerState timer) async {
+        if (!_offlineSmsService.isEnabled) return;
+        final pos = _currentLocation;
+        final result = await _offlineSmsService.sendOfflineSos(
+          sosId: 'dms_offline_${timer.id}',
+          senderName: _userProfile?.displayName ?? 'Thành viên',
+          lat: pos?.latitude ?? _lastPosition?.latitude,
+          lng: pos?.longitude ?? _lastPosition?.longitude,
+          timestamp: DateTime.now(),
+          batteryPercent: _batteryLevel,
+        );
+        if (result.ok) {
+          final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+          addAuditLog(
+            '$hhmm - [SMS DỰ PHÒNG] Dead Man Switch ngoại tuyến đã chuyển SMS (${result.mode})',
+          );
+        }
+      },
     );
     _duressPinService.onDispatchDeadManFakeCancel =
         _deadManSwitchService.dispatchDuressFakeCancelToBackend;
+    _externalSosTriggerService =
+        externalSosTriggerService ?? ExternalSosTriggerService();
+    _externalSosTriggerService.onTrigger = _handleExternalSosTrigger;
+    _fallCrashService =
+        fallCrashService ??
+        FallCrashService(
+          speedMpsProvider: () =>
+              (_lastPosition != null && _lastPosition!.speed >= 0)
+              ? _lastPosition!.speed
+              : null,
+        );
+    _fallCrashService.onAutoSos = _handleFallCrashAutoSos;
+    _fallCrashService.onCountdownStarted = _handleFallCrashCountdownStarted;
+    _fallCrashService.addListener(_onFallCrashChanged);
+    _pickupPingService =
+        pickupPingService ??
+        PickupPingService(
+          apiProvider: _tryGetApi,
+          cryptoService: _crypto,
+          wrapKeyForParents: _wrapRawKeyForParents,
+        );
+    _emergencyMedicalCardService =
+        emergencyMedicalCardService ??
+        EmergencyMedicalCardService(
+          secureStorage: _storage,
+          cryptoService: _crypto,
+        );
+    _emergencyMedicalCardService.addListener(_onMedicalCardChanged);
+    _offlineMapCacheService =
+        offlineMapCacheService ?? OfflineMapCacheService();
+    _disasterModeService =
+        disasterModeService ??
+        DisasterModeService(
+          apiProvider: _tryGetApi,
+          cryptoService: _crypto,
+          wrapSessionKeyForPeers: _wrapRawKeyForAcceptedPeers,
+          unwrapSessionKeyForSender: ({
+            required String senderUid,
+            required Map<String, dynamic> recipientKeys,
+          }) async {
+            final keyBytes = await resolveSosSessionKey(
+              targetUid: senderUid,
+              recipientKeys: recipientKeys,
+              sessionKeyId: 'disaster_${myFamily?.id ?? ''}',
+            );
+            return SecretKey(keyBytes);
+          },
+        );
+    _disasterModeService.addListener(_onDisasterModeChanged);
+    try {
+      FlutterForegroundTask.addTaskDataCallback(_onForegroundTaskData);
+    } catch (_) {}
     _sosAudioService.setOnPlaybackCompleted(() {
       if (_isDisposed) return;
       if (_isPlayingSosAudio) {
@@ -455,8 +589,23 @@ class AppState extends ChangeNotifier {
         CallService(apiClient: apiClient, realtimeService: realtimeService);
     _geofences = GeofenceService.seedGeofences();
     _initAuthListener();
+    unawaited(_externalSosTriggerService.initialize());
+    unawaited(_offlineSmsService.initialize());
+    unawaited(_protectionHealthService.checkHealth());
+    unawaited(_fallCrashService.initialize());
+    unawaited(_emergencyMedicalCardService.initialize());
+    try {
+      _lifecycleListener = AppLifecycleListener(
+        onResume: () {
+          if (!_isDisposed && _currentUserUid != null) {
+            unawaited(refreshProtectionHealth());
+          }
+        },
+      );
+    } catch (_) {}
     // Nạp biệt danh & cài đặt khóa nhạy cảm từ local storage (không chặn UI khởi động).
     unawaited(loadSensitiveDataLockSetting());
+    unawaited(loadGrandparentModeSetting());
     loadMemberNicknames();
   }
 
@@ -470,6 +619,17 @@ class AppState extends ChangeNotifier {
   late final DeviceMdmService _deviceMdm;
   late final DuressPinService _duressPinService;
   late final DeadManSwitchService _deadManSwitchService;
+  late final ExternalSosTriggerService _externalSosTriggerService;
+  late final OfflineSmsService _offlineSmsService;
+  late final ProtectionHealthService _protectionHealthService;
+  late final FallCrashService _fallCrashService;
+  late final PickupPingService _pickupPingService;
+  late final EmergencyMedicalCardService _emergencyMedicalCardService;
+  late final OfflineMapCacheService _offlineMapCacheService;
+  late final DisasterModeService _disasterModeService;
+  late final TrustCircleService _trustCircleService;
+  late final SosDrillService _sosDrillService;
+  AppLifecycleListener? _lifecycleListener;
   final LocationForegroundTaskService _foregroundTaskService;
   late final SosAudioService _sosAudioService;
   late final LocationShareService _locationShareService;
@@ -480,7 +640,164 @@ class AppState extends ChangeNotifier {
   DeviceMdmService get deviceMdmService => _deviceMdm;
   DuressPinService get duressPinService => _duressPinService;
   DeadManSwitchService get deadManSwitchService => _deadManSwitchService;
+  ExternalSosTriggerService get externalSosTriggerService =>
+      _externalSosTriggerService;
+  OfflineSmsService get offlineSmsService => _offlineSmsService;
+  ProtectionHealthService get protectionHealthService =>
+      _protectionHealthService;
+  FallCrashService get fallCrashService => _fallCrashService;
+  PickupPingService get pickupPingService => _pickupPingService;
+  EmergencyMedicalCardService get emergencyMedicalCardService =>
+      _emergencyMedicalCardService;
+  OfflineMapCacheService get offlineMapCacheService => _offlineMapCacheService;
+  DisasterModeService get disasterModeService => _disasterModeService;
+  TrustCircleService get trustCircleService => _trustCircleService;
+  List<TrustCircleContact> get ownedTrustContacts =>
+      _trustCircleService.ownedContacts;
+  List<TrustCircleContact> get incomingTrustContacts =>
+      _trustCircleService.incomingContacts;
+  List<TrustCircleSosGrant> get activeTrustSosGrants =>
+      _trustCircleService.activeGrants;
+
+  Future<void> refreshTrustCircle() => _trustCircleService.refreshAll();
+
+  Future<String?> inviteTrustContact({
+    String? trustedEmail,
+    String? trustedUid,
+    required String contactName,
+    String relationshipLabel = 'Hàng xóm',
+    int defaultTtlMinutes = 120,
+  }) => _trustCircleService.inviteContact(
+    trustedEmail: trustedEmail,
+    trustedUid: trustedUid,
+    contactName: contactName,
+    relationshipLabel: relationshipLabel,
+    defaultTtlMinutes: defaultTtlMinutes,
+  );
+
+  Future<String?> respondTrustContact(String contactId, String action) =>
+      _trustCircleService.respondContact(contactId, action);
+
+  Future<String?> revokeTrustContact(String contactId) =>
+      _trustCircleService.revokeContact(contactId);
+
+  void _onTrustCircleChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  SosDrillService get sosDrillService => _sosDrillService;
+  SosDrillReport? get latestSosDrillReport => _sosDrillService.latestReport;
+  SosDrillCadence get sosDrillCadence => _sosDrillService.cadence;
+  SosDrill? get activeSosDrillNotice => _sosDrillService.activeDrillNotice;
+
+  void clearSosDrillNotice() => _sosDrillService.clearActiveDrillNotice();
+
+  Future<void> refreshSosDrills() async {
+    final family = myFamily;
+    if (family == null) return;
+    await _sosDrillService.fetchDrills(family.id);
+  }
+
+  Future<({SosDrillReport? report, String? error})>
+  startMonthlySosDrill() async {
+    final family = myFamily;
+    if (family == null) {
+      return (report: null, error: 'Chưa tham gia gia đình');
+    }
+    return _sosDrillService.startDrill(family.id);
+  }
+
+  Future<String?> participateInSosDrill({String? drillId}) async {
+    final family = myFamily;
+    if (family == null) return 'Chưa tham gia gia đình';
+    final targetId =
+        drillId ??
+        _sosDrillService.activeDrillNotice?.drillId ??
+        _sosDrillService.latestReport?.drill.drillId ??
+        (_sosDrillService.drills.isNotEmpty
+            ? _sosDrillService.drills.first.drillId
+            : '');
+    if (targetId.isEmpty) {
+      return 'Hiện chưa có đợt diễn tập SOS nào';
+    }
+    return _sosDrillService.ackParticipated(
+      familyId: family.id,
+      drillId: targetId,
+      healthSnapshot: _protectionHealthService.snapshot?.toSyncPayload(),
+    );
+  }
+
+  void _onSosDrillChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+  DisasterSession? get activeDisasterSession =>
+      _disasterModeService.activeSession;
+  MedicalCard get medicalCard => _emergencyMedicalCardService.card;
+  bool get isFallCrashCountdownActive => _fallCrashService.isCountdownActive;
+  void Function(FallCrashDetectionEvent event)? onFallCrashCountdownRequested;
+  ProtectionHealthSnapshot? get protectionHealthSnapshot =>
+      _protectionHealthService.snapshot;
+  List<FamilyMemberProtectionHealth> get familyProtectionHealth =>
+      _protectionHealthService.familyMembersHealth;
   SosAudioService get sosAudioService => _sosAudioService;
+
+  void _onProtectionHealthChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  void _onFallCrashChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  void _onMedicalCardChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  void _onDisasterModeChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  Future<void> saveMedicalCard(MedicalCard card) =>
+      _emergencyMedicalCardService.saveCard(card);
+
+  Future<void> setMedicalCardLockScreenEnabled(bool enabled) =>
+      _emergencyMedicalCardService.setShowOnLockScreen(enabled);
+
+  void _handleFallCrashCountdownStarted(FallCrashDetectionEvent event) {
+    if (_isDisposed) return;
+    final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+    addAuditLog(
+      '$hhmm - ${event.isCrash ? "Phát hiện va chạm xe máy" : "Phát hiện ngã"} (${event.peakG.toStringAsFixed(1)}g): bắt đầu đếm ngược ${_fallCrashService.countdownSeconds}s',
+    );
+    onFallCrashCountdownRequested?.call(event);
+    notifyListeners();
+  }
+
+  Future<void> _handleFallCrashAutoSos(FallCrashDetectionEvent event) async {
+    if (_isDisposed) return;
+    try {
+      await triggerSos(triggerSource: event.kind);
+    } catch (e) {
+      debugPrint('[AppState] Auto SOS from ${event.kind} failed: $e');
+    }
+  }
+
+  Future<ProtectionHealthSnapshot> refreshProtectionHealth({
+    bool forceSync = false,
+  }) async {
+    final snap = await _protectionHealthService.checkHealth(
+      forceSync: forceSync,
+    );
+    final family = myFamily;
+    if (family != null && _tryGetApi() != null) {
+      unawaited(
+        _protectionHealthService.fetchFamilyProtectionHealth(family.id),
+      );
+    }
+    return snap;
+  }
+
+  Future<void> syncProtectionHealth() => _protectionHealthService.syncHealth();
 
   String? _forcedSecurityNotice;
   String? get forcedSecurityNotice => _forcedSecurityNotice;
@@ -775,6 +1092,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  void _onForegroundTaskData(Object data) {
+    if (_isDisposed || _currentUserUid == null) return;
+    if (data is Map && data['type'] == 'location_heartbeat') {
+      unawaited(handleForegroundHeartbeatTick());
+    }
+  }
+
+  /// Được gọi định kỳ từ foreground service / heartbeat timer để giữ nhịp GPS & DMS.
+  @visibleForTesting
+  Future<void> handleForegroundHeartbeatTick() =>
+      _probeAndPublishLiveGpsHeartbeat();
+
   Future<void> _recoverSessionAfterAuthTokenReady() async {
     if (_isDisposed || _isRecoveringAuthSession || _currentUserUid == null) {
       return;
@@ -785,6 +1114,9 @@ class AppState extends ChangeNotifier {
       if (realtime != null) {
         unawaited(realtime.connect());
       }
+      unawaited(_deadManSwitchService.syncActiveTimer());
+      unawaited(_externalSosTriggerService.consumePendingTriggers());
+      unawaited(_protectionHealthService.checkHealth());
       if (!_hasSyncedCircleMembers) {
         await _auth.syncCurrentProfileToBackend();
         await refreshSocialAndCircle();
@@ -860,11 +1192,16 @@ class AppState extends ChangeNotifier {
     _familyAlertSub = null;
     _familyTaskSub?.cancel();
     _familyTaskSub = null;
+    _familyDrillSub?.cancel();
+    _familyDrillSub = null;
     _families = const [];
     _familyAlerts = const [];
     _familyTasks = const [];
+    _elderCheckinsToday = const [];
+    _locationAccessLogs = const [];
     _lastFamilyAlertBanner = null;
     _lastFamilyTaskNotice = null;
+    _clearMedicationReminders();
     _globalPositionSub?.cancel();
     _globalPositionSub = null;
     _locationHeartbeatTimer?.cancel();
@@ -909,7 +1246,10 @@ class AppState extends ChangeNotifier {
   /// để Watchdog ở Backend phát hiện đúng trạng thái mất tín hiệu định vị.
   Future<void> _probeAndPublishLiveGpsHeartbeat() async {
     if (_isDisposed || _currentUserUid == null) return;
-    if (!_isMyLocationSharingEnabled && !isLocationLockedByGuardian) return;
+    final shouldPublishLocation =
+        _isMyLocationSharingEnabled || isLocationLockedByGuardian;
+    final shouldSendDmsHeartbeat = _deadManSwitchService.isArmed;
+    if (!shouldPublishLocation && !shouldSendDmsHeartbeat) return;
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) return;
@@ -926,7 +1266,15 @@ class AppState extends ChangeNotifier {
       if (_isDisposed || _currentUserUid == null) return;
       _lastPosition = freshPos;
       _currentLocation = LatLng(freshPos.latitude, freshPos.longitude);
-      await _publishMyCurrentLocation(freshPos, force: true);
+      if (shouldPublishLocation) {
+        await _publishMyCurrentLocation(freshPos, force: true);
+      }
+      if (shouldSendDmsHeartbeat) {
+        await _deadManSwitchService.sendEncryptedHeartbeatIfNeeded(
+          lat: freshPos.latitude,
+          lng: freshPos.longitude,
+        );
+      }
     } catch (_) {
       // Mất tín hiệu GPS / timeout -> bỏ qua không gửi tọa độ cũ.
     }
@@ -982,6 +1330,9 @@ class AppState extends ChangeNotifier {
       _deviceMdm.resetSessionState();
       unawaited(_foregroundTaskService.stop());
       _clearCurrentUserInvitationState();
+    _elderCheckinsToday = const [];
+    _locationAccessLogs = const [];
+    _clearMedicationReminders();
       return;
     }
 
@@ -1020,10 +1371,15 @@ class AppState extends ChangeNotifier {
           _handleFcmMessage(message, openedApp: true),
     );
 
+    unawaited(_deadManSwitchService.syncActiveTimer());
+    unawaited(_externalSosTriggerService.consumePendingTriggers());
+    unawaited(_protectionHealthService.checkHealth());
+
     if (_tryGetApi() != null) {
       unawaited(refreshFamilyData());
       unawaited(refreshSocialAndCircle());
       unawaited(syncCircleJourneys());
+      unawaited(_trustCircleService.refreshAll());
     }
 
     _initGuardianRealtimeListeners(realtime);
@@ -1046,6 +1402,10 @@ class AppState extends ChangeNotifier {
         unawaited(refreshFamilyData());
         unawaited(syncCircleJourneys());
         unawaited(_deviceMdm.syncAndExecutePendingCommands());
+        unawaited(_deadManSwitchService.syncActiveTimer());
+        unawaited(_externalSosTriggerService.consumePendingTriggers());
+        unawaited(_protectionHealthService.checkHealth());
+        unawaited(refreshSosEventsFromServer());
       });
       _deviceCommandSub = realtime.events('device:command').listen((data) {
         unawaited(_deviceMdm.executeCommand(data));
@@ -1063,6 +1423,14 @@ class AppState extends ChangeNotifier {
     final type = (message.data['type'] ?? '').toString().trim();
     if (type.startsWith('family')) {
       unawaited(refreshFamilyData());
+    }
+    if (type == 'sos_drill') {
+      unawaited(
+        _sosDrillService.handleIncomingDrillSignal(
+          message.data,
+          fallbackFamilyId: myFamily?.id,
+        ),
+      );
     }
     if (type == 'sos') {
       final sosId = (message.data['sosId'] ?? '').toString().trim();
@@ -2252,10 +2620,17 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  // --- Gia đình: vai trò Phụ huynh/Con, cảnh báo, việc nhà ---
+  static const String _prefGrandparentUiMode = 'grandparent_ui_mode_v1';
+
+  // --- Gia đình: vai trò Phụ huynh/Con/Ông Bà, cảnh báo, việc nhà ---
   List<Family> _families = const [];
   List<FamilyAlert> _familyAlerts = const [];
   List<FamilyTask> _familyTasks = const [];
+  List<ElderCheckin> _elderCheckinsToday = const [];
+  List<LocationAccessLog> _locationAccessLogs = const [];
+  bool _isLoadingLocationAccessLogs = false;
+  bool _grandparentModeOverride = false;
+  final Set<String> _scheduledMedicationAlertIds = <String>{};
   List<FamilyInvitation> _incomingFamilyInvitations = const [];
   List<FamilyInvitation> _outgoingFamilyInvitations = const [];
   bool _isLoadingFamily = false;
@@ -2264,6 +2639,7 @@ class AppState extends ChangeNotifier {
   String? _lastFamilyTaskNotice;
   StreamSubscription<Map<String, dynamic>>? _familyAlertSub;
   StreamSubscription<Map<String, dynamic>>? _familyTaskSub;
+  StreamSubscription<Map<String, dynamic>>? _familyDrillSub;
 
   List<Family> get families => List.unmodifiable(_families);
 
@@ -2271,15 +2647,108 @@ class AppState extends ChangeNotifier {
   Family? get myFamily => _families.isEmpty ? null : _families.first;
   bool get hasFamily => myFamily != null;
 
-  /// 'parent' | 'child' | null (chưa có gia đình / chưa tải).
+  /// 'parent' | 'child' | 'elder' | null (chưa có gia đình / chưa tải).
   String? get myFamilyRole => myFamily?.myRole;
   bool get isFamilyParentAccount => myFamily?.iAmParent ?? false;
   bool get isFamilyChildAccount => myFamily?.iAmChild ?? false;
+  bool get isFamilyElderAccount => myFamily?.iAmElder ?? false;
+  bool get isFamilyMonitoredAccount => myFamily?.iAmMonitoredRole ?? false;
+  bool get isGrandparentModeOverride => _grandparentModeOverride;
+  bool get isGrandparentMode =>
+      (myFamily?.iAmElder ?? false) || _grandparentModeOverride;
   bool get isLoadingFamily => _isLoadingFamily;
   String? get familyError => _familyError;
 
   List<FamilyAlert> get familyAlerts => List.unmodifiable(_familyAlerts);
   List<FamilyTask> get familyTasks => List.unmodifiable(_familyTasks);
+  List<ElderCheckin> get elderCheckinsToday =>
+      List.unmodifiable(_elderCheckinsToday);
+  List<LocationAccessLog> get locationAccessLogs =>
+      List.unmodifiable(_locationAccessLogs);
+  bool get isLoadingLocationAccessLogs => _isLoadingLocationAccessLogs;
+
+  Future<void> fetchLocationAccessLogs({int limit = 50}) async {
+    final api = _tryGetApi();
+    if (api == null) return;
+    _isLoadingLocationAccessLogs = true;
+    notifyListeners();
+    try {
+      final resp = await api.get(
+        '/api/locations/me/access-logs?limit=${limit.clamp(1, 200)}',
+      );
+      final raw = resp['logs'];
+      final parsed = raw is List
+          ? raw
+                .whereType<Map>()
+                .map(
+                  (e) =>
+                      LocationAccessLog.fromJson(Map<String, dynamic>.from(e)),
+                )
+                .where((l) => l.viewerUid.isNotEmpty)
+                .toList()
+          : <LocationAccessLog>[];
+      parsed.sort(
+        (a, b) =>
+            (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)),
+      );
+      _locationAccessLogs = List.unmodifiable(parsed);
+    } catch (e) {
+      debugPrint('[AppState] fetchLocationAccessLogs skipped: $e');
+    } finally {
+      _isLoadingLocationAccessLogs = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  /// Ghi nhật ký minh bạch khi tôi xem vị trí của thành viên khác (`subjectUid != me`).
+  Future<void> recordLocationView(
+    String subjectUid, {
+    String accessType = 'map_view',
+  }) async {
+    final cleanUid = subjectUid.trim();
+    final api = _tryGetApi();
+    if (cleanUid.isEmpty ||
+        cleanUid == _currentUserUid ||
+        api == null ||
+        _isDisposed) {
+      return;
+    }
+    try {
+      await api.post(
+        '/api/locations/$cleanUid/access-log',
+        <String, dynamic>{'accessType': accessType},
+      );
+    } catch (e) {
+      debugPrint('[AppState] recordLocationView skipped ($cleanUid): $e');
+    }
+  }
+  bool get hasElderCheckedInToday {
+    final me = _currentUserUid;
+    if (_elderCheckinsToday.isEmpty) return false;
+    if (me == null || me.isEmpty) return true;
+    return _elderCheckinsToday.any((c) => c.elderUid == me);
+  }
+
+  /// Danh sách nhắc uống thuốc hôm nay dành cho tài khoản hiện tại.
+  List<FamilyTask> get todayMedicationTasks {
+    final me = _currentUserUid;
+    final list = _familyTasks.where((t) {
+      if (t.category != 'medicine') return false;
+      if (me != null && me.isNotEmpty && t.assigneeUid.isNotEmpty) {
+        if (t.assigneeUid != me && !(myFamily?.iAmParent == true && _grandparentModeOverride)) {
+          return false;
+        }
+      }
+      return t.isForToday || (t.remindAt == null && t.dueAt == null);
+    }).toList();
+    list.sort((a, b) {
+      if (a.isOpen != b.isOpen) return a.isOpen ? -1 : 1;
+      final ta = a.sortTime ?? DateTime(2100);
+      final tb = b.sortTime ?? DateTime(2100);
+      return ta.compareTo(tb);
+    });
+    return List.unmodifiable(list);
+  }
   List<FamilyInvitation> get incomingFamilyInvitations =>
       List.unmodifiable(_incomingFamilyInvitations);
   List<FamilyInvitation> get outgoingFamilyInvitations =>
@@ -2520,13 +2989,20 @@ class AppState extends ChangeNotifier {
           _refreshFamilyAlerts(api, family.id),
           _refreshFamilyTasks(api, family.id),
           _refreshIncomingInvitations(api),
+          _protectionHealthService.fetchFamilyProtectionHealth(family.id),
+          fetchElderCheckinsToday(),
           if (family.iAmParent) _refreshOutgoingInvitations(api, family.id),
         ]);
+        unawaited(_disasterModeService.fetchStatus(family.id));
+        unawaited(_trustCircleService.refreshAll());
+        unawaited(_sosDrillService.fetchDrills(family.id));
         if (!family.iAmParent) _outgoingFamilyInvitations = const [];
       } else {
         _familyAlerts = const [];
         _familyTasks = const [];
+        _elderCheckinsToday = const [];
         _outgoingFamilyInvitations = const [];
+        _clearMedicationReminders();
         await _refreshIncomingInvitations(api);
       }
     } catch (e) {
@@ -2576,8 +3052,193 @@ class AppState extends ChangeNotifier {
                 .where((t) => t.id.isNotEmpty)
                 .toList(growable: false)
           : const [];
+      _syncMedicationRemindersForTasks();
     } catch (e) {
       debugPrint('[AppState] family tasks skipped: $e');
+    }
+  }
+
+  /// Tải cài đặt Giao diện Ông/Bà (Chữ to) lưu cục bộ.
+  Future<void> loadGrandparentModeSetting() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(_prefGrandparentUiMode) ?? false;
+      if (_isDisposed) return;
+      if (_grandparentModeOverride != saved) {
+        _grandparentModeOverride = saved;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  /// Bật/tắt chế độ xem Giao diện Ông/Bà (Chữ to) và lưu bền vững.
+  Future<void> toggleGrandparentMode(bool enabled) async {
+    _grandparentModeOverride = enabled;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefGrandparentUiMode, enabled);
+    } catch (_) {}
+  }
+
+  /// Lấy danh sách check-in buổi sáng hôm nay của Ông/Bà trong gia đình.
+  Future<void> fetchElderCheckinsToday() async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) return;
+    try {
+      final resp = await api.get(
+        '/api/families/${family.id}/elder-checkin/today',
+      );
+      final raw = resp['checkins'];
+      _elderCheckinsToday = raw is List
+          ? raw
+                .whereType<Map>()
+                .map(
+                  (e) => ElderCheckin.fromJson(Map<String, dynamic>.from(e)),
+                )
+                .where((c) => c.checkinId.isNotEmpty || c.elderUid.isNotEmpty)
+                .toList(growable: false)
+          : const [];
+    } catch (e) {
+      debugPrint('[AppState] elder checkins skipped: $e');
+    }
+  }
+
+  /// Ông/Bà bấm check-in buổi sáng ("CHÀO BUỔI SÁNG — TÔI ỔN"), idempotent theo ngày.
+  Future<({bool ok, bool alreadyCheckedIn, String? error})>
+  submitElderMorningCheckin({String? note}) async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) {
+      return (ok: false, alreadyCheckedIn: false, error: 'Chưa kết nối gia đình');
+    }
+    try {
+      final body = <String, dynamic>{};
+      if (note != null && note.trim().isNotEmpty) {
+        body['note'] = note.trim();
+      }
+      final resp = await api.post(
+        '/api/families/${family.id}/elder-checkin',
+        body,
+      );
+      final raw = resp['checkin'];
+      if (raw is Map) {
+        final checkin = ElderCheckin.fromJson(Map<String, dynamic>.from(raw));
+        final exists = _elderCheckinsToday.any(
+          (c) =>
+              (c.checkinId.isNotEmpty && c.checkinId == checkin.checkinId) ||
+              (c.elderUid == checkin.elderUid &&
+                  c.checkinDate == checkin.checkinDate),
+        );
+        if (!exists) {
+          _elderCheckinsToday = [checkin, ..._elderCheckinsToday];
+        }
+      }
+      notifyListeners();
+      return (
+        ok: true,
+        alreadyCheckedIn: resp['alreadyCheckedIn'] == true,
+        error: null,
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        alreadyCheckedIn: false,
+        error: _familyErrorMessage(e, 'Không thể gửi check-in buổi sáng'),
+      );
+    }
+  }
+
+  /// Phụ huynh tạo nhắc lịch uống thuốc cho Ông/Bà hoặc thành viên.
+  Future<String?> createMedicationReminder({
+    required String targetUid,
+    required String medicationName,
+    String? dosage,
+    String? timeOfDay,
+    DateTime? dueAt,
+  }) async {
+    final api = _tryGetApi();
+    final family = myFamily;
+    if (api == null || family == null) return 'Chưa kết nối gia đình';
+    if (medicationName.trim().isEmpty) return 'Vui lòng nhập tên thuốc';
+    try {
+      final resp = await api.post(
+        '/api/families/${family.id}/medication-reminders',
+        <String, dynamic>{
+          'targetUid': targetUid.trim(),
+          'medicationName': medicationName.trim(),
+          if (dosage != null && dosage.trim().isNotEmpty)
+            'dosage': dosage.trim(),
+          if (timeOfDay != null && timeOfDay.trim().isNotEmpty)
+            'timeOfDay': timeOfDay.trim(),
+          if (dueAt != null) 'dueAt': dueAt.toUtc().toIso8601String(),
+        },
+      );
+      final raw = resp['task'];
+      if (raw is Map) {
+        final task = FamilyTask.fromJson(Map<String, dynamic>.from(raw));
+        if (task.id.isNotEmpty) {
+          _familyTasks = [task, ..._familyTasks.where((t) => t.id != task.id)];
+          _syncMedicationRemindersForTasks();
+        }
+      }
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return _familyErrorMessage(e, 'Không tạo được nhắc uống thuốc');
+    }
+  }
+
+  int _medicationNotificationId(String taskId) =>
+      ('med_task_$taskId').hashCode & 0x7FFFFFFF;
+
+  void _syncMedicationRemindersForTasks() {
+    final me = _currentUserUid;
+    final activeIds = <String>{};
+    final now = DateTime.now();
+    for (final t in _familyTasks) {
+      if (t.category != 'medicine' || !t.isOpen) continue;
+      if (me != null && me.isNotEmpty && t.assigneeUid != me) continue;
+      if (!(t.isForToday || (t.remindAt == null && t.dueAt == null))) continue;
+      activeIds.add(t.id);
+      if (!_scheduledMedicationAlertIds.contains(t.id)) {
+        _scheduledMedicationAlertIds.add(t.id);
+        final due = t.remindAt ?? t.dueAt;
+        if (due == null || !due.isAfter(now)) {
+          unawaited(
+            NotificationService.instance.showFamilyAlertNotification(
+              id: _medicationNotificationId(t.id),
+              title: 'Nhắc uống thuốc',
+              body: t.title,
+              payload: 'med_task:${t.id}',
+            ),
+          );
+        }
+      }
+    }
+    final obsolete = _scheduledMedicationAlertIds
+        .where((id) => !activeIds.contains(id))
+        .toList(growable: false);
+    for (final id in obsolete) {
+      _scheduledMedicationAlertIds.remove(id);
+      unawaited(
+        NotificationService.instance.cancelNotification(
+          _medicationNotificationId(id),
+        ),
+      );
+    }
+  }
+
+  void _clearMedicationReminders() {
+    final ids = _scheduledMedicationAlertIds.toList(growable: false);
+    _scheduledMedicationAlertIds.clear();
+    for (final id in ids) {
+      unawaited(
+        NotificationService.instance.cancelNotification(
+          _medicationNotificationId(id),
+        ),
+      );
     }
   }
 
@@ -3028,6 +3689,7 @@ class AppState extends ChangeNotifier {
               ? t.copyWith(status: 'done', doneAt: DateTime.now())
               : t,
       ];
+      _syncMedicationRemindersForTasks();
       notifyListeners();
       await _refreshFamilyTasks(api, family.id);
       notifyListeners();
@@ -3072,7 +3734,7 @@ class AppState extends ChangeNotifier {
         (alert.isSignalLost || alert.isSignalRecovered) &&
         alert.childUid != null &&
         alert.childUid == _currentUserUid;
-    if (myFamily?.iAmChild == true &&
+    if (myFamily?.iAmMonitoredRole == true &&
         (alert.isSafeZoneExit ||
             alert.isSafeZoneEnter ||
             isSelfSignalAlert ||
@@ -3126,6 +3788,7 @@ class AppState extends ChangeNotifier {
         _familyTasks = exists
             ? [for (final t in _familyTasks) t.id == task.id ? task : t]
             : [task, ..._familyTasks];
+        _syncMedicationRemindersForTasks();
         _lastFamilyTaskNotice = switch (task.status) {
           'done' => 'Con vừa báo làm xong “${task.title}” — vào khen con nhé!',
           'confirmed' => 'Bố mẹ đã khen con hoàn thành “${task.title}”!',
@@ -3587,6 +4250,9 @@ class AppState extends ChangeNotifier {
     _isMockGps = position.isMocked;
     final LatLng loc = LatLng(position.latitude, position.longitude);
     _currentLocation = loc;
+    _fallCrashService.updateLatestSpeedMps(
+      position.speed >= 0 ? position.speed : null,
+    );
 
     if (position.isMocked) {
       unawaited(
@@ -3635,6 +4301,14 @@ class AppState extends ChangeNotifier {
       _publishMyCurrentLocation(position);
     } else if (hasGuardianLock) {
       unawaited(_pauseLocationRespectingGuardians(_currentUserUid ?? ''));
+    }
+    if (_deadManSwitchService.isArmed) {
+      unawaited(
+        _deadManSwitchService.sendEncryptedHeartbeatIfNeeded(
+          lat: position.latitude,
+          lng: position.longitude,
+        ),
+      );
     }
     if (isJourneyActive) {
       unawaited(updateJourneyLocation(position));
@@ -5870,14 +6544,76 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  Future<void> _handleExternalSosTrigger(ExternalSosTriggerEvent event) async {
+    if (_isDisposed) return;
+    final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+    addAuditLog(
+      '$hhmm - Nhận kích hoạt SOS nhanh (${ExternalSosTriggerSource.label(event.source)})',
+    );
+    try {
+      await triggerSosFromExternal(event.source);
+    } catch (e) {
+      debugPrint(
+        '[AppState] External SOS trigger (${event.source}) failed: $e',
+      );
+    }
+  }
+
+  /// Kích hoạt SOS từ bề mặt ngoài app (widget, Quick Settings tile, wearable, Bluetooth button).
+  Future<SosEvent> triggerSosFromExternal(String triggerSource) {
+    if (!ExternalSosTriggerService.isValidExternalSource(triggerSource)) {
+      throw ArgumentError.value(
+        triggerSource,
+        'triggerSource',
+        'Nguồn kích hoạt SOS ngoài không hợp lệ',
+      );
+    }
+    return triggerSos(triggerSource: triggerSource);
+  }
+
+  /// Kích hoạt SOS tự động lấy tọa độ & tên người gửi hiện tại.
+  Future<SosEvent> triggerSos({
+    String triggerSource = 'manual',
+    double? lat,
+    double? lng,
+  }) async {
+    double effectiveLat =
+        lat ?? _currentLocation?.latitude ?? _lastPosition?.latitude ?? 0.0;
+    double effectiveLng =
+        lng ?? _currentLocation?.longitude ?? _lastPosition?.longitude ?? 0.0;
+    if (lat == null &&
+        lng == null &&
+        _currentLocation == null &&
+        _lastPosition == null) {
+      try {
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null) {
+          effectiveLat = lastKnown.latitude;
+          effectiveLng = lastKnown.longitude;
+        }
+      } catch (_) {}
+    }
+    final senderName = _userProfile?.displayName.trim().isNotEmpty == true
+        ? _userProfile!.displayName.trim()
+        : 'Thành viên';
+    return activateSos(
+      lat: effectiveLat,
+      lng: effectiveLng,
+      isMocked: _isMockGps,
+      senderName: senderName,
+      triggerSource: triggerSource,
+    );
+  }
+
   /// Kích hoạt sự kiện SOS khẩn cấp.
   ///
-  /// Đóng gói payload, mã hóa AES-256-GCM và đẩy lên Firestore `sos_events/{sosId}`.
+  /// Đóng gói payload, mã hóa AES-256-GCM và đẩy lên Backend `sos_events/{sosId}`.
   Future<SosEvent> activateSos({
     required double lat,
     required double lng,
     required bool isMocked,
     required String senderName,
+    String triggerSource = 'manual',
   }) async {
     await refreshBatteryLevel().timeout(
       const Duration(milliseconds: 400),
@@ -5974,12 +6710,14 @@ class AppState extends ChangeNotifier {
     final api = _tryGetApi();
     if (api != null) {
       try {
+        final trustCircleKeys = await _trustCircleService
+            .wrapSosKeyForTrustCircle(key);
         final initialEvidence = await _sosEvidenceService
             .buildInitialSosCreatedEvidence(
               sosId: event.sosId,
               encryptedEvent: encrypted.encryptedEvent,
               encryptedLocation: encrypted.encryptedLocation,
-              triggerSource: 'manual',
+              triggerSource: triggerSource,
               senderUidOverride: _currentUserUid ?? 'me',
             );
         await api.post('/api/sos-events', <String, dynamic>{
@@ -5990,11 +6728,12 @@ class AppState extends ChangeNotifier {
           'senderEmail': _currentUserEmail ?? _userProfile?.email ?? '',
           'senderName': senderName,
           'familyId': ?myFamily?.id,
-          'triggerSource': 'manual',
+          'triggerSource': triggerSource,
           'status': 'active',
           'nonce': encrypted.nonceBase64,
           'sessionKeyId': circleRoomId,
           'recipientKeys': ?recipientKeys,
+          if (trustCircleKeys.isNotEmpty) 'trustCircleKeys': trustCircleKeys,
           if (initialEvidence != null)
             'initialEvidence': initialEvidence.toJson(),
         });
@@ -6016,8 +6755,37 @@ class AppState extends ChangeNotifier {
         }
         _sosError = 'Lỗi gửi máy chủ: $e';
         addAuditLog('$hhmm - LỖI GỬI SOS LÊN MÁY CHỦ: $e');
+        if (e is! BackendApiException && _offlineSmsService.isEnabled) {
+          final smsRes = await _offlineSmsService.sendOfflineSos(
+            sosId: event.sosId,
+            senderName: senderName,
+            lat: lat,
+            lng: lng,
+            timestamp: event.timestamp,
+            batteryPercent: _batteryLevel,
+          );
+          if (smsRes.ok) {
+            addAuditLog(
+              '$hhmm - [SMS DỰ PHÒNG] Mất mạng: đã chuyển sang SMS (${smsRes.mode}) tới ${smsRes.sentCount} liên hệ',
+            );
+          }
+        }
         notifyListeners();
         rethrow;
+      }
+    } else if (_offlineSmsService.isEnabled) {
+      final smsRes = await _offlineSmsService.sendOfflineSos(
+        sosId: event.sosId,
+        senderName: senderName,
+        lat: lat,
+        lng: lng,
+        timestamp: event.timestamp,
+        batteryPercent: _batteryLevel,
+      );
+      if (smsRes.ok) {
+        addAuditLog(
+          '$hhmm - [SMS DỰ PHÒNG] Không có kết nối máy chủ: đã chuyển sang SMS (${smsRes.mode})',
+        );
       }
     }
 
@@ -6295,6 +7063,56 @@ class AppState extends ChangeNotifier {
       }
     }
     return wrapped;
+  }
+
+  Future<Map<String, String>> _wrapRawKeyForParents(Uint8List rawKey) async {
+    final family = myFamily;
+    final parentUids = family == null
+        ? const <String>[]
+        : family.parents
+              .map((m) => m.uid)
+              .where((uid) => uid.isNotEmpty && uid != _currentUserUid)
+              .toList(growable: false);
+    if (parentUids.isEmpty) {
+      return _wrapRawKeyForAcceptedPeers(rawKey);
+    }
+    final wrapped = <String, String>{};
+    for (final uid in parentUids) {
+      try {
+        final peerKey = await resolveSosSessionKey(
+          targetUid: uid,
+          sessionKeyId: 'pickup_${family!.id}',
+        );
+        final enc = await _crypto.encryptMediaBytes(rawKey, peerKey);
+        wrapped[uid] = base64Encode(enc.toTransportBytes());
+      } catch (_) {}
+    }
+    return wrapped;
+  }
+
+  /// Gửi yêu cầu **"Đón con với" (R4.1)** kín đáo tới phụ huynh và chuẩn bị cuộc gọi giả.
+  Future<PickupPingResult> triggerPickupPing({
+    required String callerLabel,
+    Duration delay = Duration.zero,
+    String? note,
+  }) async {
+    final lat = _currentLocation?.latitude ?? _lastPosition?.latitude ?? 0.0;
+    final lng = _currentLocation?.longitude ?? _lastPosition?.longitude ?? 0.0;
+    final accuracy = _lastPosition?.accuracy;
+    final result = await _pickupPingService.sendPickupPing(
+      familyId: myFamily?.id,
+      lat: lat,
+      lng: lng,
+      accuracy: accuracy,
+      callerLabel: callerLabel,
+      note: note,
+    );
+    final hhmm = DateTime.now().toIso8601String().substring(11, 16);
+    addAuditLog(
+      '$hhmm - Đã kích hoạt "Đón con với" ($callerLabel${delay.inSeconds > 0 ? ', trễ ${delay.inSeconds}s' : ''}${result.offlineFallback ? ', ngoại tuyến' : ''})',
+      location: (lat != 0 || lng != 0) ? LatLng(lat, lng) : null,
+    );
+    return result;
   }
 
   Future<String?> _dispatchCovertDuressSos({
@@ -6593,6 +7411,23 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Đồng bộ lại danh sách sự kiện SOS mới nhất từ server (`GET /api/sos-events`).
+  Future<void> refreshSosEventsFromServer() async {
+    final api = _tryGetApi();
+    if (api == null || _isDisposed) return;
+    try {
+      final resp = await api.get('/api/sos-events');
+      final raw = resp['events'] as List<dynamic>? ?? const <dynamic>[];
+      for (final item in raw) {
+        if (item is Map) {
+          await _handleSosEventPayload(Map<String, dynamic>.from(item));
+        }
+      }
+    } catch (e) {
+      debugPrint('[AppState] refreshSosEventsFromServer skipped: $e');
+    }
+  }
+
   /// Lắng nghe các sự kiện SOS theo thời gian thực từ MySQL Backend + Socket.IO.
   void initSosListener() {
     _sosEventsSub?.cancel();
@@ -6600,30 +7435,27 @@ class AppState extends ChangeNotifier {
     final realtime = _tryGetRealtime();
 
     if (api != null) {
-      api
-          .get('/api/sos-events')
-          .then((resp) async {
-            final raw = resp['events'] as List<dynamic>? ?? const <dynamic>[];
-            for (final item in raw) {
-              if (item is Map) {
-                await _handleSosEventPayload(Map<String, dynamic>.from(item));
-              }
-            }
-          })
-          .catchError((Object e) {
-            debugPrint('[AppState] initial sos_events fetch skipped: $e');
-          });
+      unawaited(refreshSosEventsFromServer());
     }
 
     if (realtime != null) {
       _familyAlertSub?.cancel();
       _familyTaskSub?.cancel();
+      _familyDrillSub?.cancel();
       _familyAlertSub = realtime
           .events('family:alert')
           .listen(_handleFamilyAlertPayload);
       _familyTaskSub = realtime
           .events('family:task')
           .listen(_handleFamilyTaskPayload);
+      _familyDrillSub = realtime.events('family:drill').listen((data) {
+        unawaited(
+          _sosDrillService.handleIncomingDrillSignal(
+            data,
+            fallbackFamilyId: myFamily?.id,
+          ),
+        );
+      });
       realtime.events('sos:ack').listen(_handleSosAckPayload);
       realtime.events('ghost:updated').listen(_handleGhostPayload);
       _sosEventsSub = realtime
@@ -7817,8 +8649,19 @@ class AppState extends ChangeNotifier {
       unawaited(_encryptedLocalDb.clearOwnerData(prevUid));
     }
     _deviceMdm.resetSessionState();
+    _protectionHealthService.clearSession();
+    _disasterModeService.clearSession();
+    _trustCircleService.clearSession();
+    _sosDrillService.clearSession();
+    try {
+      await _emergencyMedicalCardService.wipe();
+    } catch (_) {}
+    unawaited(_deadManSwitchService.resetLocalSession());
     unawaited(_foregroundTaskService.stop());
     _clearCurrentUserInvitationState();
+    _elderCheckinsToday = const [];
+    _locationAccessLogs = const [];
+    _clearMedicationReminders();
     _userPublicKeyCache.clear();
     _chatKeyCache.clear();
     _chatKeyModeCache.clear();
@@ -7913,6 +8756,26 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    try {
+      FlutterForegroundTask.removeTaskDataCallback(_onForegroundTaskData);
+    } catch (_) {}
+    _deadManSwitchService.dispose();
+    _externalSosTriggerService.dispose();
+    _offlineSmsService.dispose();
+    _protectionHealthService.removeListener(_onProtectionHealthChanged);
+    _protectionHealthService.dispose();
+    _fallCrashService.removeListener(_onFallCrashChanged);
+    _fallCrashService.dispose();
+    _emergencyMedicalCardService.removeListener(_onMedicalCardChanged);
+    _emergencyMedicalCardService.dispose();
+    _disasterModeService.removeListener(_onDisasterModeChanged);
+    _disasterModeService.dispose();
+    _trustCircleService.removeListener(_onTrustCircleChanged);
+    _trustCircleService.dispose();
+    _sosDrillService.removeListener(_onSosDrillChanged);
+    _sosDrillService.dispose();
+    _offlineMapCacheService.dispose();
+    _lifecycleListener?.dispose();
     _biometric.removeListener(_onBiometricStateChanged);
     _pushService.dispose();
     unawaited(_sosAudioService.dispose());
@@ -7939,6 +8802,7 @@ class AppState extends ChangeNotifier {
     _journeyUpdatedSub?.cancel();
     _familyAlertSub?.cancel();
     _familyTaskSub?.cancel();
+    _familyDrillSub?.cancel();
     _globalPositionSub?.cancel();
     for (final sub in _chatSubscriptions.values) {
       sub.cancel();

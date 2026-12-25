@@ -23,10 +23,11 @@ import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
+import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
-import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
+import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
 import 'package:sos_safe_family/presentation/screens/profile_screen.dart';
 import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
@@ -35,6 +36,7 @@ export 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart
 import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
 import 'package:sos_safe_family/presentation/widgets/incoming_call_banner.dart';
 import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
+import 'package:sos_safe_family/presentation/widgets/safety_hub_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/sos_coordinate_share_sheet.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -58,10 +60,26 @@ class SOSFamilyApp extends StatefulWidget {
 
 class _SOSFamilyAppState extends State<SOSFamilyApp> {
   final AppState _state = AppState();
+  bool _isFallCrashScreenOpen = false;
 
   @override
   void initState() {
     super.initState();
+    _state.onFallCrashCountdownRequested = (event) {
+      if (!mounted || _isFallCrashScreenOpen) return;
+      final nav = navigatorKey.currentState;
+      if (nav == null) return;
+      _isFallCrashScreenOpen = true;
+      nav
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => const FallCrashCountdownScreen(),
+            ),
+          )
+          .whenComplete(() {
+            _isFallCrashScreenOpen = false;
+          });
+    };
     NotificationService.instance.initialize(
       onSelectNotification: (payload) {
         if (payload == null || payload.isEmpty) return;
@@ -137,6 +155,7 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
 
   @override
   void dispose() {
+    _state.onFallCrashCountdownRequested = null;
     _state.dispose();
     super.dispose();
   }
@@ -684,6 +703,7 @@ class _MainScreenState extends State<MainScreen> {
   int _selectedIndex = 2;
   bool _isSosCountdownOpen = false;
   bool _isTriggeringSos = false;
+  bool _preferStandardMap = false;
 
   /// Cuộc gọi đến đang chờ người dùng xử lý (null = không có).
   CallSession? _incomingCall;
@@ -842,7 +862,24 @@ class _MainScreenState extends State<MainScreen> {
           body: Stack(
             children: [
               SizedBox.expand(
-                child: IndexedStack(index: _selectedIndex, children: _pages),
+                child: IndexedStack(
+                  index: _selectedIndex,
+                  children: [
+                    _pages[0],
+                    _pages[1],
+                    (appState.isGrandparentMode && !_preferStandardMap)
+                        ? GrandparentHomeScreen(
+                            showStandardViewAction: true,
+                            onOpenStandardView: () {
+                              if (mounted) {
+                                setState(() => _preferStandardMap = true);
+                              }
+                            },
+                          )
+                        : _pages[2],
+                    _pages[3],
+                  ],
+                ),
               ),
               // Banner cuộc gọi đến (nằm trên tất cả màn hình).
               if (_incomingCall != null)
@@ -989,12 +1026,19 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  /// Nút SOS elevated đặt ở chính giữa Floating Pill Dock.
+  /// Nút Trung tâm An toàn đặt ở chính giữa Floating Pill Dock.
+  /// - Chạm nhẹ: mở bảng Trung tâm An toàn (SOS, Đón con với, Thẻ y tế, Thiên tai, Bảo vệ).
+  /// - Nhấn giữ: vào thẳng đếm ngược SOS 3-2-1.
   Widget _buildSosFab(BuildContext context, AppState appState) {
     final disabled = appState.isSosActive || _isTriggeringSos;
     return RadarSosFab(
       isActive: appState.isSosActive,
-      onTap: disabled ? null : () => _openSosCountdown(appState),
+      hubMode: true,
+      onTap: () => showSafetyHubSheet(
+        context: context,
+        appState: appState,
+        onTriggerSos: () => _openSosCountdown(appState),
+      ),
       onLongPressStart: disabled ? null : (_) => _openSosCountdown(appState),
     );
   }

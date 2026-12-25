@@ -17,7 +17,17 @@ import {
   verifyEvidenceChain,
 } from '../services/evidenceLedgerService.js';
 
-const VALID_TRIGGER_SOURCES = new Set(['manual', 'duress_pin', 'dead_man_switch']);
+const VALID_TRIGGER_SOURCES = new Set([
+  'manual',
+  'duress_pin',
+  'dead_man_switch',
+  'widget',
+  'quick_tile',
+  'wearable',
+  'bluetooth_button',
+  'fall_detection',
+  'crash_detection',
+]);
 
 function normalizeTriggerSource(raw, fallback = 'manual') {
   if (raw === undefined || raw === null || raw === '') return fallback;
@@ -274,6 +284,14 @@ export function createSosEventsRouter({
       if (!event) return next(httpError(404, 'NOT_FOUND', 'SOS event not found'));
       const allowed = await repos.users.isCircleMember(event.senderUid, req.uid);
       if (!allowed) return next(httpError(403, 'FORBIDDEN', 'Not in the SOS family'));
+      if (req.uid !== event.senderUid) {
+        await repos.locationAccessLogs?.recordAccess?.({
+          familyId: event.familyId ?? null,
+          viewerUid: req.uid,
+          subjectUid: event.senderUid,
+          accessType: 'sos_view',
+        }).catch(() => null);
+      }
       const responders = (await repos.sosEvents.listResponders?.(event.sosId)) ?? [];
       res.json({ event: { ...event, responders }, responders });
     } catch (err) {
@@ -300,7 +318,7 @@ export function createSosEventsRouter({
           httpError(
             400,
             'BAD_REQUEST',
-            'triggerSource must be manual, duress_pin, or dead_man_switch',
+            `triggerSource must be one of: ${[...VALID_TRIGGER_SOURCES].join(', ')}`,
           ),
         );
       }
@@ -358,6 +376,40 @@ export function createSosEventsRouter({
 
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', event);
+
+      // R4.5 Trust Circle: issue auto-expiring grants to active non-family trusted contacts
+      const trustCircleKeys =
+        body.trustCircleKeys &&
+        typeof body.trustCircleKeys === 'object' &&
+        !Array.isArray(body.trustCircleKeys)
+          ? body.trustCircleKeys
+          : {};
+      if (typeof repos.trustCircle?.issueGrantsForSos === 'function') {
+        try {
+          const grants = await repos.trustCircle.issueGrantsForSos({
+            sosId: event.sosId,
+            ownerUid: req.uid,
+            trustCircleKeys,
+          });
+          for (const grant of grants) {
+            realtime?.emitToUsers?.([grant.trustedUid], 'trust_circle:sos', {
+              grant,
+              sosEvent: {
+                sosId: event.sosId,
+                senderUid: event.senderUid,
+                senderName: event.senderName,
+                status: event.status,
+                triggerSource: event.triggerSource,
+                encryptedEvent: event.encryptedEvent,
+                encryptedLocation: event.encryptedLocation,
+                createdAt: event.createdAt,
+              },
+            });
+          }
+        } catch (tcErr) {
+          console.warn('[sosEvents] Non-fatal trust circle grant failure:', tcErr?.message ?? tcErr);
+        }
+      }
       // Cảnh báo SOS vào trung tâm cảnh báo gia đình (family_alerts).
       if (familyId && repos.families?.createAlert) {
         await createFamilyAlert({
@@ -572,7 +624,7 @@ export function createSosEventsRouter({
           httpError(
             400,
             'BAD_REQUEST',
-            'triggerSource must be manual, duress_pin, or dead_man_switch',
+            `triggerSource must be one of: ${[...VALID_TRIGGER_SOURCES].join(', ')}`,
           ),
         );
       }
@@ -580,6 +632,12 @@ export function createSosEventsRouter({
       const updated = await repos.sosEvents.updateStatus(existing.sosId, status, {
         triggerSource,
       });
+      if (
+        (status === 'resolved' || status === 'cancelled') &&
+        typeof repos.trustCircle?.revokeGrantsForSos === 'function'
+      ) {
+        await repos.trustCircle.revokeGrantsForSos(existing.sosId).catch(() => null);
+      }
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', updated);
       telemetry?.emitSosAlert?.(updated);

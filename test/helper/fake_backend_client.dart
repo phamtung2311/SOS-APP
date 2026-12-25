@@ -69,6 +69,17 @@ class FakeBackendStore {
   final Map<String, List<Map<String, dynamic>>> familyTasks = {};
   final Map<String, List<Map<String, dynamic>>> sosResponders = {};
   final Map<String, Map<String, dynamic>> ghostByUid = {};
+  final Map<String, Map<String, dynamic>> protectionHealthByUid = {};
+  final Map<String, DateTime> protectionHealthLastAlertAtByUid = {};
+  final Map<String, Map<String, dynamic>> disasterSessionsByFamily = {};
+  final Map<String, Map<String, Map<String, dynamic>>>
+  disasterCheckinsByFamily = {};
+  final Map<String, List<Map<String, dynamic>>> elderCheckinsByFamily = {};
+  final Map<String, Map<String, dynamic>> trustCircleContacts = {};
+  final Map<String, Map<String, dynamic>> trustCircleGrants = {};
+  final Map<String, List<Map<String, dynamic>>> sosDrillsByFamily = {};
+  final Map<String, Map<String, Map<String, dynamic>>>
+  sosDrillReceiptsByDrill = {};
   final Map<String, Map<String, dynamic>> safeZones = {};
   final Map<String, String> avatarByUid = {};
   bool enforceFamilyForSos = false;
@@ -76,15 +87,209 @@ class FakeBackendStore {
   int _familySeq = 0;
   int _taskSeq = 0;
   int _alertSeq = 0;
+  int _checkinSeq = 0;
+  int _trustContactSeq = 0;
+  int _trustGrantSeq = 0;
+  int _drillSeq = 0;
+  int _locationLogSeq = 0;
   final Map<String, Map<String, dynamic>> locations = {};
+  final List<Map<String, dynamic>> locationAccessLogs = [];
   final List<Map<String, dynamic>> geofenceEvents = [];
   final Map<String, Map<String, dynamic>> sosEvents = {};
+  final Map<String, Map<String, dynamic>> deadManSwitches = {};
   final Map<String, Map<String, dynamic>> journeys = {};
   final Map<String, Map<String, dynamic>> chats = {};
   final Map<String, Map<String, Map<String, dynamic>>> messages = {};
   final Map<String, Map<String, dynamic>> calls = {};
+  int _dmsSeq = 0;
+  DateTime Function() nowProvider = DateTime.now;
 
   final FakeRealtimeSocketService realtime = FakeRealtimeSocketService();
+
+  Map<String, dynamic>? triggerDeadManSwitchAtomically(
+    String timerId, {
+    String triggerSource = 'dead_man_switch',
+    String? overrideEncryptedLocation,
+    String? overrideEncryptedNote,
+    String? overrideEncryptedEvent,
+    Map<String, dynamic>? overrideRecipientKeys,
+  }) {
+    final timer = deadManSwitches[timerId];
+    if (timer == null || timer['status'] != 'armed') {
+      return null;
+    }
+    final userId = timer['userId'].toString();
+    final nonce = 'dms_trigger_$timerId';
+    if (sosEvents.values.any(
+      (e) => e['senderUid'] == userId && e['nonce'] == nonce,
+    )) {
+      return null;
+    }
+
+    final nowIso = nowProvider().toIso8601String();
+    final sosId =
+        'sos_${triggerSource == 'duress_pin' ? 'duress' : 'dms'}_$timerId';
+    final encryptedLocation =
+        (overrideEncryptedLocation != null &&
+            overrideEncryptedLocation.trim().isNotEmpty)
+        ? overrideEncryptedLocation.trim()
+        : (timer['encryptedLocation']?.toString() ??
+              'E2EE_LOCATION_UNAVAILABLE');
+    final encryptedEvent =
+        (overrideEncryptedEvent != null &&
+            overrideEncryptedEvent.trim().isNotEmpty)
+        ? overrideEncryptedEvent.trim()
+        : (overrideEncryptedNote != null &&
+              overrideEncryptedNote.trim().isNotEmpty)
+        ? overrideEncryptedNote.trim()
+        : (timer['encryptedNote']?.toString() ?? encryptedLocation);
+    final recipientKeys =
+        overrideRecipientKeys != null && overrideRecipientKeys.isNotEmpty
+        ? Map<String, dynamic>.from(overrideRecipientKeys)
+        : Map<String, dynamic>.from(
+            (timer['recipientKeys'] as Map?) ?? const <String, dynamic>{},
+          );
+
+    final event = <String, dynamic>{
+      'sosId': sosId,
+      'familyId': timer['familyId'],
+      'senderUid': userId,
+      'senderName':
+          users[userId]?['displayName']?.toString() ?? 'Thành viên',
+      'senderEmail': users[userId]?['email'],
+      'status': 'active',
+      'triggerSource': triggerSource,
+      'encryptedEvent': encryptedEvent,
+      'encryptedLocation': encryptedLocation,
+      'nonce': nonce,
+      'recipientKeys': recipientKeys,
+      'createdAt': nowIso,
+    };
+
+    timer['status'] = 'triggered';
+    timer['triggeredSosId'] = sosId;
+    timer['resolvedAt'] = nowIso;
+    timer['updatedAt'] = nowIso;
+    sosEvents[sosId] = event;
+    createTrustGrantsForSos(
+      event,
+      timer['trustCircleKeys'] as Map?,
+    );
+    realtime.emit('sos:updated', event);
+    return <String, dynamic>{
+      'timer': Map<String, dynamic>.from(timer),
+      'sosEvent': Map<String, dynamic>.from(event),
+    };
+  }
+
+  Map<String, dynamic>? recordLocationAccessLog({
+    required String viewerUid,
+    required String subjectUid,
+    required String accessType,
+  }) {
+    if (viewerUid.isEmpty || subjectUid.isEmpty || viewerUid == subjectUid) {
+      return null;
+    }
+    final now = nowProvider();
+    final cutoff = now.subtract(const Duration(seconds: 60));
+    final recent = locationAccessLogs.where((l) {
+      if (l['viewerUid'] != viewerUid ||
+          l['subjectUid'] != subjectUid ||
+          l['accessType'] != accessType) {
+        return false;
+      }
+      final ts = DateTime.tryParse('${l['createdAt']}');
+      return ts != null && ts.isAfter(cutoff);
+    }).firstOrNull;
+    if (recent != null) {
+      return Map<String, dynamic>.from(recent);
+    }
+
+    final family = familyOf(subjectUid) ?? familyOf(viewerUid);
+    final members = (family?['members'] as List<Map<String, dynamic>>?) ?? const [];
+    final viewerMember = members
+        .where((m) => m['uid'] == viewerUid)
+        .firstOrNull;
+    final viewerUser = users[viewerUid] ?? const <String, dynamic>{};
+
+    final log = <String, dynamic>{
+      'logId': 'loclog_${++_locationLogSeq}',
+      'familyId': family?['id'],
+      'viewerUid': viewerUid,
+      'subjectUid': subjectUid,
+      'viewerName':
+          viewerUser['displayName'] ??
+          viewerMember?['displayName'] ??
+          'Thành viên',
+      'viewerRelation': viewerMember?['relation'],
+      'viewerRole': viewerMember?['role'],
+      'viewerPhotoUrl': viewerUser['photoUrl'],
+      'accessType': accessType,
+      'createdAt': now.toIso8601String(),
+    };
+    locationAccessLogs.insert(0, log);
+    return Map<String, dynamic>.from(log);
+  }
+
+  void createTrustGrantsForSos(
+    Map<String, dynamic> sosEvent,
+    Map? trustCircleKeys,
+  ) {
+    final ownerUid = sosEvent['senderUid']?.toString() ?? '';
+    final sosId = sosEvent['sosId']?.toString() ?? '';
+    if (ownerUid.isEmpty || sosId.isEmpty) return;
+    final now = nowProvider();
+    final nowIso = now.toIso8601String();
+    final ownerName =
+        users[ownerUid]?['displayName']?.toString() ??
+        sosEvent['senderName']?.toString() ??
+        'Người dùng SOS';
+    final ownerPublicKey = users[ownerUid]?['publicKey']?.toString();
+
+    for (final c in trustCircleContacts.values) {
+      if (c['ownerUid'] != ownerUid || c['status'] != 'active') continue;
+      final trustedUid = c['trustedUid']?.toString() ?? '';
+      if (trustedUid.isEmpty) continue;
+      final contactId = c['contactId'].toString();
+      final dup = trustCircleGrants.values.any(
+        (g) => g['contactId'] == contactId && g['sosId'] == sosId,
+      );
+      if (dup) continue;
+      final ttl = (c['defaultTtlMinutes'] as num?)?.toInt() ?? 120;
+      final grantId = 'tgrant_${++_trustGrantSeq}';
+      trustCircleGrants[grantId] = <String, dynamic>{
+        'grantId': grantId,
+        'contactId': contactId,
+        'sosId': sosId,
+        'ownerUid': ownerUid,
+        'trustedUid': trustedUid,
+        'ownerName': ownerName,
+        'relationshipLabel': c['relationshipLabel'],
+        if (ownerPublicKey != null) 'ownerPublicKey': ownerPublicKey,
+        'encryptedSosKey': trustCircleKeys?[trustedUid],
+        'encryptedLocation': sosEvent['encryptedLocation'],
+        'encryptedEvent': sosEvent['encryptedEvent'],
+        'status': 'active',
+        'expiresAt': now.add(Duration(minutes: ttl)).toIso8601String(),
+        'revokedAt': null,
+        'createdAt': nowIso,
+      };
+    }
+  }
+
+  List<Map<String, dynamic>> sweepExpiredDeadManSwitches({DateTime? now}) {
+    final cutoff = now ?? nowProvider();
+    final triggered = <Map<String, dynamic>>[];
+    for (final entry in deadManSwitches.values.toList()) {
+      if (entry['status'] != 'armed') continue;
+      final expiresAt = DateTime.tryParse('${entry['expiresAt']}');
+      if (expiresAt != null && !expiresAt.isAfter(cutoff)) {
+        final res = triggerDeadManSwitchAtomically(entry['id'].toString());
+        if (res != null) triggered.add(res);
+      }
+    }
+    return triggered;
+  }
 
   Map<String, dynamic>? familyOf(String uid) {
     for (final f in families.values) {
@@ -128,6 +333,44 @@ class FakeBackendApiClient implements BackendApiClient {
   final FakeBackendStore store;
   String actingUid;
   String? actingEmail;
+  bool simulateOffline = false;
+  final List<({String method, String path, Map<String, dynamic>? body})>
+  recordedCalls = [];
+
+  static const Set<String> _forbiddenDmsKeys = {
+    'lat',
+    'lng',
+    'latitude',
+    'longitude',
+    'plaintext',
+    'noteplaintext',
+    'note_plaintext',
+    'pin',
+    'duresspin',
+    'duress_pin',
+    'privatekey',
+    'private_key',
+    'password',
+    'passphrase',
+  };
+
+  void _rejectPlaintextDmsKeys(Map<String, dynamic> data) {
+    for (final k in data.keys) {
+      if (_forbiddenDmsKeys.contains(k.trim().toLowerCase())) {
+        throw BackendApiException(
+          400,
+          'Sensitive plaintext field "$k" forbidden',
+          code: 'ZERO_KNOWLEDGE_VIOLATION',
+        );
+      }
+    }
+  }
+
+  void _checkOnline() {
+    if (simulateOffline) {
+      throw Exception('Simulated network offline');
+    }
+  }
 
   FakeRealtimeSocketService get realtime => store.realtime;
 
@@ -250,11 +493,76 @@ class FakeBackendApiClient implements BackendApiClient {
     return Map<String, dynamic>.from(chat);
   }
 
+  Map<String, dynamic> _buildDrillReport(
+    Map<String, dynamic> family,
+    Map<String, dynamic> drill,
+  ) {
+    final drillId = drill['drillId'].toString();
+    final familyId = family['id'].toString();
+    final membersList = family['members'] as List<Map<String, dynamic>>;
+    final receiptsMap =
+        store.sosDrillReceiptsByDrill[drillId] ??
+        const <String, Map<String, dynamic>>{};
+    final memberReceipts = <Map<String, dynamic>>[];
+    for (final m in membersList) {
+      final uid = m['uid'].toString();
+      final r = receiptsMap[uid];
+      final user = store.users[uid] ?? const <String, dynamic>{};
+      memberReceipts.add(<String, dynamic>{
+        'uid': uid,
+        'displayName': user['displayName'] ?? m['displayName'] ?? 'Thành viên',
+        'familyRole': m['role'],
+        'delivered': r?['delivered'] == true,
+        'deliveredAt': r?['deliveredAt'],
+        'participated': r?['participated'] == true,
+        'participatedAt': r?['participatedAt'],
+        'healthSnapshot': r?['healthSnapshot'],
+        'deviceLabel': r?['deviceLabel'],
+      });
+    }
+    final notReceived = memberReceipts
+        .where((m) => m['delivered'] != true)
+        .toList();
+    final drills = store.sosDrillsByFamily[familyId] ?? const [];
+    final latestCreated = drills.isEmpty
+        ? null
+        : DateTime.tryParse('${drills.first['createdAt']}');
+    final now = store.nowProvider();
+    final nextRec = latestCreated?.add(const Duration(days: 30));
+    final isDue = latestCreated == null || now.difference(latestCreated).inDays >= 30;
+    return <String, dynamic>{
+      'drill': Map<String, dynamic>.from(drill),
+      'totalMembers': memberReceipts.length,
+      'deliveredCount': memberReceipts.where((m) => m['delivered'] == true).length,
+      'participatedCount':
+          memberReceipts.where((m) => m['participated'] == true).length,
+      'notReceivedCount': notReceived.length,
+      'notReceivedMembers': notReceived,
+      'members': memberReceipts,
+      'cadence': <String, dynamic>{
+        'lastDrillAt': latestCreated?.toIso8601String(),
+        'nextRecommendedAt': nextRec?.toIso8601String(),
+        'isDue': isDue,
+      },
+    };
+  }
+
   @override
   Future<Map<String, dynamic>> get(String path) async {
+    recordedCalls.add((method: 'GET', path: path, body: null));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
     if (_isRemoved(segs)) _removed('GET', path);
+    if (path == '/api/dead-man-switches/active') {
+      final active = store.deadManSwitches.values
+          .where((t) => t['userId'] == actingUid && t['status'] == 'armed')
+          .firstOrNull;
+      return <String, dynamic>{
+        'timer': active == null ? null : Map<String, dynamic>.from(active),
+        'serverNow': store.nowProvider().toIso8601String(),
+      };
+    }
     if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'families') {
       if (segs.length == 3 && segs[2] == 'me') {
         return {
@@ -272,26 +580,127 @@ class FakeBackendApiClient implements BackendApiClient {
         final f = _requireFamily(segs[2]);
         if (segs.length == 3) return {'family': _familyJson(f)};
         if (segs.length == 4 && segs[3] == 'alerts') {
-          return {
-            'alerts': (store.familyAlerts[segs[2]] ?? const [])
-                .map((a) => Map<String, dynamic>.from(a))
-                .toList(),
-          };
+          final isParent = _isParent(f);
+          final list = (store.familyAlerts[segs[2]] ?? const [])
+              .where(
+                (a) =>
+                    isParent ||
+                    (a['type'] != 'pickup_request' &&
+                        a['type'] != 'gps_disabled'),
+              )
+              .map((a) => Map<String, dynamic>.from(a))
+              .toList();
+          return {'alerts': list};
         }
         if (segs.length == 4 && segs[3] == 'tasks') {
           final me = (f['members'] as List<Map<String, dynamic>>)
               .where((m) => m['uid'] == actingUid)
               .firstOrNull;
           var tasks = store.familyTasks[segs[2]] ?? const [];
-          if (me?['role'] == 'child') {
+          if (me?['role'] == 'child' || me?['role'] == 'elder') {
             tasks = tasks.where((t) => t['assigneeUid'] == actingUid).toList();
           }
           return {
             'tasks': tasks.map((t) => Map<String, dynamic>.from(t)).toList(),
           };
         }
+        if (segs.length == 5 &&
+            segs[3] == 'elder-checkin' &&
+            segs[4] == 'today') {
+          final now = store.nowProvider().toUtc();
+          final today =
+              '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+          final list = (store.elderCheckinsByFamily[segs[2]] ?? const [])
+              .where((c) => c['checkinDate'] == today)
+              .map((c) => Map<String, dynamic>.from(c))
+              .toList();
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'date': today,
+            'checkins': list,
+          };
+        }
         if (segs.length == 4 && segs[3] == 'chat') {
           return {'chat': _ensureFamilyChat(f)};
+        }
+        if (segs.length == 4 && segs[3] == 'drills') {
+          final drills = store.sosDrillsByFamily[segs[2]] ?? const [];
+          final latest = drills.isEmpty ? null : drills.first;
+          final latestReport =
+              latest == null ? null : _buildDrillReport(f, latest);
+          final latestCreated = latest == null
+              ? null
+              : DateTime.tryParse('${latest['createdAt']}');
+          final now = store.nowProvider();
+          final isDue = latestCreated == null ||
+              now.difference(latestCreated).inDays >= 30;
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'drills': drills.map((d) => Map<String, dynamic>.from(d)).toList(),
+            'latestReport': latestReport,
+            'cadence': <String, dynamic>{
+              'lastDrillAt': latestCreated?.toIso8601String(),
+              'nextRecommendedAt': latestCreated
+                  ?.add(const Duration(days: 30))
+                  .toIso8601String(),
+              'isDue': isDue,
+            },
+          };
+        }
+        if (segs.length == 6 && segs[3] == 'drills' && segs[5] == 'report') {
+          final drills = store.sosDrillsByFamily[segs[2]] ?? const [];
+          final drill = drills
+              .where((d) => d['drillId'] == segs[4])
+              .firstOrNull;
+          if (drill == null) {
+            throw const NotFoundException(404, 'Drill not found');
+          }
+          return _buildDrillReport(f, drill);
+        }
+        if (segs.length == 4 && segs[3] == 'disaster') {
+          final session = store.disasterSessionsByFamily[segs[2]];
+          final checkins =
+              (store.disasterCheckinsByFamily[segs[2]]?.values ?? const [])
+                  .map((c) => Map<String, dynamic>.from(c))
+                  .toList();
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'activeSession': session == null
+                ? null
+                : Map<String, dynamic>.from(session),
+            'checkins': checkins,
+            'members': (f['members'] as List<Map<String, dynamic>>)
+                .map(_memberJson)
+                .toList(),
+          };
+        }
+        if (segs.length == 4 && segs[3] == 'protection-health') {
+          final members = (f['members'] as List<Map<String, dynamic>>).map((m) {
+            final uid = m['uid'].toString();
+            final user = store.users[uid] ?? const <String, dynamic>{};
+            final saved = store.protectionHealthByUid[uid];
+            return <String, dynamic>{
+              'uid': uid,
+              'displayName':
+                  user['displayName'] ?? m['displayName'] ?? 'Thành viên',
+              'familyRole': m['role'],
+              'status': saved?['status'] ?? 'healthy',
+              'issues': saved?['issues'] ?? const <String>[],
+              'oemManufacturer': saved?['oemManufacturer'] ?? '',
+              'batteryOptExempt': saved?['batteryOptExempt'] ?? true,
+              'gpsEnabled': saved?['gpsEnabled'] ?? true,
+              'backgroundLocationGranted':
+                  saved?['backgroundLocationGranted'] ?? true,
+              'notificationsEnabled': saved?['notificationsEnabled'] ?? true,
+              'backgroundServiceRunning':
+                  saved?['backgroundServiceRunning'] ?? true,
+              'checkedAt': saved?['checkedAt'],
+            };
+          }).toList();
+          return <String, dynamic>{
+            'familyId': segs[2],
+            'members': members,
+          };
         }
         if (segs.length == 5 && segs[3] == 'chat' && segs[4] == 'messages') {
           final chatId = 'chat_${segs[2]}';
@@ -360,10 +769,30 @@ class FakeBackendApiClient implements BackendApiClient {
     }
 
     if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'locations') {
+      // Register /api/locations/me/access-logs BEFORE /api/locations/:uid
+      if (segs.length == 4 && segs[2] == 'me' && segs[3] == 'access-logs') {
+        final limit =
+            int.tryParse(uri.queryParameters['limit'] ?? '50')?.clamp(1, 200) ??
+            50;
+        final logs = store.locationAccessLogs
+            .where((l) => l['subjectUid'] == actingUid)
+            .take(limit)
+            .map((l) => Map<String, dynamic>.from(l))
+            .toList();
+        return <String, dynamic>{'logs': logs};
+      }
       if (segs.length == 3) {
-        final loc = store.locations[segs[2]];
+        final targetUid = segs[2];
+        final loc = store.locations[targetUid];
         if (loc == null) {
           throw const NotFoundException(404, 'Location not found');
+        }
+        if (targetUid != actingUid) {
+          store.recordLocationAccessLog(
+            viewerUid: actingUid,
+            subjectUid: targetUid,
+            accessType: 'map_view',
+          );
         }
         return <String, dynamic>{'location': Map<String, dynamic>.from(loc)};
       }
@@ -387,6 +816,13 @@ class FakeBackendApiClient implements BackendApiClient {
         final evt = store.sosEvents[segs[2]];
         if (evt == null) {
           throw const NotFoundException(404, 'SOS event not found');
+        }
+        if (evt['status'] == 'active' && evt['senderUid'] != actingUid) {
+          store.recordLocationAccessLog(
+            viewerUid: actingUid,
+            subjectUid: evt['senderUid'].toString(),
+            accessType: 'sos_view',
+          );
         }
         return <String, dynamic>{
           'event': Map<String, dynamic>.from(evt),
@@ -473,6 +909,95 @@ class FakeBackendApiClient implements BackendApiClient {
       return <String, dynamic>{'call': Map<String, dynamic>.from(call)};
     }
 
+    if (segs.length >= 3 && segs[0] == 'api' && segs[1] == 'trust-circle') {
+      if (segs.length == 3 && segs[2] == 'contacts') {
+        Map<String, dynamic> hydrateContact(Map<String, dynamic> c) {
+          final owner = store.users[c['ownerUid']];
+          final trusted = store.users[c['trustedUid']];
+          return <String, dynamic>{
+            ...c,
+            if (owner?['publicKey'] != null)
+              'ownerPublicKey': owner!['publicKey'],
+            if (owner?['displayName'] != null)
+              'ownerName': owner!['displayName'],
+            if (trusted?['publicKey'] != null)
+              'trustedPublicKey': trusted!['publicKey'],
+          };
+        }
+
+        final owned = store.trustCircleContacts.values
+            .where((c) => c['ownerUid'] == actingUid && c['status'] != 'revoked')
+            .map(hydrateContact)
+            .toList();
+        final incoming = store.trustCircleContacts.values
+            .where(
+              (c) => c['trustedUid'] == actingUid && c['status'] != 'revoked',
+            )
+            .map(hydrateContact)
+            .toList();
+        return <String, dynamic>{'owned': owned, 'incoming': incoming};
+      }
+      if (segs.length == 3 && segs[2] == 'sos-feed') {
+        final now = store.nowProvider();
+        final grants = <Map<String, dynamic>>[];
+        for (final g in store.trustCircleGrants.values) {
+          if (g['trustedUid'] != actingUid) continue;
+          final sos = store.sosEvents[g['sosId']];
+          final exp = DateTime.tryParse('${g['expiresAt']}');
+          if (g['status'] == 'active' && exp != null && !exp.isAfter(now)) {
+            g['status'] = 'expired';
+          }
+          if (sos == null || sos['status'] != 'active') {
+            if (g['status'] == 'active') g['status'] = 'revoked';
+          }
+          if (g['status'] == 'active') {
+            final ownerPub = store.users[g['ownerUid']]?['publicKey'];
+            grants.add(<String, dynamic>{
+              ...g,
+              if (ownerPub != null) 'ownerPublicKey': ownerPub,
+              'encryptedLocation': sos!['encryptedLocation'],
+              'encryptedEvent': sos['encryptedEvent'],
+            });
+          }
+        }
+        return <String, dynamic>{'grants': grants};
+      }
+      if (segs.length == 4 && segs[2] == 'sos-feed') {
+        final sosId = segs[3];
+        final g = store.trustCircleGrants.values
+            .where((e) => e['sosId'] == sosId && e['trustedUid'] == actingUid)
+            .firstOrNull;
+        if (g == null) {
+          throw const NotFoundException(404, 'Trust grant not found');
+        }
+        final now = store.nowProvider();
+        final exp = DateTime.tryParse('${g['expiresAt']}');
+        final sos = store.sosEvents[sosId];
+        if (g['status'] == 'active' && exp != null && !exp.isAfter(now)) {
+          g['status'] = 'expired';
+        }
+        if (g['status'] != 'active' ||
+            sos == null ||
+            sos['status'] != 'active') {
+          throw const BackendApiException(
+            403,
+            'Trust Circle SOS grant expired or revoked',
+            code: 'TRUST_GRANT_EXPIRED',
+          );
+        }
+        final ownerPub = store.users[g['ownerUid']]?['publicKey'];
+        return <String, dynamic>{
+          'grant': <String, dynamic>{
+            ...g,
+            if (ownerPub != null) 'ownerPublicKey': ownerPub,
+            'encryptedLocation': sos['encryptedLocation'],
+            'encryptedEvent': sos['encryptedEvent'],
+          },
+          'sosEvent': Map<String, dynamic>.from(sos),
+        };
+      }
+    }
+
     throw NotFoundException(404, 'Unknown GET route: $path');
   }
 
@@ -508,11 +1033,136 @@ class FakeBackendApiClient implements BackendApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    recordedCalls.add((method: 'POST', path: path, body: data));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
-    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
     if (_isRemoved(segs)) _removed('POST', path);
     if (path == '/api/users/me/members') _removed('POST', path);
+
+    if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'dead-man-switches') {
+      _rejectPlaintextDmsKeys(data);
+      if (segs.length == 2) {
+        final durationSec = (data['durationSec'] as num?)?.round() ?? 900;
+        if (durationSec < 60 || durationSec > 86400) {
+          throw const BackendApiException(
+            400,
+            'durationSec must be between 60 and 86400',
+            code: 'INVALID_DURATION',
+          );
+        }
+        final existingArmed = store.deadManSwitches.values
+            .where((t) => t['userId'] == actingUid && t['status'] == 'armed')
+            .firstOrNull;
+        if (existingArmed != null) {
+          throw const ConflictException(
+            409,
+            'User already has an armed dead man switch',
+            code: 'ACTIVE_TIMER_EXISTS',
+          );
+        }
+        final id = (data['id'] ?? 'dms_${++store._dmsSeq}').toString();
+        final now = store.nowProvider();
+        final record = <String, dynamic>{
+          'id': id,
+          'familyId': store.familyOf(actingUid)?['id'] ?? data['familyId'],
+          'userId': actingUid,
+          'status': 'armed',
+          'durationSec': durationSec,
+          'gracePeriodSec': (data['gracePeriodSec'] as num?)?.round() ?? 60,
+          'expiresAt': now
+              .add(Duration(seconds: durationSec))
+              .toIso8601String(),
+          'encryptedLocation': data['encryptedLocation'],
+          'encryptedNote': data['encryptedNote'],
+          'recipientKeys': Map<String, dynamic>.from(
+            (data['recipientKeys'] as Map?) ?? const <String, dynamic>{},
+          ),
+          if (data['trustCircleKeys'] is Map)
+            'trustCircleKeys': Map<String, dynamic>.from(
+              data['trustCircleKeys'] as Map,
+            ),
+          'lastHeartbeatAt': null,
+          'triggeredSosId': null,
+          'createdAt': now.toIso8601String(),
+          'updatedAt': now.toIso8601String(),
+        };
+        store.deadManSwitches[id] = record;
+        return <String, dynamic>{
+          'timer': Map<String, dynamic>.from(record),
+          'serverNow': now.toUtc().toIso8601String(),
+        };
+      }
+      if (segs.length == 4) {
+        final timerId = segs[2];
+        final action = segs[3];
+        final timer = store.deadManSwitches[timerId];
+        if (timer == null) {
+          throw const NotFoundException(404, 'Dead man switch timer not found');
+        }
+        if (timer['userId'] != actingUid) {
+          throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+        }
+        if (action == 'duress-fake-cancel') {
+          if (timer['status'] == 'armed') {
+            store.triggerDeadManSwitchAtomically(
+              timerId,
+              triggerSource: 'duress_pin',
+              overrideEncryptedLocation: data['encryptedLocation']?.toString(),
+              overrideEncryptedNote: data['encryptedNote']?.toString(),
+              overrideEncryptedEvent: data['encryptedEvent']?.toString(),
+              overrideRecipientKeys: data['recipientKeys'] is Map
+                  ? Map<String, dynamic>.from(data['recipientKeys'] as Map)
+                  : null,
+            );
+          }
+          return <String, dynamic>{'ok': true, 'status': 'cancelled'};
+        }
+        if (timer['status'] != 'armed') {
+          throw const ConflictException(
+            409,
+            'Timer is no longer armed',
+            code: 'TIMER_NOT_ARMED',
+          );
+        }
+        final nowIso = store.nowProvider().toIso8601String();
+        if (action == 'extend') {
+          final addSeconds = (data['addSeconds'] as num?)?.round() ?? 900;
+          final currentExp =
+              DateTime.tryParse('${timer['expiresAt']}') ?? store.nowProvider();
+          timer['durationSec'] =
+              ((timer['durationSec'] as num?)?.toInt() ?? 900) + addSeconds;
+          timer['expiresAt'] = currentExp
+              .add(Duration(seconds: addSeconds))
+              .toIso8601String();
+          timer['updatedAt'] = nowIso;
+          return <String, dynamic>{
+            'timer': Map<String, dynamic>.from(timer),
+            'serverNow': store.nowProvider().toUtc().toIso8601String(),
+          };
+        }
+        if (action == 'checkin') {
+          timer['status'] = 'checked_in';
+          timer['resolvedAt'] = nowIso;
+          timer['updatedAt'] = nowIso;
+          return <String, dynamic>{
+            'ok': true,
+            'timer': Map<String, dynamic>.from(timer),
+          };
+        }
+        if (action == 'cancel') {
+          timer['status'] = 'cancelled';
+          timer['resolvedAt'] = nowIso;
+          timer['updatedAt'] = nowIso;
+          return <String, dynamic>{
+            'ok': true,
+            'status': 'cancelled',
+            'timer': Map<String, dynamic>.from(timer),
+          };
+        }
+      }
+    }
 
     // --- Gia đình V2 ---
     if (path == '/api/families') {
@@ -592,6 +1242,122 @@ class FakeBackendApiClient implements BackendApiClient {
       final familyId = segs[2];
       final family = _requireFamily(familyId);
       final members = family['members'] as List<Map<String, dynamic>>;
+      if (segs.length == 5 && segs[3] == 'disaster') {
+        final action = segs[4];
+        if (action == 'activate') {
+          _requireParent(family);
+          _rejectPlaintextDmsKeys(data);
+          final nowIso = store.nowProvider().toIso8601String();
+          final session = <String, dynamic>{
+            'id': 'dis_${familyId}_${store.nowProvider().millisecondsSinceEpoch}',
+            'familyId': familyId,
+            'createdByUid': actingUid,
+            'title': (data['title'] ?? 'Cảnh báo thiên tai').toString(),
+            'disasterType': (data['disasterType'] ?? 'storm').toString(),
+            'meetingPointName':
+                (data['meetingPointName'] ?? 'Điểm hẹn an toàn').toString(),
+            if (data['encryptedMeetingPoint'] != null)
+              'encryptedMeetingPoint': data['encryptedMeetingPoint'],
+            'recipientKeys':
+                data['recipientKeys'] ?? const <String, dynamic>{},
+            'status': 'active',
+            'createdAt': nowIso,
+          };
+          store.disasterSessionsByFamily[familyId] = session;
+          store.disasterCheckinsByFamily[familyId] =
+              <String, Map<String, dynamic>>{};
+          _addAlert(
+            familyId,
+            'disaster_activated',
+            session['title'].toString(),
+            'Điểm hẹn: ${session['meetingPointName']}',
+          );
+          return <String, dynamic>{'session': Map<String, dynamic>.from(session)};
+        }
+        if (action == 'resolve') {
+          _requireParent(family);
+          final existing = store.disasterSessionsByFamily[familyId];
+          if (existing != null) {
+            existing['status'] = 'resolved';
+            existing['resolvedAt'] = store.nowProvider().toIso8601String();
+          }
+          store.disasterSessionsByFamily.remove(familyId);
+          _addAlert(
+            familyId,
+            'disaster_resolved',
+            'Đã kết thúc chế độ thiên tai',
+            'Gia đình đã an toàn',
+          );
+          return <String, dynamic>{'ok': true};
+        }
+        if (action == 'checkin') {
+          _rejectPlaintextDmsKeys(data);
+          final active = store.disasterSessionsByFamily[familyId];
+          if (active == null || active['status'] != 'active') {
+            throw const NotFoundException(404, 'No active disaster session');
+          }
+          final status = (data['status'] ?? 'safe').toString();
+          final user = store.users[actingUid] ?? const <String, dynamic>{};
+          final checkin = <String, dynamic>{
+            'id': 'chk_${actingUid}_${active['id']}',
+            'sessionId': active['id'],
+            'userUid': actingUid,
+            'displayName': user['displayName'] ?? 'Thành viên',
+            'status': status,
+            if (data['encryptedLocation'] != null)
+              'encryptedLocation': data['encryptedLocation'],
+            'recipientKeys':
+                data['recipientKeys'] ?? const <String, dynamic>{},
+            if (data['note'] != null) 'note': data['note'],
+            'updatedAt': store.nowProvider().toIso8601String(),
+          };
+          store.disasterCheckinsByFamily.putIfAbsent(
+            familyId,
+            () => <String, Map<String, dynamic>>{},
+          )[actingUid] = checkin;
+          _addAlert(
+            familyId,
+            status == 'need_help' ? 'disaster_need_help' : 'disaster_safe',
+            status == 'need_help' ? 'Thành viên CẦN GIÚP!' : 'Thành viên báo Tôi ổn',
+            (data['note'] ?? '').toString(),
+            childUid: actingUid,
+          );
+          return <String, dynamic>{'checkin': Map<String, dynamic>.from(checkin)};
+        }
+      }
+      if (segs.length == 4 && segs[3] == 'pickup-ping') {
+        _rejectPlaintextDmsKeys({
+          for (final k in data.keys)
+            if (k == 'note' || k == 'lat' || k == 'lng' || k == 'latitude' || k == 'longitude' || k == 'plaintext' || k == 'notePlaintext')
+              k: data[k],
+        });
+        final encLoc = (data['encryptedLocation'] ?? '').toString().trim();
+        if (encLoc.isEmpty) {
+          throw const BackendApiException(
+            400,
+            'encryptedLocation is required',
+            code: 'BAD_REQUEST',
+          );
+        }
+        final callerLabel = (data['callerLabel'] ?? 'Mẹ').toString().trim();
+        final alert = _addAlert(
+          familyId,
+          'pickup_request',
+          'Con cần đón kín đáo',
+          'Gửi qua nút Đón con với ($callerLabel)',
+          childUid: actingUid,
+        );
+        alert['notifyScope'] = 'parents_only';
+        alert['metadata'] = <String, dynamic>{
+          'callerLabel': callerLabel,
+          'encryptedLocation': encLoc,
+          if (data['encryptedNote'] != null)
+            'encryptedNote': data['encryptedNote'],
+          if (data['recipientKeys'] != null)
+            'recipientKeys': data['recipientKeys'],
+        };
+        return <String, dynamic>{'ok': true, 'alert': alert};
+      }
       if (segs.length == 4 && segs[3] == 'invite-codes') {
         _requireParent(family);
         String code;
@@ -649,15 +1415,208 @@ class FakeBackendApiClient implements BackendApiClient {
         }
         throw const NotFoundException(404, 'Alert not found');
       }
+      if (segs.length == 4 && segs[3] == 'drills') {
+        _requireParent(family);
+        final now = store.nowProvider();
+        final drillId = 'drill_${++store._drillSeq}';
+        final initiator = members.where((m) => m['uid'] == actingUid).firstOrNull;
+        final drill = <String, dynamic>{
+          'drillId': drillId,
+          'familyId': familyId,
+          'initiatedByUid': actingUid,
+          'initiatedByName': initiator?['displayName'] ?? 'Phụ huynh',
+          'isDrill': true,
+          'title': (data['title'] ??
+                  '[DIỄN TẬP AN TOÀN] Kiểm tra phản ứng SOS hằng tháng')
+              .toString(),
+          'createdAt': now.toIso8601String(),
+        };
+        store.sosDrillsByFamily.putIfAbsent(familyId, () => []).insert(0, drill);
+        final receipts = store.sosDrillReceiptsByDrill.putIfAbsent(
+          drillId,
+          () => <String, Map<String, dynamic>>{},
+        );
+        for (final m in members) {
+          final uid = m['uid'].toString();
+          receipts[uid] = <String, dynamic>{
+            'uid': uid,
+            'delivered': uid == actingUid,
+            'deliveredAt': uid == actingUid ? now.toIso8601String() : null,
+            'participated': false,
+            'participatedAt': null,
+            'healthSnapshot': null,
+            'deviceLabel': null,
+          };
+        }
+        _addAlert(
+          familyId,
+          'sos_drill',
+          '[DIỄN TẬP AN TOÀN] Diễn tập SOS hằng tháng',
+          'Đây là buổi diễn tập kiểm tra thiết bị, KHÔNG phải SOS thật.',
+          childUid: actingUid,
+        );
+        store.realtime.emit('family:drill', <String, dynamic>{
+          'familyId': familyId,
+          'drill': Map<String, dynamic>.from(drill),
+        });
+        final report = _buildDrillReport(family, drill);
+        return <String, dynamic>{
+          'ok': true,
+          'drill': Map<String, dynamic>.from(drill),
+          'report': report,
+        };
+      }
+      if (segs.length == 6 && segs[3] == 'drills' && segs[5] == 'ack') {
+        final drillId = segs[4];
+        final drills = store.sosDrillsByFamily[familyId] ?? const [];
+        final drill = drills
+            .where((d) => d['drillId'] == drillId)
+            .firstOrNull;
+        if (drill == null) {
+          throw const NotFoundException(404, 'Drill not found');
+        }
+        final receipts = store.sosDrillReceiptsByDrill.putIfAbsent(
+          drillId,
+          () => <String, Map<String, dynamic>>{},
+        );
+        final nowIso = store.nowProvider().toIso8601String();
+        final r = receipts.putIfAbsent(
+          actingUid,
+          () => <String, dynamic>{
+            'uid': actingUid,
+            'delivered': false,
+            'deliveredAt': null,
+            'participated': false,
+            'participatedAt': null,
+            'healthSnapshot': null,
+            'deviceLabel': null,
+          },
+        );
+        final ackType = (data['ackType'] ?? 'delivered').toString();
+        r['delivered'] = true;
+        r['deliveredAt'] ??= nowIso;
+        if (ackType == 'participated') {
+          r['participated'] = true;
+          r['participatedAt'] ??= nowIso;
+          if (data['healthSnapshot'] is Map) {
+            r['healthSnapshot'] = Map<String, dynamic>.from(
+              data['healthSnapshot'] as Map,
+            );
+          }
+        }
+        if (data['deviceLabel'] != null) {
+          r['deviceLabel'] = data['deviceLabel'];
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'receipt': Map<String, dynamic>.from(r),
+          'report': _buildDrillReport(family, drill),
+        };
+      }
+      if (segs.length == 4 && segs[3] == 'elder-checkin') {
+        final now = store.nowProvider().toUtc();
+        final today =
+            '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+        final list = store.elderCheckinsByFamily.putIfAbsent(
+          familyId,
+          () => <Map<String, dynamic>>[],
+        );
+        final existing = list
+            .where(
+              (c) =>
+                  c['elderUid'] == actingUid && c['checkinDate'] == today,
+            )
+            .firstOrNull;
+        if (existing != null) {
+          return <String, dynamic>{
+            'ok': true,
+            'alreadyCheckedIn': true,
+            'checkin': Map<String, dynamic>.from(existing),
+          };
+        }
+        final checkin = <String, dynamic>{
+          'checkinId': 'checkin_${++store._checkinSeq}',
+          'familyId': familyId,
+          'elderUid': actingUid,
+          'checkinDate': today,
+          'checkedInAt': now.toIso8601String(),
+          if (data['note'] != null) 'note': data['note'],
+        };
+        list.insert(0, checkin);
+        final me = members.where((m) => m['uid'] == actingUid).firstOrNull;
+        _addAlert(
+          familyId,
+          'elder_morning_checkin',
+          'Ông/Bà đã check-in buổi sáng',
+          '${me?['displayName'] ?? 'Ông/Bà'} báo an toàn buổi sáng',
+          childUid: actingUid,
+        );
+        return <String, dynamic>{
+          'ok': true,
+          'alreadyCheckedIn': false,
+          'checkin': Map<String, dynamic>.from(checkin),
+        };
+      }
+      if (segs.length == 4 && segs[3] == 'medication-reminders') {
+        _requireParent(family);
+        final targetUid = (data['targetUid'] ?? '').toString().trim();
+        final assignee = members.where((m) => m['uid'] == targetUid).firstOrNull;
+        if (assignee == null) {
+          throw const BackendApiException(
+            400,
+            'Target member not found in family',
+            code: 'INVALID_ASSIGNEE',
+          );
+        }
+        final medName = (data['medicationName'] ?? '').toString().trim();
+        if (medName.isEmpty) {
+          throw const BackendApiException(
+            400,
+            'medicationName is required',
+            code: 'BAD_REQUEST',
+          );
+        }
+        final dosage = (data['dosage'] ?? '').toString().trim();
+        final timeOfDay = (data['timeOfDay'] ?? '').toString().trim();
+        final title = dosage.isNotEmpty ? '$medName ($dosage)' : medName;
+        final id = 'task_${++store._taskSeq}';
+        final now = store.nowProvider();
+        final task = <String, dynamic>{
+          'id': id,
+          'occurrenceId': id,
+          'taskId': id,
+          'familyId': familyId,
+          'createdBy': actingUid,
+          'assigneeUid': targetUid,
+          'title': title,
+          'description': timeOfDay.isNotEmpty ? 'Giờ uống: $timeOfDay' : null,
+          'category': 'medicine',
+          'remindAt': data['dueAt'] ?? now.toIso8601String(),
+          'dueAt': data['dueAt'] ?? now.toIso8601String(),
+          'repeat': 'daily',
+          'status': 'pending',
+          'doneAt': null,
+          'confirmedAt': null,
+          'confirmedBy': null,
+          'createdAt': now.toIso8601String(),
+        };
+        store.familyTasks.putIfAbsent(familyId, () => []).insert(0, task);
+        store.realtime.emit('family:task', {'task': task});
+        return <String, dynamic>{
+          'ok': true,
+          'task': Map<String, dynamic>.from(task),
+        };
+      }
       if (segs.length == 4 && segs[3] == 'tasks') {
         _requireParent(family);
         final assignee = members
             .where((m) => m['uid'] == data['assigneeUid'])
             .firstOrNull;
-        if (assignee == null || assignee['role'] != 'child') {
+        if (assignee == null ||
+            (assignee['role'] != 'child' && assignee['role'] != 'elder')) {
           throw const BackendApiException(
             400,
-            'Assignee must be a child in family',
+            'Assignee must be a child or elder in family',
             code: 'INVALID_ASSIGNEE',
           );
         }
@@ -838,16 +1797,190 @@ class FakeBackendApiClient implements BackendApiClient {
           code: 'FAMILY_REQUIRED',
         );
       }
+      const validTriggerSources = <String>{
+        'manual',
+        'duress_pin',
+        'dead_man_switch',
+        'shake',
+        'power_button',
+        'widget',
+        'quick_tile',
+        'wearable',
+        'bluetooth_button',
+        'fall_detection',
+        'crash_detection',
+      };
+      final triggerSource = data['triggerSource']?.toString().trim();
+      if (triggerSource != null &&
+          triggerSource.isNotEmpty &&
+          !validTriggerSources.contains(triggerSource)) {
+        throw BackendApiException(
+          400,
+          'Invalid triggerSource: $triggerSource',
+          code: 'INVALID_TRIGGER_SOURCE',
+        );
+      }
+      final nonce = data['nonce']?.toString();
+      if (nonce != null &&
+          nonce.isNotEmpty &&
+          store.sosEvents.values.any(
+            (e) => e['senderUid'] == actingUid && e['nonce'] == nonce,
+          )) {
+        throw const ConflictException(
+          409,
+          'Duplicate SOS nonce',
+          code: 'DUPLICATE_SOS_NONCE',
+        );
+      }
       final sosId = data['sosId'].toString();
       data['familyId'] ??= store.familyOf(actingUid)?['id'];
       final record = <String, dynamic>{
         ...data,
         'sosId': sosId,
-        'createdAt': DateTime.now().toIso8601String(),
+        'senderUid': data['senderUid'] ?? actingUid,
+        'createdAt': store.nowProvider().toIso8601String(),
       };
       store.sosEvents[sosId] = record;
+      store.createTrustGrantsForSos(
+        record,
+        data['trustCircleKeys'] as Map?,
+      );
       store.realtime.emit('sos:updated', record);
       return <String, dynamic>{'event': Map<String, dynamic>.from(record)};
+    }
+
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'locations' &&
+        segs[3] == 'access-log') {
+      final subjectUid = segs[2];
+      const validTypes = <String>{
+        'map_view',
+        'sos_view',
+        'journey_view',
+        'safe_zone_check',
+      };
+      final accessType = (data['accessType'] ?? 'map_view').toString().trim();
+      if (!validTypes.contains(accessType)) {
+        throw BackendApiException(
+          400,
+          'Invalid accessType: $accessType',
+          code: 'INVALID_ACCESS_TYPE',
+        );
+      }
+      if (subjectUid == actingUid) {
+        return const <String, dynamic>{'ok': true, 'ignored': true};
+      }
+      final providedFamilyId = (data['familyId'] ?? '').toString().trim();
+      if (providedFamilyId.isNotEmpty) {
+        final fam = store.families[providedFamilyId];
+        final members =
+            (fam?['members'] as List<Map<String, dynamic>>?) ?? const [];
+        final viewerInFam = members.any((m) => m['uid'] == actingUid);
+        final subjectInFam = members.any((m) => m['uid'] == subjectUid);
+        if (fam == null || !viewerInFam || !subjectInFam) {
+          throw const BackendApiException(
+            403,
+            'Family mismatch for location access log',
+            code: 'NOT_SAME_FAMILY',
+          );
+        }
+      }
+      final log = store.recordLocationAccessLog(
+        viewerUid: actingUid,
+        subjectUid: subjectUid,
+        accessType: accessType,
+      );
+      return <String, dynamic>{'ok': true, 'log': log};
+    }
+
+    if (segs.length >= 3 && segs[0] == 'api' && segs[1] == 'trust-circle') {
+      if (segs.length == 3 && segs[2] == 'contacts') {
+        final rawEmail = data['trustedEmail']?.toString().trim().toLowerCase();
+        var trustedUid = data['trustedUid']?.toString().trim() ?? '';
+        Map<String, dynamic>? trustedUser = trustedUid.isNotEmpty
+            ? store.users[trustedUid]
+            : null;
+        if (trustedUser == null && rawEmail != null && rawEmail.isNotEmpty) {
+          trustedUser = store.users.values
+              .where(
+                (u) =>
+                    u['email']?.toString().trim().toLowerCase() == rawEmail,
+              )
+              .firstOrNull;
+          trustedUid = trustedUser?['uid']?.toString() ?? '';
+        }
+        if (trustedUid.isEmpty) {
+          throw const NotFoundException(404, 'Trusted user not found');
+        }
+        if (trustedUid == actingUid) {
+          throw const BackendApiException(
+            400,
+            'Cannot invite yourself',
+            code: 'INVALID_TRUST_TARGET',
+          );
+        }
+        final existing = store.trustCircleContacts.values
+            .where(
+              (c) =>
+                  c['ownerUid'] == actingUid && c['trustedUid'] == trustedUid,
+            )
+            .firstOrNull;
+        final ttl = ((data['defaultTtlMinutes'] as num?)?.toInt() ?? 120).clamp(
+          5,
+          1440,
+        );
+        final contactId =
+            existing?['contactId']?.toString() ??
+            'tcontact_${++store._trustContactSeq}';
+        final nowIso = store.nowProvider().toIso8601String();
+        final owner = store.users[actingUid];
+        final record = <String, dynamic>{
+          'contactId': contactId,
+          'ownerUid': actingUid,
+          'familyId': store.familyOf(actingUid)?['id'],
+          'trustedUid': trustedUid,
+          'contactName': (data['contactName'] ?? trustedUser?['displayName'] ?? 'Người tin cậy').toString().trim(),
+          'relationshipLabel':
+              (data['relationshipLabel'] ?? 'Hàng xóm').toString().trim(),
+          'status': 'pending',
+          'defaultTtlMinutes': ttl,
+          if (trustedUser?['publicKey'] != null)
+            'trustedPublicKey': trustedUser!['publicKey'],
+          if (owner?['publicKey'] != null)
+            'ownerPublicKey': owner!['publicKey'],
+          if (owner?['displayName'] != null)
+            'ownerName': owner!['displayName'],
+          'createdAt': existing?['createdAt'] ?? nowIso,
+          'updatedAt': nowIso,
+        };
+        store.trustCircleContacts[contactId] = record;
+        return <String, dynamic>{
+          'ok': true,
+          'contact': Map<String, dynamic>.from(record),
+        };
+      }
+      if (segs.length == 5 && segs[2] == 'contacts' && segs[4] == 'respond') {
+        final contactId = segs[3];
+        final c = store.trustCircleContacts[contactId];
+        if (c == null) {
+          throw const NotFoundException(404, 'Contact not found');
+        }
+        if (c['trustedUid'] != actingUid) {
+          throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+        }
+        final action = (data['action'] ?? '').toString().trim();
+        c['status'] = action == 'accept' ? 'active' : 'revoked';
+        c['updatedAt'] = store.nowProvider().toIso8601String();
+        final trustedUser = store.users[actingUid];
+        if (trustedUser?['publicKey'] != null) {
+          c['trustedPublicKey'] = trustedUser!['publicKey'];
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'contact': Map<String, dynamic>.from(c),
+        };
+      }
     }
 
     if (segs.length == 2 && segs[0] == 'api' && segs[1] == 'journeys') {
@@ -914,9 +2047,11 @@ class FakeBackendApiClient implements BackendApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    recordedCalls.add((method: 'PUT', path: path, body: data));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
-    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
     if (_isRemoved(segs)) _removed('PUT', path);
     if (path == '/api/users/me/ghost') {
       final enabled =
@@ -960,8 +2095,12 @@ class FakeBackendApiClient implements BackendApiClient {
       _requireParent(family);
       final members = family['members'] as List<Map<String, dynamic>>;
       final target = members.where((m) => m['uid'] == segs[4]).firstOrNull;
-      if (target == null || target['role'] != 'child') {
-        throw const BackendApiException(400, 'Target must be child');
+      if (target == null ||
+          (target['role'] != 'child' && target['role'] != 'elder')) {
+        throw const BackendApiException(
+          400,
+          'Target must be child or elder',
+        );
       }
       target['signalThresholdMinutes'] = data['thresholdMinutes'];
       return {'ok': true, 'thresholdMinutes': data['thresholdMinutes']};
@@ -992,6 +2131,66 @@ class FakeBackendApiClient implements BackendApiClient {
         segs[3] == 'fcm-token') {
       store.fcmTokens[actingUid] = (data['fcmToken'] ?? '').toString();
       return <String, dynamic>{'ok': true};
+    }
+
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'users' &&
+        segs[2] == 'me' &&
+        segs[3] == 'protection-health') {
+      final now = store.nowProvider();
+      final status = (data['status'] ?? 'healthy').toString();
+      final issues = (data['issues'] is List)
+          ? (data['issues'] as List).map((e) => e.toString()).toList()
+          : <String>[];
+      final prev = store.protectionHealthByUid[actingUid];
+      final prevStatus = prev?['status']?.toString() ?? 'healthy';
+      final snapshot = <String, dynamic>{
+        'status': status,
+        'issues': issues,
+        'oemManufacturer': (data['oemManufacturer'] ?? '').toString(),
+        'batteryOptExempt': data['batteryOptExempt'] != false,
+        'gpsEnabled': data['gpsEnabled'] != false,
+        'backgroundLocationGranted':
+            data['backgroundLocationGranted'] != false,
+        'notificationsEnabled': data['notificationsEnabled'] != false,
+        'backgroundServiceRunning': data['backgroundServiceRunning'] != false,
+        'checkedAt': (data['checkedAt'] ?? now.toIso8601String()).toString(),
+      };
+      store.protectionHealthByUid[actingUid] = snapshot;
+
+      final family = store.familyOf(actingUid);
+      if (family != null) {
+        final famId = family['id'].toString();
+        final lastAlertAt = store.protectionHealthLastAlertAtByUid[actingUid];
+        final withinCooldown =
+            lastAlertAt != null &&
+            now.difference(lastAlertAt) < const Duration(minutes: 30);
+
+        if (status == 'degraded' || status == 'critical') {
+          if (prevStatus != status || !withinCooldown) {
+            _addAlert(
+              famId,
+              'protection_health_degraded',
+              'Cảnh báo sức khỏe bảo vệ',
+              'Thiết bị thành viên đang ở mức $status',
+              childUid: actingUid,
+            );
+            store.protectionHealthLastAlertAtByUid[actingUid] = now;
+          }
+        } else if (status == 'healthy' &&
+            (prevStatus == 'degraded' || prevStatus == 'critical')) {
+          _addAlert(
+            famId,
+            'protection_health_recovered',
+            'Sức khỏe bảo vệ đã khôi phục',
+            'Thiết bị thành viên đã an toàn trở lại',
+            childUid: actingUid,
+          );
+          store.protectionHealthLastAlertAtByUid.remove(actingUid);
+        }
+      }
+      return Map<String, dynamic>.from(snapshot);
     }
 
     if (segs.length == 3 &&
@@ -1058,17 +2257,60 @@ class FakeBackendApiClient implements BackendApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
+    recordedCalls.add((method: 'PATCH', path: path, body: data));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
-    final data = Map<String, dynamic>.from(body ?? const <String, dynamic>{});
     if (_isRemoved(segs)) _removed('PATCH', path);
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'dead-man-switches' &&
+        segs[3] == 'heartbeat') {
+      _rejectPlaintextDmsKeys(data);
+      final timer = store.deadManSwitches[segs[2]];
+      if (timer == null) {
+        throw const NotFoundException(404, 'Dead man switch timer not found');
+      }
+      if (timer['userId'] != actingUid) {
+        throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+      }
+      if (timer['status'] != 'armed') {
+        throw const ConflictException(
+          409,
+          'Timer is no longer armed',
+          code: 'TIMER_NOT_ARMED',
+        );
+      }
+      if (data.containsKey('encryptedLocation')) {
+        timer['encryptedLocation'] = data['encryptedLocation'];
+      }
+      if (data.containsKey('encryptedNote')) {
+        timer['encryptedNote'] = data['encryptedNote'];
+      }
+      if (data['recipientKeys'] is Map) {
+        timer['recipientKeys'] = Map<String, dynamic>.from(
+          data['recipientKeys'] as Map,
+        );
+      }
+      if (data['trustCircleKeys'] is Map) {
+        timer['trustCircleKeys'] = Map<String, dynamic>.from(
+          data['trustCircleKeys'] as Map,
+        );
+      }
+      final nowIso = store.nowProvider().toIso8601String();
+      timer['lastHeartbeatAt'] = nowIso;
+      timer['updatedAt'] = nowIso;
+      return <String, dynamic>{'timer': Map<String, dynamic>.from(timer)};
+    }
     if (segs.length == 5 && segs[1] == 'families' && segs[3] == 'members') {
       final family = _requireFamily(segs[2]);
       _requireParent(family);
       final members = family['members'] as List<Map<String, dynamic>>;
       final target = members.where((m) => m['uid'] == segs[4]).firstOrNull;
-      if (target == null)
+      if (target == null) {
         throw const NotFoundException(404, 'Member not found');
+      }
       if (data['role'] == 'child' &&
           target['role'] == 'parent' &&
           members.where((m) => m['role'] == 'parent').length <= 1) {
@@ -1111,7 +2353,14 @@ class FakeBackendApiClient implements BackendApiClient {
       }
       existing['status'] = data['status'];
       if (data['status'] == 'resolved') {
-        existing['resolvedAt'] = DateTime.now().toIso8601String();
+        final resolvedAt = store.nowProvider().toIso8601String();
+        existing['resolvedAt'] = resolvedAt;
+        for (final g in store.trustCircleGrants.values) {
+          if (g['sosId'] == sosId && g['status'] == 'active') {
+            g['status'] = 'revoked';
+            g['revokedAt'] = resolvedAt;
+          }
+        }
       }
       store.realtime.emit('sos:updated', existing);
       return <String, dynamic>{'event': Map<String, dynamic>.from(existing)};
@@ -1206,6 +2455,8 @@ class FakeBackendApiClient implements BackendApiClient {
 
   @override
   Future<void> delete(String path) async {
+    recordedCalls.add((method: 'DELETE', path: path, body: null));
+    _checkOnline();
     final uri = Uri.parse('http://localhost$path');
     final segs = uri.pathSegments;
 
@@ -1221,8 +2472,9 @@ class FakeBackendApiClient implements BackendApiClient {
       final members = family['members'] as List<Map<String, dynamic>>;
       final targetUid = segs[4] == 'me' ? actingUid : segs[4];
       final target = members.where((m) => m['uid'] == targetUid).firstOrNull;
-      if (target == null)
+      if (target == null) {
         throw const NotFoundException(404, 'Member not found');
+      }
       if (targetUid != actingUid) _requireParent(family);
       if (target['guardianLocked'] == true && targetUid == actingUid) {
         throw const BackendApiException(
@@ -1274,6 +2526,30 @@ class FakeBackendApiClient implements BackendApiClient {
         'chatId': segs[2],
         'msgId': segs[4],
       });
+      return;
+    }
+
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'trust-circle' &&
+        segs[2] == 'contacts') {
+      final contactId = segs[3];
+      final c = store.trustCircleContacts[contactId];
+      if (c == null) {
+        throw const NotFoundException(404, 'Contact not found');
+      }
+      if (c['ownerUid'] != actingUid && c['trustedUid'] != actingUid) {
+        throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+      }
+      final nowIso = store.nowProvider().toIso8601String();
+      c['status'] = 'revoked';
+      c['updatedAt'] = nowIso;
+      for (final g in store.trustCircleGrants.values) {
+        if (g['contactId'] == contactId && g['status'] == 'active') {
+          g['status'] = 'revoked';
+          g['revokedAt'] = nowIso;
+        }
+      }
       return;
     }
 

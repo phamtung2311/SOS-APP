@@ -55,10 +55,30 @@ class MainActivity : FlutterFragmentActivity() {
     private var playbackFile: File? = null
     private var audioChannel: MethodChannel? = null
     private lateinit var encryptedDbHelper: EncryptedLocalDatabaseHelper
+    private var sosTriggerBridge: SosTriggerBridge? = null
+    private var offlineSmsHandler: OfflineSmsHandler? = null
+    private var protectionHealthHandler: ProtectionHealthHandler? = null
+    private var sensorStreamHandler: SensorStreamHandler? = null
+    private var medicalCardHandler: MedicalCardHandler? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         encryptedDbHelper = EncryptedLocalDatabaseHelper(applicationContext)
+        sosTriggerBridge = SosTriggerBridge(this).apply {
+            attach(flutterEngine)
+        }
+        offlineSmsHandler = OfflineSmsHandler(this).apply {
+            attach(flutterEngine)
+        }
+        protectionHealthHandler = ProtectionHealthHandler(applicationContext).apply {
+            attach(flutterEngine)
+        }
+        sensorStreamHandler = SensorStreamHandler(applicationContext).apply {
+            attach(flutterEngine)
+        }
+        medicalCardHandler = MedicalCardHandler(applicationContext).apply {
+            attach(flutterEngine)
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, securityChannelName)
             .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
@@ -161,6 +181,24 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.atbm.sos/storage")
+            .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
+                when (call.method) {
+                    "getOfflineTileDirectory" -> {
+                        try {
+                            val dir = File(applicationContext.filesDir, "offline_tiles").apply {
+                                mkdirs()
+                            }
+                            result.success(dir.absolutePath)
+                        } catch (e: Exception) {
+                            result.error("STORAGE_ERROR", e.message, null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, localDbChannelName)
             .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
@@ -391,12 +429,36 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (sosTriggerBridge?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
+        if (offlineSmsHandler?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun onDestroy() {
         stopDialTone()
         cleanupRecorder(deleteTemp = true)
         stopSosAudio()
         audioChannel?.setMethodCallHandler(null)
         audioChannel = null
+        sosTriggerBridge?.detach()
+        sosTriggerBridge = null
+        offlineSmsHandler?.detach()
+        offlineSmsHandler = null
+        protectionHealthHandler?.detach()
+        protectionHealthHandler = null
+        sensorStreamHandler?.detach()
+        sensorStreamHandler = null
+        medicalCardHandler?.detach()
+        medicalCardHandler = null
         if (::encryptedDbHelper.isInitialized) {
             encryptedDbHelper.close()
         }

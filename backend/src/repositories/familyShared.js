@@ -2,15 +2,18 @@
 // API giữ 2 vai trò 'parent'/'child'; CSDL lưu family_role chi tiết hơn
 // (head/parent/guardian/child/elder/member) và family_relation dạng mã,
 // kèm relation_label tiếng Việt để hiển thị.
-export const FAMILY_ROLES = new Set(['parent', 'child']);
+export const FAMILY_ROLES = new Set(['parent', 'child', 'elder']);
 export const PARENT_DB_ROLES = new Set(['head', 'parent', 'guardian']);
 
 export function apiRoleFromDb(dbRole) {
-  return PARENT_DB_ROLES.has(dbRole) ? 'parent' : 'child';
+  if (PARENT_DB_ROLES.has(dbRole)) return 'parent';
+  if (dbRole === 'elder') return 'elder';
+  return 'child';
 }
 
 export function dbRoleFromApi(role, { isCreator = false } = {}) {
   if (role === 'parent') return isCreator ? 'head' : 'parent';
+  if (role === 'elder') return 'elder';
   return 'child';
 }
 
@@ -33,7 +36,10 @@ export function relationCodeForLabel(label, role = null) {
   const text = typeof label === 'string' ? label.trim() : '';
   if (RELATION_LABEL_TO_CODE.has(text)) return RELATION_LABEL_TO_CODE.get(text);
   if (RELATION_CODE_TO_LABEL.has(text)) return text;
-  return role === 'parent' ? 'nguoi_giam_ho' : role === 'child' ? 'con' : 'nguoi_than';
+  if (role === 'parent') return 'nguoi_giam_ho';
+  if (role === 'elder') return 'nguoi_than';
+  if (role === 'child') return 'con';
+  return 'nguoi_than';
 }
 
 export function relationLabelFor(code, label = null) {
@@ -43,7 +49,9 @@ export function relationLabelFor(code, label = null) {
 }
 
 export function defaultRelationForRole(role) {
-  return role === 'parent' ? 'Bố/Mẹ' : 'Con';
+  if (role === 'parent') return 'Bố/Mẹ';
+  if (role === 'elder') return 'Ông/Bà';
+  return 'Con';
 }
 
 // Nhãn quan hệ của `other` nhìn từ phía `viewer` (danh sách thành viên gia
@@ -52,6 +60,9 @@ export function circleRelationFor(viewer, other) {
   const declared = typeof other?.relation === 'string' ? other.relation.trim() : '';
   if (viewer.role === 'parent' && other.role === 'child') {
     return declared && declared !== 'Bố/Mẹ' ? declared : 'Con';
+  }
+  if (other.role === 'elder') {
+    return declared && declared !== 'Con' ? declared : 'Ông/Bà';
   }
   if (viewer.role === 'child' && other.role === 'parent') {
     return declared && declared !== 'Con' ? declared : 'Bố/Mẹ';
@@ -90,13 +101,28 @@ const ALERT_API_TO_DB = new Map([
   ['member_joined', 'member_joined'],
   ['member_removed', 'member_removed'],
   ['member_role_changed', 'member_role_changed'],
+  ['protection_health_degraded', 'protection_health_degraded'],
+  ['protection_health_recovered', 'protection_health_recovered'],
+  ['pickup_request', 'pickup_request'],
+  ['disaster_activated', 'disaster_activated'],
+  ['disaster_safe', 'disaster_safe'],
+  ['disaster_need_help', 'disaster_need_help'],
+  ['disaster_resolved', 'disaster_resolved'],
+  ['elder_morning_checkin', 'elder_morning_checkin'],
+  ['sos_drill', 'sos_drill'],
 ]);
 const ALERT_DB_TO_API = new Map([...ALERT_API_TO_DB.entries()].map(([a, b]) => [b, a]));
 export const alertTypeToDb = (type) => ALERT_API_TO_DB.get(type) ?? type;
 export const alertTypeFromDb = (type) => ALERT_DB_TO_API.get(type) ?? type;
 
 export function alertSeverityForDbType(dbType) {
-  if (dbType === 'sos_emergency' || dbType === 'dead_man_triggered') return 'CRITICAL';
+  if (
+    dbType === 'sos_emergency' ||
+    dbType === 'dead_man_triggered' ||
+    dbType === 'disaster_need_help'
+  ) {
+    return 'CRITICAL';
+  }
   if (
     [
       'geofence_enter',
@@ -108,6 +134,11 @@ export function alertSeverityForDbType(dbType) {
       'member_joined',
       'member_removed',
       'member_role_changed',
+      'protection_health_recovered',
+      'disaster_safe',
+      'disaster_resolved',
+      'elder_morning_checkin',
+      'sos_drill',
     ].includes(dbType)
   ) {
     return 'INFO';
@@ -133,4 +164,25 @@ export function toIsoOrNull(value) {
 
 export function isGhostUntilActive(ghostUntil) {
   return Boolean(ghostUntil && new Date(ghostUntil).getTime() > Date.now());
+}
+
+const DRILL_CADENCE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function computeDrillCadence(drills, now = new Date()) {
+  const list = Array.isArray(drills) ? drills : [];
+  if (!list.length) {
+    return { lastDrillAt: null, nextRecommendedAt: null, isDue: true };
+  }
+  const sorted = [...list].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+  const lastDrillAt = toIsoOrNull(sorted[0].createdAt);
+  if (!lastDrillAt) {
+    return { lastDrillAt: null, nextRecommendedAt: null, isDue: true };
+  }
+  const lastMs = new Date(lastDrillAt).getTime();
+  const nextRecommendedAt = new Date(lastMs + DRILL_CADENCE_MS).toISOString();
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const isDue = nowMs - lastMs >= DRILL_CADENCE_MS;
+  return { lastDrillAt, nextRecommendedAt, isDue };
 }

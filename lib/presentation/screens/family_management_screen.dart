@@ -11,6 +11,9 @@ import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_group_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
+import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
+import 'package:sos_safe_family/presentation/screens/sos_drill_screen.dart';
+import 'package:sos_safe_family/presentation/screens/trust_circle_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/family_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/sensitive_access_gate.dart';
@@ -642,6 +645,150 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           ],
       ],
       ..._safeZonesSection(appState, family, isParent),
+      const SizedBox(height: 12),
+      Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          key: const Key('family_trust_circle_tile'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => open(const TrustCircleScreen()),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.borderLight),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.handshake_rounded,
+                    color: Color(0xFF059669),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Vòng tin cậy (SOS khẩn cấp)',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        '${appState.ownedTrustContacts.length} liên hệ ngoài gia đình • Chỉ mở khi có SOS',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (appState.activeTrustSosGrants.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    margin: const EdgeInsets.only(right: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${appState.activeTrustSosGrants.length} SOS',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          key: const Key('family_sos_drill_tile'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => open(const SosDrillScreen()),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.borderLight),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.campaign_rounded,
+                    color: Color(0xFFB45309),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Diễn tập SOS hằng tháng',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        appState.sosDrillCadence.isDue
+                            ? 'Đến kỳ kiểm tra định kỳ • Không tạo SOS thật'
+                            : 'Đã diễn tập tháng này • Xem báo cáo nhận tin',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
       if (isParent && appState.outgoingFamilyInvitations.isNotEmpty) ...[
         FamilySectionTitle(
           'LỜI MỜI ĐANG CHỜ (${appState.outgoingFamilyInvitations.length})',
@@ -1044,7 +1191,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                             : 'Đổi vai trò Phụ huynh/Con',
                       ),
                     ),
-                    if (canManage && member.isChild)
+                    if (canManage && member.isMonitoredRole)
                       const PopupMenuItem(
                         value: 'signal',
                         child: Text('Cài ngưỡng mất tín hiệu'),
@@ -1085,7 +1232,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                     ? AppColors.danger
                     : const Color(0xFF059669),
               ),
-              if (member.isChild && threshold != null)
+              if (member.isMonitoredRole && threshold != null)
                 _infoChip(
                   icon: threshold == 0
                       ? Icons.notifications_off_rounded
@@ -1100,6 +1247,41 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                   icon: Icons.lock_rounded,
                   label: 'Giám hộ',
                   color: AppColors.accentBlue,
+                ),
+              if (family.iAmParent || isMe)
+                Builder(
+                  builder: (context) {
+                    final health = appState.protectionHealthService
+                        .healthForMember(member.uid);
+                    if (health == null) return const SizedBox.shrink();
+                    final chipColor = health.isCritical
+                        ? AppColors.danger
+                        : (health.isDegraded
+                              ? AppColors.warningAmber
+                              : AppColors.safeGreen);
+                    final chipLabel = health.isCritical
+                        ? 'Bảo vệ nghiêm trọng'
+                        : (health.isDegraded
+                              ? 'Cảnh báo bảo vệ'
+                              : 'Bảo vệ ổn');
+                    return InkWell(
+                      key: Key('member_health_badge_${member.uid}'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              ProtectionHealthScreen(familyId: family.id),
+                        ),
+                      ),
+                      child: _infoChip(
+                        icon: health.isHealthy
+                            ? Icons.verified_user_rounded
+                            : Icons.health_and_safety_rounded,
+                        label: chipLabel,
+                        color: chipColor,
+                      ),
+                    );
+                  },
                 ),
             ],
           ),
@@ -1483,6 +1665,11 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                       label: Text('Con'),
                     ),
                     ButtonSegment(
+                      value: FamilyRole.elder,
+                      icon: Icon(Icons.elderly_rounded),
+                      label: Text('Ông/Bà'),
+                    ),
+                    ButtonSegment(
                       value: FamilyRole.parent,
                       icon: Icon(Icons.family_restroom_rounded),
                       label: Text('Phụ huynh'),
@@ -1499,7 +1686,9 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                     scrollDirection: Axis.horizontal,
                     children: [
                       for (final rel in role == FamilyRole.parent
-                          ? const ['Mẹ', 'Bố', 'Vợ', 'Chồng', 'Ông', 'Bà']
+                          ? const ['Mẹ', 'Bố', 'Vợ', 'Chồng']
+                          : role == FamilyRole.elder
+                          ? const ['Ông', 'Bà', 'Người cao tuổi']
                           : const [
                               'Chị gái',
                               'Anh trai',
@@ -1700,6 +1889,10 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 segments: const [
                   ButtonSegment(value: FamilyRole.child, label: Text('Con')),
                   ButtonSegment(
+                    value: FamilyRole.elder,
+                    label: Text('Ông/Bà'),
+                  ),
+                  ButtonSegment(
                     value: FamilyRole.parent,
                     label: Text('Phụ huynh'),
                   ),
@@ -1708,14 +1901,25 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 onSelectionChanged: (values) => setDialogState(() {
                   role = values.first;
                   if (role == FamilyRole.parent &&
-                      !const ['Bố', 'Mẹ', 'Vợ', 'Chồng', 'Ông', 'Bà'].contains(
+                      !const ['Bố', 'Mẹ', 'Vợ', 'Chồng'].contains(
                         relationCtrl.text.trim(),
                       )) {
                     relationCtrl.text = 'Mẹ';
-                  } else if (role == FamilyRole.child &&
-                      const ['Bố', 'Mẹ', 'Vợ', 'Chồng', 'Bố/Mẹ'].contains(
+                  } else if (role == FamilyRole.elder &&
+                      !const ['Ông', 'Bà', 'Người cao tuổi'].contains(
                         relationCtrl.text.trim(),
                       )) {
+                    relationCtrl.text = 'Ông';
+                  } else if (role == FamilyRole.child &&
+                      const [
+                        'Bố',
+                        'Mẹ',
+                        'Vợ',
+                        'Chồng',
+                        'Bố/Mẹ',
+                        'Ông',
+                        'Bà',
+                      ].contains(relationCtrl.text.trim())) {
                     relationCtrl.text = 'Chị gái';
                   }
                 }),
@@ -1726,7 +1930,9 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 runSpacing: 6,
                 children: [
                   for (final rel in role == FamilyRole.parent
-                      ? const ['Bố', 'Mẹ', 'Vợ', 'Chồng', 'Ông', 'Bà']
+                      ? const ['Bố', 'Mẹ', 'Vợ', 'Chồng']
+                      : role == FamilyRole.elder
+                      ? const ['Ông', 'Bà', 'Người cao tuổi']
                       : const [
                           'Chị gái',
                           'Anh trai',

@@ -27,6 +27,7 @@ String? _strOrNull(dynamic raw) {
 abstract final class FamilyRole {
   static const String parent = 'parent';
   static const String child = 'child';
+  static const String elder = 'elder';
 
   static String? normalize(dynamic raw) {
     final v = _str(raw).toLowerCase();
@@ -34,9 +35,15 @@ abstract final class FamilyRole {
     if (v == parent ||
         v == 'phụ huynh' ||
         v == 'guardian' ||
-        v == 'head' ||
-        v == 'elder') {
+        v == 'head') {
       return parent;
+    }
+    if (v == elder ||
+        v == 'ông/bà' ||
+        v == 'ông bà' ||
+        v == 'ong/ba' ||
+        v == 'ong ba') {
+      return elder;
     }
     if (v == child || v == 'con') return child;
     if (v == 'member') return child;
@@ -45,6 +52,7 @@ abstract final class FamilyRole {
 
   static String label(String? role) => switch (normalize(role)) {
     parent => 'Phụ huynh',
+    elder => 'Ông/Bà',
     child => 'Con',
     _ => 'Thành viên',
   };
@@ -95,6 +103,8 @@ class FamilyMember {
 
   bool get isParent => FamilyRole.normalize(role) == FamilyRole.parent;
   bool get isChild => FamilyRole.normalize(role) == FamilyRole.child;
+  bool get isElder => FamilyRole.normalize(role) == FamilyRole.elder;
+  bool get isMonitoredRole => isChild || isElder;
   String get roleLabel => FamilyRole.label(role);
 
   /// Nhãn phụ: ưu tiên quan hệ cụ thể, kèm vai trò nếu khác nhau.
@@ -180,12 +190,16 @@ class Family {
 
   bool get iAmParent => FamilyRole.normalize(myRole) == FamilyRole.parent;
   bool get iAmChild => FamilyRole.normalize(myRole) == FamilyRole.child;
+  bool get iAmElder => FamilyRole.normalize(myRole) == FamilyRole.elder;
+  bool get iAmMonitoredRole => iAmChild || iAmElder;
   String get myRoleLabel => FamilyRole.label(myRole);
 
   List<FamilyMember> get parents =>
       members.where((m) => m.isParent).toList(growable: false);
   List<FamilyMember> get children =>
       members.where((m) => m.isChild).toList(growable: false);
+  List<FamilyMember> get elders =>
+      members.where((m) => m.isElder).toList(growable: false);
 
   FamilyMember? memberByUid(String uid) {
     for (final m in members) {
@@ -319,11 +333,27 @@ class FamilyAlert {
   bool get isMemberJoined => type == 'member_joined';
   bool get isMemberRemoved => type == 'member_removed';
   bool get isMemberRoleChanged => type == 'member_role_changed';
+  bool get isProtectionHealthDegraded => type == 'protection_health_degraded';
+  bool get isProtectionHealthRecovered =>
+      type == 'protection_health_recovered';
+  bool get isPickupRequest => type == 'pickup_request';
+  bool get isDisasterActivated => type == 'disaster_activated';
+  bool get isDisasterSafe => type == 'disaster_safe';
+  bool get isDisasterNeedHelp => type == 'disaster_need_help';
+  bool get isDisasterResolved => type == 'disaster_resolved';
+  bool get isElderMorningCheckin => type == 'elder_morning_checkin';
+  bool get isSosDrill => type == 'sos_drill';
   bool get isMemberEvent =>
       isMemberJoined || isMemberRemoved || isMemberRoleChanged;
 
   /// Cảnh báo cần phụ huynh chú ý ngay (đỏ), còn lại là thông tin.
-  bool get isUrgent => isSafeZoneExit || isSignalLost || isTaskOverdue || isSos;
+  bool get isUrgent =>
+      isSafeZoneExit ||
+      isSignalLost ||
+      isTaskOverdue ||
+      isSos ||
+      isProtectionHealthDegraded ||
+      isDisasterNeedHelp;
 
   String get typeLabel => switch (type) {
     'safe_zone_exit' => 'Ra khỏi vùng an toàn',
@@ -341,6 +371,15 @@ class FamilyAlert {
     'member_joined' => 'Thành viên mới gia nhập',
     'member_removed' => 'Thành viên rời gia đình',
     'member_role_changed' => 'Cập nhật vai trò',
+    'protection_health_degraded' => 'Sức khỏe bảo vệ suy giảm',
+    'protection_health_recovered' => 'Sức khỏe bảo vệ đã khôi phục',
+    'pickup_request' => 'Yêu cầu đón con',
+    'disaster_activated' => 'Kích hoạt chế độ thiên tai',
+    'disaster_safe' => 'Thành viên báo tôi ổn',
+    'disaster_need_help' => 'Thành viên cần giúp đỡ',
+    'disaster_resolved' => 'Đã kết thúc chế độ thiên tai',
+    'elder_morning_checkin' => 'Ông/Bà đã check-in buổi sáng',
+    'sos_drill' => 'Diễn tập SOS hằng tháng',
     _ => 'Thông báo gia đình',
   };
 
@@ -535,4 +574,95 @@ String familyDateTimeLabel(DateTime? time) {
       local.day == now.day;
   if (sameDay) return 'Hôm nay ${familyTimeLabel(local)}';
   return '${local.day.toString().padLeft(2, '0')}/${local.month.toString().padLeft(2, '0')} ${familyTimeLabel(local)}';
+}
+
+/// Trạng thái sức khỏe bảo vệ của từng thành viên gia đình (R3.3).
+class FamilyMemberProtectionHealth {
+  const FamilyMemberProtectionHealth({
+    required this.uid,
+    required this.displayName,
+    this.familyRole,
+    this.status = 'healthy',
+    this.issues = const <String>[],
+    this.oemManufacturer,
+    this.batteryOptExempt = true,
+    this.gpsEnabled = true,
+    this.backgroundLocationGranted = true,
+    this.notificationsEnabled = true,
+    this.backgroundServiceRunning = true,
+    this.checkedAt,
+  });
+
+  final String uid;
+  final String displayName;
+  final String? familyRole;
+  final String status; // healthy | degraded | critical
+  final List<String> issues;
+  final String? oemManufacturer;
+  final bool batteryOptExempt;
+  final bool gpsEnabled;
+  final bool backgroundLocationGranted;
+  final bool notificationsEnabled;
+  final bool backgroundServiceRunning;
+  final DateTime? checkedAt;
+
+  bool get isHealthy => status == 'healthy';
+  bool get isDegraded => status == 'degraded';
+  bool get isCritical => status == 'critical';
+
+  String get statusLabel => switch (status) {
+    'critical' => 'Nghiêm trọng',
+    'degraded' => 'Cảnh báo',
+    _ => 'An toàn',
+  };
+
+  factory FamilyMemberProtectionHealth.fromJson(Map<String, dynamic> json) {
+    final rawIssues = json['issues'];
+    return FamilyMemberProtectionHealth(
+      uid: _str(json['uid'] ?? json['userUid']),
+      displayName: _strOrNull(json['displayName']) ?? 'Thành viên',
+      familyRole: _strOrNull(json['familyRole'] ?? json['role']),
+      status: _strOrNull(json['status']) ?? 'healthy',
+      issues: rawIssues is List
+          ? rawIssues.map((e) => e.toString()).toList(growable: false)
+          : const <String>[],
+      oemManufacturer: _strOrNull(json['oemManufacturer']),
+      batteryOptExempt: json['batteryOptExempt'] != false,
+      gpsEnabled: json['gpsEnabled'] != false,
+      backgroundLocationGranted: json['backgroundLocationGranted'] != false,
+      notificationsEnabled: json['notificationsEnabled'] != false,
+      backgroundServiceRunning: json['backgroundServiceRunning'] != false,
+      checkedAt: _parseDate(json['checkedAt']),
+    );
+  }
+}
+
+/// Bản ghi check-in buổi sáng của Ông/Bà (R4.4).
+class ElderCheckin {
+  const ElderCheckin({
+    required this.checkinId,
+    required this.familyId,
+    required this.elderUid,
+    required this.checkinDate,
+    this.checkedInAt,
+    this.note,
+  });
+
+  final String checkinId;
+  final String familyId;
+  final String elderUid;
+  final String checkinDate;
+  final DateTime? checkedInAt;
+  final String? note;
+
+  factory ElderCheckin.fromJson(Map<String, dynamic> json) {
+    return ElderCheckin(
+      checkinId: _str(json['checkinId'] ?? json['id']),
+      familyId: _str(json['familyId']),
+      elderUid: _str(json['elderUid'] ?? json['uid'] ?? json['userId']),
+      checkinDate: _str(json['checkinDate'] ?? json['date']),
+      checkedInAt: _parseDate(json['checkedInAt'] ?? json['createdAt']),
+      note: _strOrNull(json['note']),
+    );
+  }
 }

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   circleRelationFor,
+  computeDrillCadence,
   defaultRelationForRole,
   isGhostUntilActive,
   toIsoOrNull,
@@ -18,6 +19,12 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
   const emailInvitesMap = new Map(); // invitationId -> record
   const alertsList = [];
   const tasksMap = new Map(); // occurrenceId -> task (API shape)
+  const protectionHealthMap = new Map(); // uid -> snapshot
+  const disasterSessionsMap = new Map(); // sessionId -> session
+  const disasterCheckinsMap = new Map(); // `${sessionId}:${userUid}` -> checkin
+  const elderCheckinsMap = new Map(); // `${familyId}:${elderUid}:${date}` -> checkin
+  const drillsMap = new Map(); // drillId -> drill
+  const drillReceiptsMap = new Map(); // `${drillId}:${userUid}` -> receipt
 
   const key = (familyId, uid) => `${familyId}:${uid}`;
   const rawMembers = (familyId) => [...membersMap.values()]
@@ -72,7 +79,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     familyId,
     uid,
     role,
-    dbRole: dbRole ?? (role === 'parent' ? 'parent' : 'child'),
+    dbRole: dbRole ?? (role === 'parent' ? 'parent' : role === 'elder' ? 'elder' : 'child'),
     relation: relation || defaultRelationForRole(role),
     guardianUid: null,
     guardianStatus: 'none',
@@ -133,8 +140,12 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       if (!m || m.status !== 'active') return null;
       if (role !== undefined) {
         m.role = role;
-        m.dbRole = role === 'parent' ? (m.dbRole === 'head' ? 'head' : 'parent') : 'child';
-        if (role === 'child') m.ghostUntil = null;
+        m.dbRole = role === 'parent'
+          ? (m.dbRole === 'head' ? 'head' : 'parent')
+          : role === 'elder'
+            ? 'elder'
+            : 'child';
+        if (role === 'child' || role === 'elder') m.ghostUntil = null;
       }
       if (relation !== undefined) m.relation = relation || defaultRelationForRole(m.role);
       return publicMember(m);
@@ -301,7 +312,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
 
     async isChild(uid) {
       return [...membersMap.values()].some(
-        (m) => m.uid === uid && m.status === 'active' && m.role === 'child',
+        (m) => m.uid === uid && m.status === 'active' && (m.role === 'child' || m.role === 'elder'),
       );
     },
 
@@ -393,7 +404,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
             familyId: membership.familyId,
             familyRole: other.role,
             relation: circleRelationFor(me, other),
-            isGuardian: (me.role === 'parent' && other.role === 'child')
+            isGuardian: (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
               || other.guardianUid === uid,
             alertEnabled: me.alertEnabled,
             canViewLocation: other.canViewLocation,
@@ -421,7 +432,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         memberUid: targetUid,
         familyId,
         relation: circleRelationFor(viewer, target),
-        isGuardian: (viewer.role === 'parent' && target.role === 'child')
+        isGuardian: (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
           || target.guardianUid === viewerUid,
         alertEnabled: viewer.alertEnabled,
         canViewLocation: target.canViewLocation,
@@ -523,7 +534,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       const target = membersMap.get(key(familyId, targetUid));
       const callerIsGuardian = (target.guardianUid === guardianUid
           && ['pending', 'accepted'].includes(target.guardianStatus))
-        || (guardian.role === 'parent' && target.role === 'child');
+        || (guardian.role === 'parent' && (target.role === 'child' || target.role === 'elder'));
       if (!callerIsGuardian) {
         if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
           return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
@@ -556,6 +567,11 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         childUid: alert.childUid ?? null,
         subjectUid: alert.childUid ?? alert.subjectUid ?? null,
         type: alert.type,
+        notifyScope:
+          alert.notifyScope ??
+          (alert.type === 'protection_health_degraded' || alert.type === 'gps_disabled'
+            ? 'parents_only'
+            : 'both'),
         title: alert.title,
         body: alert.body ?? '',
         metadata: alert.metadata ?? {},
@@ -569,10 +585,14 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       return structuredClone(pub);
     },
 
-    async listAlerts(familyId, { limit = 50 } = {}) {
+    async listAlerts(familyId, { limit = 50, viewerRole = null } = {}) {
       const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
       return alertsList
-        .filter((a) => a.familyId === familyId)
+        .filter(
+          (a) =>
+            a.familyId === familyId &&
+            (!viewerRole || viewerRole === 'parent' || a.notifyScope !== 'parents_only'),
+        )
         .slice(0, safeLimit)
         .map(({ dedupeKey, ...pub }) => structuredClone(pub));
     },
@@ -593,11 +613,14 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       return structuredClone(pub);
     },
 
-    async findRecentAlert({ dedupeKey, sinceIso }) {
+    async findRecentAlert({ dedupeKey, sinceIso, activeOnly = false }) {
       if (!dedupeKey) return null;
       const sinceMs = new Date(sinceIso).getTime();
       const a = alertsList.find(
-        (x) => x.dedupeKey === dedupeKey && new Date(x.createdAt).getTime() >= sinceMs,
+        (x) =>
+          x.dedupeKey === dedupeKey &&
+          new Date(x.createdAt).getTime() >= sinceMs &&
+          (!activeOnly || (x.status !== 'resolved' && x.status !== 'dismissed')),
       );
       if (!a) return null;
       const { dedupeKey: _ignored, ...pub } = a;
@@ -616,7 +639,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
 
     async listSignalMembers() {
       return [...membersMap.values()]
-        .filter((m) => m.status === 'active' && m.role === 'child')
+        .filter((m) => m.status === 'active' && (m.role === 'child' || m.role === 'elder'))
         .map((m) => {
           const loc = locationsMap.get(m.uid) ?? null;
           const u = usersMap.get(m.uid) ?? {};
@@ -754,6 +777,347 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       const current = tasksMap.get(task.id);
       if (current) current.nextTaskId = next.id;
       return next;
+    },
+
+    // --- Protection Health (R3.3) ---
+    async upsertProtectionHealth(uid, data) {
+      ensureUser(uid);
+      const now = new Date().toISOString();
+      const record = {
+        uid,
+        status: data.status,
+        issues: Array.isArray(data.issues) ? [...data.issues] : [],
+        oemManufacturer: data.oemManufacturer ?? null,
+        batteryOptExempt: data.batteryOptExempt !== false,
+        gpsEnabled: data.gpsEnabled !== false,
+        backgroundLocationGranted: data.backgroundLocationGranted !== false,
+        notificationsEnabled: data.notificationsEnabled !== false,
+        backgroundServiceRunning: data.backgroundServiceRunning !== false,
+        checkedAt: toIsoOrNull(data.checkedAt) ?? now,
+        updatedAt: now,
+      };
+      protectionHealthMap.set(uid, record);
+      return structuredClone(record);
+    },
+
+    async getProtectionHealth(uid) {
+      const rec = protectionHealthMap.get(uid);
+      return rec ? structuredClone(rec) : null;
+    },
+
+    async listProtectionHealthForFamily(familyId) {
+      return rawMembers(familyId).map((m) => {
+        const u = usersMap.get(m.uid) ?? {};
+        const snap = protectionHealthMap.get(m.uid) ?? null;
+        return {
+          uid: m.uid,
+          displayName: u.displayName ?? 'Người dùng',
+          familyRole: m.role,
+          status: snap?.status ?? 'unknown',
+          issues: snap ? [...snap.issues] : [],
+          oemManufacturer: snap?.oemManufacturer ?? null,
+          batteryOptExempt: snap ? snap.batteryOptExempt : null,
+          gpsEnabled: snap ? snap.gpsEnabled : null,
+          backgroundLocationGranted: snap ? snap.backgroundLocationGranted : null,
+          notificationsEnabled: snap ? snap.notificationsEnabled : null,
+          backgroundServiceRunning: snap ? snap.backgroundServiceRunning : null,
+          checkedAt: snap?.checkedAt ?? null,
+        };
+      });
+    },
+
+    async resolveProtectionHealthAlerts(familyId, subjectUid) {
+      let count = 0;
+      const now = new Date().toISOString();
+      for (const a of alertsList) {
+        if (
+          a.familyId === familyId &&
+          a.subjectUid === subjectUid &&
+          (a.type === 'protection_health_degraded' || a.type === 'gps_disabled') &&
+          (a.status === 'active' || a.status === 'acknowledged')
+        ) {
+          a.status = 'resolved';
+          a.resolvedAt = a.resolvedAt ?? now;
+          count += 1;
+        }
+      }
+      return count;
+    },
+
+    // --- Disaster Mode (R4.3) ---
+    async getDisasterOverview(familyId) {
+      const activeSessions = [...disasterSessionsMap.values()]
+        .filter((s) => s.familyId === familyId && s.status === 'active')
+        .sort((a, b) => b.activatedAt.localeCompare(a.activatedAt));
+      const activeSession = activeSessions.length ? structuredClone(activeSessions[0]) : null;
+      const checkins = activeSession
+        ? [...disasterCheckinsMap.values()]
+            .filter((c) => c.sessionId === activeSession.sessionId)
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .map((c) => structuredClone(c))
+        : [];
+      const byUid = new Map(checkins.map((c) => [c.userUid, c]));
+      const members = rawMembers(familyId).map((m) => {
+        const u = usersMap.get(m.uid) ?? {};
+        const c = byUid.get(m.uid);
+        return {
+          uid: m.uid,
+          displayName: u.displayName ?? 'Người dùng',
+          familyRole: m.role,
+          status: c?.status ?? 'unknown',
+          encryptedLocation: c?.encryptedLocation ?? null,
+          recipientKeys: c?.recipientKeys ? structuredClone(c.recipientKeys) : {},
+          note: c?.note ?? null,
+          updatedAt: c?.updatedAt ?? null,
+        };
+      });
+      return { activeSession, checkins, members };
+    },
+
+    async activateDisasterSession({
+      sessionId,
+      familyId,
+      activatedByUid,
+      title,
+      disasterType = 'general',
+      meetingPointName = null,
+      encryptedMeetingPoint = null,
+      recipientKeys = {},
+    }) {
+      const now = new Date().toISOString();
+      for (const s of disasterSessionsMap.values()) {
+        if (s.familyId === familyId && s.status === 'active') {
+          s.status = 'resolved';
+          s.resolvedAt = s.resolvedAt ?? now;
+          s.updatedAt = now;
+        }
+      }
+      const record = {
+        sessionId,
+        familyId,
+        activatedByUid,
+        title,
+        disasterType,
+        status: 'active',
+        meetingPointName,
+        encryptedMeetingPoint,
+        recipientKeys: structuredClone(recipientKeys ?? {}),
+        activatedAt: now,
+        resolvedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      disasterSessionsMap.set(sessionId, record);
+      return structuredClone(record);
+    },
+
+    async resolveDisasterSession(familyId) {
+      const now = new Date().toISOString();
+      const active = [...disasterSessionsMap.values()]
+        .filter((s) => s.familyId === familyId && s.status === 'active')
+        .sort((a, b) => b.activatedAt.localeCompare(a.activatedAt));
+      if (!active.length) return null;
+      const target = active[0];
+      target.status = 'resolved';
+      target.resolvedAt = now;
+      target.updatedAt = now;
+      return structuredClone(target);
+    },
+
+    async upsertDisasterCheckin({
+      sessionId,
+      familyId,
+      userUid,
+      status,
+      encryptedLocation = null,
+      recipientKeys = {},
+      note = null,
+    }) {
+      const now = new Date().toISOString();
+      const k = `${sessionId}:${userUid}`;
+      const prev = disasterCheckinsMap.get(k);
+      const u = usersMap.get(userUid) ?? {};
+      const record = {
+        sessionId,
+        familyId,
+        userUid,
+        displayName: u.displayName ?? 'Thành viên',
+        status,
+        encryptedLocation: encryptedLocation ?? prev?.encryptedLocation ?? null,
+        recipientKeys:
+          recipientKeys && Object.keys(recipientKeys).length > 0
+            ? structuredClone(recipientKeys)
+            : (prev?.recipientKeys ?? {}),
+        note: note ?? prev?.note ?? null,
+        updatedAt: now,
+      };
+      disasterCheckinsMap.set(k, record);
+      return structuredClone(record);
+    },
+
+    // --- Grandparent Morning Check-in (R4.4) ---
+    async recordElderCheckin({ checkinId, familyId, elderUid, checkinDate, note = null }) {
+      const k = `${familyId}:${elderUid}:${checkinDate}`;
+      const existing = elderCheckinsMap.get(k);
+      if (existing) {
+        return { alreadyCheckedIn: true, checkin: structuredClone(existing) };
+      }
+      const u = usersMap.get(elderUid) ?? {};
+      const record = {
+        checkinId,
+        familyId,
+        elderUid,
+        elderName: u.displayName ?? 'Ông/Bà',
+        checkinDate,
+        checkedInAt: new Date().toISOString(),
+        note,
+      };
+      elderCheckinsMap.set(k, record);
+      return { alreadyCheckedIn: false, checkin: structuredClone(record) };
+    },
+
+    async listElderCheckinsForDate(familyId, checkinDate) {
+      return [...elderCheckinsMap.values()]
+        .filter((c) => c.familyId === familyId && c.checkinDate === checkinDate)
+        .sort((a, b) => b.checkedInAt.localeCompare(a.checkedInAt))
+        .map((c) => structuredClone(c));
+    },
+
+    // --- Monthly SOS Drill (R4.6) ---
+    async createSosDrill({ drillId, familyId, initiatedByUid, title, createdAt = null }) {
+      const now = toIsoOrNull(createdAt) ?? new Date().toISOString();
+      const drill = {
+        drillId,
+        familyId,
+        initiatedByUid,
+        title,
+        status: 'active',
+        isDrill: true,
+        createdAt: now,
+        completedAt: null,
+      };
+      drillsMap.set(drillId, drill);
+      for (const m of rawMembers(familyId)) {
+        const isInitiator = m.uid === initiatedByUid;
+        drillReceiptsMap.set(`${drillId}:${m.uid}`, {
+          drillId,
+          familyId,
+          userUid: m.uid,
+          deliveredAt: isInitiator ? now : null,
+          participatedAt: isInitiator ? now : null,
+          healthSnapshot: null,
+          deviceLabel: null,
+          updatedAt: now,
+        });
+      }
+      const report = await repo.getSosDrillReport(familyId, drillId);
+      return { drill: structuredClone(drill), report };
+    },
+
+    async listSosDrills(familyId, { now = new Date() } = {}) {
+      const drills = [...drillsMap.values()]
+        .filter((d) => d.familyId === familyId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((d) => structuredClone(d));
+      const cadence = computeDrillCadence(drills, now);
+      const latestReport = drills.length
+        ? await repo.getSosDrillReport(familyId, drills[0].drillId, { now })
+        : null;
+      return { drills, latestReport, cadence };
+    },
+
+    async ackSosDrill({
+      familyId,
+      drillId,
+      userUid,
+      ackType,
+      healthSnapshot = null,
+      deviceLabel = null,
+    }) {
+      const drill = drillsMap.get(drillId);
+      if (!drill || drill.familyId !== familyId) return null;
+      const now = new Date().toISOString();
+      const k = `${drillId}:${userUid}`;
+      const prev = drillReceiptsMap.get(k);
+      const receipt = {
+        drillId,
+        familyId,
+        userUid,
+        deliveredAt: prev?.deliveredAt ?? now,
+        participatedAt:
+          ackType === 'participated'
+            ? (prev?.participatedAt ?? now)
+            : (prev?.participatedAt ?? null),
+        healthSnapshot: healthSnapshot ? structuredClone(healthSnapshot) : (prev?.healthSnapshot ?? null),
+        deviceLabel: deviceLabel ?? prev?.deviceLabel ?? null,
+        updatedAt: now,
+      };
+      drillReceiptsMap.set(k, receipt);
+
+      const members = rawMembers(familyId);
+      const allParticipated = members.length > 0 && members.every((m) => {
+        const rec = drillReceiptsMap.get(`${drillId}:${m.uid}`);
+        return Boolean(rec?.participatedAt);
+      });
+      if (allParticipated) {
+        drill.status = 'completed';
+        drill.completedAt = drill.completedAt ?? now;
+      }
+
+      const report = await repo.getSosDrillReport(familyId, drillId);
+      return { receipt: structuredClone(receipt), report };
+    },
+
+    async getSosDrillReport(familyId, drillId, { now = new Date() } = {}) {
+      const drill = drillsMap.get(drillId);
+      if (!drill || drill.familyId !== familyId) return null;
+      const members = rawMembers(familyId).map(publicMember);
+
+      const memberEntries = [];
+      const notReceivedMembers = [];
+      let deliveredCount = 0;
+      let participatedCount = 0;
+
+      for (const m of members) {
+        const rec = drillReceiptsMap.get(`${drillId}:${m.uid}`);
+        const deliveredAt = rec?.deliveredAt ?? null;
+        const participatedAt = rec?.participatedAt ?? null;
+        const received = Boolean(deliveredAt || participatedAt);
+        if (deliveredAt) deliveredCount += 1;
+        if (participatedAt) participatedCount += 1;
+        if (!received) {
+          notReceivedMembers.push({
+            uid: m.uid,
+            displayName: m.displayName,
+            familyRole: m.role,
+            reason: 'NO_DELIVERY_ACK',
+          });
+        }
+        memberEntries.push({
+          uid: m.uid,
+          displayName: m.displayName,
+          familyRole: m.role,
+          deliveredAt,
+          participatedAt,
+          healthSnapshot: rec?.healthSnapshot ? structuredClone(rec.healthSnapshot) : null,
+          deviceLabel: rec?.deviceLabel ?? null,
+          received,
+        });
+      }
+
+      const drills = [...drillsMap.values()].filter((d) => d.familyId === familyId);
+      const cadence = computeDrillCadence(drills, now);
+
+      return {
+        drill: structuredClone(drill),
+        totalMembers: members.length,
+        deliveredCount,
+        participatedCount,
+        notReceivedCount: notReceivedMembers.length,
+        notReceivedMembers,
+        members: memberEntries,
+        cadence,
+      };
     },
   };
 

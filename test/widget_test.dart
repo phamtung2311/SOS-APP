@@ -7,9 +7,15 @@ import 'package:sos_safe_family/main.dart';
 import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
 
-/// Mở hộp thoại đếm ngược SOS 3-2-1 từ nút SOS trung tâm.
+/// Mở hộp thoại đếm ngược SOS 3-2-1 từ nút Trung tâm An toàn ở giữa thanh điều hướng.
 Future<void> openSosConfirmDialog(WidgetTester tester) async {
   await tester.tap(find.byKey(sosFabButtonKey));
+  for (int i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (tester.any(find.byKey(const Key('safety_hub_sos_btn')))) break;
+  }
+  expect(find.byKey(const Key('safety_hub_sos_btn')), findsOneWidget);
+  await tester.tap(find.byKey(const Key('safety_hub_sos_btn')));
   for (int i = 0; i < 10; i++) {
     await tester.pump(const Duration(milliseconds: 100));
     if (tester.any(find.text('CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT'))) break;

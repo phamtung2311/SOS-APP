@@ -9,6 +9,7 @@ import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
+import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
 import 'package:sos_safe_family/presentation/widgets/key_recovery_dialog.dart';
@@ -930,6 +931,65 @@ class ProfileScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const SecurityScreen()),
+                    );
+                  },
+                ),
+                SwitchListTile(
+                  key: const Key('profile_grandparent_mode_switch'),
+                  secondary: const AppIconBox(
+                    icon: Icons.elderly_rounded,
+                    iconColor: AppColors.safeGreen,
+                    backgroundColor: AppColors.safeBg,
+                  ),
+                  title: const Text(
+                    'Giao diện Ông/Bà (Chữ to)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    state.isFamilyElderAccount
+                        ? 'Tài khoản Ông/Bà tự động bật giao diện chữ lớn'
+                        : 'Phóng to chữ & nút bấm cho người cao tuổi',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  value: state.isGrandparentMode,
+                  onChanged: state.isFamilyElderAccount
+                      ? null
+                      : (v) => state.toggleGrandparentMode(v),
+                ),
+                ListTile(
+                  key: const Key('profile_grandparent_tile'),
+                  leading: const AppIconBox(
+                    icon: Icons.accessibility_new_rounded,
+                    iconColor: AppColors.accentBlue,
+                    backgroundColor: AppColors.accentBlueBg,
+                  ),
+                  title: const Text(
+                    'Mở bảng điều khiển Ông/Bà',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Check-in buổi sáng, uống thuốc & gọi khẩn cấp cỡ lớn',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const GrandparentHomeScreen(),
+                      ),
                     );
                   },
                 ),

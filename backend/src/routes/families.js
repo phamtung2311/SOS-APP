@@ -3,10 +3,20 @@ import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
 import { createFamilyAlert } from '../services/familyAlerts.js';
 
-const ROLES = new Set(['parent', 'child']);
+const ROLES = new Set(['parent', 'child', 'elder']);
 const REPEATS = new Set(['none', 'daily', 'weekly']);
 const TASK_STATUSES = new Set(['pending', 'done', 'confirmed', 'overdue']);
 const INVITE_TTL_MS = 10 * 60 * 1000;
+
+function roleDisplayLabel(role) {
+  if (role === 'parent') return 'Phụ huynh';
+  if (role === 'elder') return 'Ông/Bà';
+  return 'Con';
+}
+
+function todayVietnamDateString(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(now);
+}
 
 /**
  * Gia đình (Schema V2): tạo nhà, mời bằng mã 6 số (CSDL lưu hash), quản lý
@@ -28,11 +38,11 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
 
   function parseRole(value, { required = true } = {}) {
     if (value === undefined || value === null) {
-      if (required) throw badRequest("role must be 'parent' or 'child'");
+      if (required) throw badRequest("role must be 'parent', 'child', or 'elder'");
       return null;
     }
     const role = String(value).trim();
-    if (!ROLES.has(role)) throw badRequest("role must be 'parent' or 'child'");
+    if (!ROLES.has(role)) throw badRequest("role must be 'parent', 'child', or 'elder'");
     return role;
   }
 
@@ -172,7 +182,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         await emitFamilyUpdated(existing.familyId, [req.uid, existing.invitedByUid]);
         const joinedMember = family?.members?.find((m) => m.uid === req.uid);
         const joinedName = joinedMember?.displayName || req.displayName || 'Thành viên mới';
-        const roleText = existing.role === 'parent' ? 'Phụ huynh' : 'Con';
+        const roleText = roleDisplayLabel(existing.role);
         const relText = existing.relation ? ` (${existing.relation})` : '';
         await createFamilyAlert({
           repos,
@@ -232,7 +242,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       await emitFamilyUpdated(invite.familyId);
       const joinedMember = family?.members?.find((m) => m.uid === req.uid);
       const joinedName = joinedMember?.displayName || req.displayName || 'Thành viên mới';
-      const roleText = invite.role === 'parent' ? 'Phụ huynh' : 'Con';
+      const roleText = roleDisplayLabel(invite.role);
       const relText = invite.relation ? ` (${invite.relation})` : '';
       await createFamilyAlert({
         repos,
@@ -392,7 +402,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       if (role === undefined && relation === undefined) {
         return next(badRequest('role or relation is required'));
       }
-      if (target.role === 'parent' && role === 'child') {
+      if (target.role === 'parent' && role && role !== 'parent') {
         const parents = family.members.filter((m) => m.role === 'parent');
         if (parents.length <= 1) {
           return next(
@@ -402,7 +412,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       }
       const member = await repos.families.updateMember(family.id, targetUid, { role, relation });
       await emitFamilyUpdated(family.id);
-      const nextRoleText = (member?.role ?? target.role) === 'parent' ? 'Phụ huynh' : 'Con';
+      const nextRoleText = roleDisplayLabel(member?.role ?? target.role);
       const nextRelText = member?.relation ? ` (${member.relation})` : '';
       await createFamilyAlert({
         repos,
@@ -500,8 +510,8 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const targetUid = String(req.params.uid ?? '').trim();
       const target = family.members.find((m) => m.uid === targetUid);
       if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
-      if (target.role !== 'child') {
-        return next(badRequest('Signal settings only apply to a child member'));
+      if (target.role !== 'child' && target.role !== 'elder') {
+        return next(badRequest('Signal settings only apply to a child or elder member'));
       }
       const threshold = Number(req.body?.thresholdMinutes);
       if (
@@ -527,6 +537,9 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
     'safe_zone_enter',
     'task_done',
     'task_overdue',
+    'protection_health_degraded',
+    'gps_disabled',
+    'pickup_request',
   ]);
 
   router.get('/:familyId/alerts', async (req, res, next) => {
@@ -534,9 +547,11 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const { family, me } = await requireMember(req.params.familyId, req.uid);
       let alerts = await repos.families.listAlerts(family.id, {
         limit: Number(req.query.limit ?? 50),
+        viewerRole: me.role,
       });
-      if (me.role === 'child') {
+      if (me.role !== 'parent') {
         alerts = alerts.filter((a) => {
+          if (a.notifyScope === 'parents_only') return false;
           if (PARENT_ONLY_ALERT_TYPES.has(a.type)) return false;
           if (
             (a.type === 'signal_lost' || a.type === 'signal_recovered') &&
@@ -569,6 +584,160 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const alert = await repos.families.markAlertRead(family.id, req.params.alertId, req.uid);
       if (!alert) return next(httpError(404, 'NOT_FOUND', 'Alert not found'));
       res.json({ alert });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- "Đón con với" (Discreet Fake-Call + Parent Location Ping, R4.1) ---
+  const FORBIDDEN_PICKUP_KEYS = new Set([
+    'lat',
+    'lng',
+    'latitude',
+    'longitude',
+    'note',
+    'message',
+    'plaintext',
+    'noteplaintext',
+    'note_plaintext',
+    'locationplaintext',
+    'address',
+  ]);
+
+  function findForbiddenPickupKey(value, visited = new Set()) {
+    if (!value || typeof value !== 'object') return null;
+    if (visited.has(value)) return null;
+    visited.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const hit = findForbiddenPickupKey(item, visited);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    for (const [k, v] of Object.entries(value)) {
+      if (FORBIDDEN_PICKUP_KEYS.has(String(k).trim().toLowerCase())) return k;
+      const nested = findForbiddenPickupKey(v, visited);
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  function checkEncryptedStringField(fieldName, value) {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== 'string') {
+      return `${fieldName} (must be encrypted string)`;
+    }
+    const trimmed = value.trim();
+    if (/^-?\d{1,2}\.\d+\s*,\s*-?\d{1,3}\.\d+$/.test(trimmed)) {
+      return `${fieldName} (plaintext coordinates)`;
+    }
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const hit = findForbiddenPickupKey(parsed);
+        if (hit) return hit;
+      } catch {
+        // Non-JSON ciphertext string
+      }
+    }
+    return null;
+  }
+
+  router.post('/:familyId/pickup-ping', async (req, res, next) => {
+    try {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      const body = req.body ?? {};
+
+      const forbiddenKey =
+        findForbiddenPickupKey(body) ??
+        checkEncryptedStringField('encryptedLocation', body.encryptedLocation) ??
+        checkEncryptedStringField('encryptedNote', body.encryptedNote);
+      if (forbiddenKey) {
+        return next(
+          httpError(
+            400,
+            'ZERO_KNOWLEDGE_VIOLATION',
+            `Plaintext field "${forbiddenKey}" is forbidden by Zero-Knowledge policy.`,
+          ),
+        );
+      }
+
+      const encryptedLocation =
+        typeof body.encryptedLocation === 'string' ? body.encryptedLocation.trim() : '';
+      if (!encryptedLocation) {
+        return next(badRequest('encryptedLocation is required'));
+      }
+
+      const encryptedNote =
+        typeof body.encryptedNote === 'string' && body.encryptedNote.trim()
+          ? body.encryptedNote.trim()
+          : null;
+
+      const recipientKeys =
+        body.recipientKeys &&
+        typeof body.recipientKeys === 'object' &&
+        !Array.isArray(body.recipientKeys)
+          ? body.recipientKeys
+          : {};
+
+      const callerLabel =
+        typeof body.callerLabel === 'string' && body.callerLabel.trim()
+          ? body.callerLabel.trim().slice(0, 64)
+          : 'Mẹ';
+
+      const profile = await repos.users.getByUid(req.uid).catch(() => null);
+      const requesterName = profile?.displayName || me.displayName || req.user?.name || 'Thành viên';
+
+      const alert = await repos.families.createAlert({
+        id: `falert_${crypto.randomUUID()}`,
+        familyId: family.id,
+        childUid: req.uid,
+        type: 'pickup_request',
+        notifyScope: 'parents_only',
+        title: `${requesterName} gửi yêu cầu Đón con với`,
+        body: 'Yêu cầu đón an toàn kèm vị trí mã hóa E2EE.',
+        metadata: {
+          callerLabel,
+          encryptedLocation,
+          encryptedNote,
+          recipientKeys,
+          requesterUid: req.uid,
+          requesterName,
+        },
+      });
+
+      const parentUids = (family.members ?? [])
+        .filter((m) => m.role === 'parent' && m.uid !== req.uid)
+        .map((m) => m.uid);
+
+      if (parentUids.length > 0) {
+        realtime?.emitToUsers?.(parentUids, 'family:alert', alert);
+        try {
+          const tokenRows = await repos.users?.getFcmTokensByUids?.(parentUids);
+          const tokens = (Array.isArray(tokenRows) ? tokenRows : [])
+            .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))
+            .filter((t) => typeof t === 'string' && t.trim().length > 0);
+          if (tokens.length > 0) {
+            await fcmService?.sendFamilyAlertNotification?.({
+              tokens,
+              title: alert.title,
+              body: alert.body,
+              data: {
+                type: 'family_alert',
+                alertType: 'pickup_request',
+                alertId: alert.id,
+                familyId: family.id,
+                childUid: req.uid,
+              },
+            });
+          }
+        } catch {
+          // Non-fatal FCM failure
+        }
+      }
+
+      res.status(201).json({ ok: true, alert });
     } catch (err) {
       next(err);
     }
@@ -625,8 +794,8 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const assigneeUid = String(req.body?.assigneeUid ?? '').trim();
       const assignee = family.members.find((m) => m.uid === assigneeUid);
       if (!assignee) return next(httpError(404, 'NOT_FOUND', 'Assignee is not a family member'));
-      if (assignee.role !== 'child') {
-        return next(badRequest('Tasks can only be assigned to a child member'));
+      if (assignee.role !== 'child' && assignee.role !== 'elder') {
+        return next(badRequest('Tasks can only be assigned to a child or elder member'));
       }
       const fields = parseTaskFields(req.body ?? {});
       const task = await repos.families.createTask({
@@ -665,7 +834,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
     try {
       const { family, me } = await requireMember(req.params.familyId, req.uid);
       let tasks = await repos.families.listTasks(family.id);
-      if (me.role === 'child') tasks = tasks.filter((t) => t.assigneeUid === req.uid);
+      if (me.role !== 'parent') tasks = tasks.filter((t) => t.assigneeUid === req.uid);
       const status = req.query.status ? String(req.query.status).trim() : null;
       if (status) {
         if (!TASK_STATUSES.has(status)) return next(badRequest('Invalid status filter'));
@@ -697,8 +866,8 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       if (req.body?.assigneeUid !== undefined) {
         const assigneeUid = String(req.body.assigneeUid).trim();
         const assignee = family.members.find((m) => m.uid === assigneeUid);
-        if (!assignee || assignee.role !== 'child') {
-          return next(badRequest('Tasks can only be assigned to a child member'));
+        if (!assignee || (assignee.role !== 'child' && assignee.role !== 'elder')) {
+          return next(badRequest('Tasks can only be assigned to a child or elder member'));
         }
         patch.assigneeUid = assigneeUid;
       }
@@ -866,6 +1035,163 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       realtime?.emitToUsers(chat.members, 'chat:message', message);
       res.status(201).json({ chat, message });
     } catch (err) { next(err); }
+  });
+
+  // --- Vai trò Ông/Bà (R4.4): Chào buổi sáng & Nhắc uống thuốc ---
+  router.post('/:familyId/elder-checkin', async (req, res, next) => {
+    try {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      const checkinDate = todayVietnamDateString();
+      const note =
+        typeof req.body?.note === 'string' && req.body.note.trim()
+          ? req.body.note.trim().slice(0, 300)
+          : null;
+
+      const result = await repos.families.recordElderCheckin({
+        checkinId: `echk_${crypto.randomUUID()}`,
+        familyId: family.id,
+        elderUid: req.uid,
+        checkinDate,
+        note,
+      });
+
+      if (!result.alreadyCheckedIn) {
+        const elderName = result.checkin.elderName || me.displayName || 'Ông/Bà';
+        const parentUids = family.members
+          .filter((m) => m.role === 'parent' && m.uid !== req.uid)
+          .map((m) => m.uid);
+        const alert = await createFamilyAlert({
+          repos,
+          realtime,
+          fcmService,
+          familyId: family.id,
+          childUid: req.uid,
+          type: 'elder_morning_checkin',
+          title: `${elderName} đã chào buổi sáng`,
+          body: note
+            ? `${elderName} báo bình an hôm nay: "${note}"`
+            : `${elderName} đã bấm xác nhận sức khỏe bình an hôm nay.`,
+          metadata: {
+            checkinId: result.checkin.checkinId,
+            checkinDate,
+            elderUid: req.uid,
+          },
+          recipientUids: parentUids,
+        }).catch(() => null);
+
+        realtime?.emitToUsers(
+          family.members.map((m) => m.uid),
+          'family:elder_checkin',
+          { familyId: family.id, checkin: result.checkin, alert },
+        );
+      }
+
+      res.json({
+        ok: true,
+        alreadyCheckedIn: result.alreadyCheckedIn,
+        checkin: result.checkin,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:familyId/elder-checkin/today', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const date = todayVietnamDateString();
+      const checkins = await repos.families.listElderCheckinsForDate(family.id, date);
+      res.json({ familyId: family.id, date, checkins });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:familyId/medication-reminders', async (req, res, next) => {
+    try {
+      const { family, me } = await requireParent(req.params.familyId, req.uid);
+      const body = req.body ?? {};
+      const targetUid = String(body.targetUid ?? '').trim();
+      if (!targetUid) return next(badRequest('targetUid is required'));
+      const target = family.members.find((m) => m.uid === targetUid);
+      if (!target) return next(httpError(404, 'NOT_FOUND', 'Target user is not a family member'));
+      if (target.role !== 'elder' && target.role !== 'child') {
+        return next(badRequest('Medication reminders can only target an elder or child member'));
+      }
+
+      const medicationName = String(body.medicationName ?? '').trim();
+      if (!medicationName || medicationName.length > 160) {
+        return next(badRequest('medicationName is required (max 160 characters)'));
+      }
+      const dosage =
+        typeof body.dosage === 'string' && body.dosage.trim()
+          ? body.dosage.trim().slice(0, 100)
+          : null;
+      const timeOfDay =
+        typeof body.timeOfDay === 'string' && body.timeOfDay.trim()
+          ? body.timeOfDay.trim().slice(0, 16)
+          : null;
+
+      let dueAt = parseOptionalTime(body.dueAt, 'dueAt');
+      if (!dueAt) {
+        if (timeOfDay && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(timeOfDay)) {
+          const [hh, mm] = timeOfDay.split(':').map((n) => n.padStart(2, '0'));
+          const todayStr = todayVietnamDateString();
+          let candidate = new Date(`${todayStr}T${hh}:${mm}:00+07:00`);
+          if (candidate.getTime() <= Date.now()) {
+            candidate = new Date(candidate.getTime() + 24 * 60 * 60 * 1000);
+          }
+          dueAt = candidate.toISOString();
+        } else {
+          dueAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+        }
+      }
+
+      const repeat = body.repeat !== undefined
+        ? (REPEATS.has(String(body.repeat).trim()) ? String(body.repeat).trim() : null)
+        : (timeOfDay ? 'daily' : 'none');
+      if (!repeat) return next(badRequest("repeat must be 'none', 'daily' or 'weekly'"));
+
+      const title = dosage
+        ? `Uống thuốc: ${medicationName} (${dosage})`
+        : `Uống thuốc: ${medicationName}`;
+      const descParts = [];
+      if (dosage) descParts.push(`Liều lượng: ${dosage}`);
+      if (timeOfDay) descParts.push(`Giờ uống: ${timeOfDay}`);
+      const description = descParts.join(' • ');
+
+      const task = await repos.families.createTask({
+        id: `ftask_${crypto.randomUUID()}`,
+        familyId: family.id,
+        createdBy: req.uid,
+        assigneeUid: targetUid,
+        title: title.slice(0, 200),
+        description,
+        category: 'medicine',
+        remindAt: dueAt,
+        dueAt,
+        repeat,
+      });
+
+      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', { task });
+      const parentName = me.displayName ?? 'Con cháu';
+      await createFamilyAlert({
+        repos,
+        realtime,
+        fcmService,
+        familyId: family.id,
+        childUid: targetUid,
+        type: 'task_assigned',
+        title: 'Nhắc lịch uống thuốc',
+        body: `${parentName} nhắc: ${title}`,
+        metadata: { taskId: task.id, assigneeUid: targetUid, category: 'medicine' },
+        recipientUids: [targetUid],
+      }).catch(() => null);
+
+      res.status(201).json({ ok: true, task });
+    } catch (err) {
+      next(err);
+    }
   });
 
   return router;

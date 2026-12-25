@@ -5,6 +5,7 @@ import {
   alertTypeToDb,
   apiRoleFromDb,
   circleRelationFor,
+  computeDrillCadence,
   dbRoleFromApi,
   defaultRelationForRole,
   isGhostUntilActive,
@@ -282,16 +283,17 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       const current = await memberRow(db, familyId, uid);
       if (!current) return null;
       const nextRole = role ?? current.role;
-      // Chủ hộ giữ 'head' khi vẫn là phụ huynh; hạ xuống con thì thành child
-      // và mất quyền ghost ngay (trigger CSDL cũng chặn).
+      // Chủ hộ giữ 'head' khi vẫn là phụ huynh; hạ xuống con/ông bà thì mất quyền ghost ngay.
       const dbRole = nextRole === 'parent'
         ? (current.dbRole === 'head' ? 'head' : 'parent')
-        : 'child';
+        : nextRole === 'elder'
+          ? 'elder'
+          : 'child';
       const label = relation ?? current.relation;
       await db.query(
         `UPDATE family_members
          SET family_role = $3::text, family_relation = $4, relation_label = $5,
-             ghost_until = CASE WHEN $3::text = 'child' THEN NULL ELSE ghost_until END
+             ghost_until = CASE WHEN $3::text IN ('child', 'elder') THEN NULL ELSE ghost_until END
          WHERE family_id = $1 AND user_uid = $2 AND status = 'active'`,
         [familyId, uid, dbRole, relationCodeForLabel(label, nextRole), label],
       );
@@ -711,7 +713,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
             familyId,
             familyRole: other.role,
             relation: circleRelationFor(me, other),
-            isGuardian: (me.role === 'parent' && other.role === 'child')
+            isGuardian: (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
               || other.guardianUid === uid,
             alertEnabled: me.alertEnabled,
             canViewLocation: other.canViewLocation,
@@ -742,7 +744,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         memberUid: targetUid,
         familyId,
         relation: circleRelationFor(viewer, target),
-        isGuardian: (viewer.role === 'parent' && target.role === 'child')
+        isGuardian: (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
           || target.guardianUid === viewerUid,
         alertEnabled: viewer.alertEnabled,
         canViewLocation: target.canViewLocation,
@@ -877,7 +879,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       const target = await memberRow(db, familyId, targetUid);
       const callerIsGuardian = (target.guardianUid === guardianUid
           && ['pending', 'accepted'].includes(target.guardianStatus))
-        || (guardian.role === 'parent' && target.role === 'child');
+        || (guardian.role === 'parent' && (target.role === 'child' || target.role === 'elder'));
       if (!callerIsGuardian) {
         if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
           return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
@@ -928,16 +930,21 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         );
         taskId = t.length ? t[0].task_id : null;
       }
+      const notifyScope = ['parents_only', 'family_group', 'both'].includes(alert.notifyScope)
+        ? alert.notifyScope
+        : (dbType === 'protection_health_degraded' || dbType === 'gps_disabled'
+          ? 'parents_only'
+          : 'both');
       const rows = await db.query(
         `INSERT INTO family_alerts
            (alert_id, family_id, subject_uid, alert_type, severity, notify_scope,
             title, body, metadata_json, dedupe_key, zone_id, sos_id, task_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, 'both', $6, $7, $8::jsonb, $9, $10, $11, $12,
-                 COALESCE($13::timestamptz, CURRENT_TIMESTAMP))
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13,
+                 COALESCE($14::timestamptz, CURRENT_TIMESTAMP))
          RETURNING *`,
         [
           alert.id, alert.familyId, subjectUid, dbType, alertSeverityForDbType(dbType),
-          alert.title, alert.body ?? '', JSON.stringify(metadata),
+          notifyScope, alert.title, alert.body ?? '', JSON.stringify(metadata),
           alert.dedupeKey ?? null, zoneId, sosId, taskId, toIsoOrNull(alert.createdAt),
         ],
       );
@@ -945,10 +952,13 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       return pub;
     },
 
-    async listAlerts(familyId, { limit = 50 } = {}) {
+    async listAlerts(familyId, { limit = 50, viewerRole = null } = {}) {
       const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+      const hideParentsOnly = Boolean(viewerRole && viewerRole !== 'parent');
       const rows = await db.query(
-        'SELECT * FROM family_alerts WHERE family_id = $1 ORDER BY created_at DESC LIMIT $2',
+        `SELECT * FROM family_alerts
+         WHERE family_id = $1${hideParentsOnly ? " AND notify_scope <> 'parents_only'" : ''}
+         ORDER BY created_at DESC LIMIT $2`,
         [familyId, safeLimit],
       );
       return rows.map(mapAlertRow);
@@ -978,11 +988,12 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
       return rows.length ? mapAlertRow(rows[0]) : null;
     },
 
-    async findRecentAlert({ dedupeKey, sinceIso }) {
+    async findRecentAlert({ dedupeKey, sinceIso, activeOnly = false }) {
       if (!dedupeKey) return null;
       const rows = await db.query(
         `SELECT * FROM family_alerts
          WHERE dedupe_key = $1 AND created_at >= $2::timestamptz
+           ${activeOnly ? "AND status NOT IN ('resolved', 'dismissed')" : ''}
          ORDER BY created_at DESC LIMIT 1`,
         [dedupeKey, sinceIso],
       );
@@ -1282,6 +1293,577 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         );
       }
       return repo.getTask(task.familyId, occurrenceId);
+    },
+
+    // --- Protection Health (R3.3) ---
+    async upsertProtectionHealth(uid, data) {
+      await ensureUserExists(db, uid);
+      const checkedAt = toIsoOrNull(data.checkedAt) ?? new Date().toISOString();
+      const issues = Array.isArray(data.issues) ? data.issues : [];
+      const rows = await db.query(
+        `INSERT INTO protection_health_snapshots
+           (user_uid, status, issues_json, oem_manufacturer, battery_opt_exempt,
+            gps_enabled, background_location_granted, notifications_enabled,
+            background_service_running, checked_at)
+         VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+         ON CONFLICT (user_uid) DO UPDATE SET
+           status = EXCLUDED.status,
+           issues_json = EXCLUDED.issues_json,
+           oem_manufacturer = EXCLUDED.oem_manufacturer,
+           battery_opt_exempt = EXCLUDED.battery_opt_exempt,
+           gps_enabled = EXCLUDED.gps_enabled,
+           background_location_granted = EXCLUDED.background_location_granted,
+           notifications_enabled = EXCLUDED.notifications_enabled,
+           background_service_running = EXCLUDED.background_service_running,
+           checked_at = EXCLUDED.checked_at
+         RETURNING *`,
+        [
+          uid,
+          data.status,
+          JSON.stringify(issues),
+          data.oemManufacturer ?? null,
+          data.batteryOptExempt !== false,
+          data.gpsEnabled !== false,
+          data.backgroundLocationGranted !== false,
+          data.notificationsEnabled !== false,
+          data.backgroundServiceRunning !== false,
+          checkedAt,
+        ],
+      );
+      const r = rows[0];
+      return {
+        uid: r.user_uid,
+        status: r.status,
+        issues: parseJson(r.issues_json, []),
+        oemManufacturer: r.oem_manufacturer ?? null,
+        batteryOptExempt: Boolean(r.battery_opt_exempt),
+        gpsEnabled: Boolean(r.gps_enabled),
+        backgroundLocationGranted: Boolean(r.background_location_granted),
+        notificationsEnabled: Boolean(r.notifications_enabled),
+        backgroundServiceRunning: Boolean(r.background_service_running),
+        checkedAt: toIsoOrNull(r.checked_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+    },
+
+    async getProtectionHealth(uid) {
+      const rows = await db.query(
+        'SELECT * FROM protection_health_snapshots WHERE user_uid = $1 LIMIT 1',
+        [uid],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        uid: r.user_uid,
+        status: r.status,
+        issues: parseJson(r.issues_json, []),
+        oemManufacturer: r.oem_manufacturer ?? null,
+        batteryOptExempt: Boolean(r.battery_opt_exempt),
+        gpsEnabled: Boolean(r.gps_enabled),
+        backgroundLocationGranted: Boolean(r.background_location_granted),
+        notificationsEnabled: Boolean(r.notifications_enabled),
+        backgroundServiceRunning: Boolean(r.background_service_running),
+        checkedAt: toIsoOrNull(r.checked_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+    },
+
+    async listProtectionHealthForFamily(familyId) {
+      const rows = await db.query(
+        `SELECT fm.user_uid, fm.family_role, u.display_name,
+                phs.status AS health_status, phs.issues_json, phs.oem_manufacturer,
+                phs.battery_opt_exempt, phs.gps_enabled,
+                phs.background_location_granted, phs.notifications_enabled,
+                phs.background_service_running, phs.checked_at
+         FROM family_members fm
+         INNER JOIN users u ON u.uid = fm.user_uid
+         LEFT JOIN protection_health_snapshots phs ON phs.user_uid = fm.user_uid
+         WHERE fm.family_id = $1 AND fm.status = 'active'
+         ORDER BY fm.joined_at ASC, fm.user_uid ASC`,
+        [familyId],
+      );
+      return rows.map((r) => ({
+        uid: r.user_uid,
+        displayName: r.display_name ?? 'Người dùng',
+        familyRole: apiRoleFromDb(r.family_role),
+        status: r.health_status ?? 'unknown',
+        issues: r.health_status ? parseJson(r.issues_json, []) : [],
+        oemManufacturer: r.oem_manufacturer ?? null,
+        batteryOptExempt: r.health_status ? Boolean(r.battery_opt_exempt) : null,
+        gpsEnabled: r.health_status ? Boolean(r.gps_enabled) : null,
+        backgroundLocationGranted: r.health_status ? Boolean(r.background_location_granted) : null,
+        notificationsEnabled: r.health_status ? Boolean(r.notifications_enabled) : null,
+        backgroundServiceRunning: r.health_status ? Boolean(r.background_service_running) : null,
+        checkedAt: toIsoOrNull(r.checked_at),
+      }));
+    },
+
+    async resolveProtectionHealthAlerts(familyId, subjectUid) {
+      const rows = await db.query(
+        `UPDATE family_alerts
+         SET status = 'resolved', resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)
+         WHERE family_id = $1
+           AND subject_uid = $2
+           AND alert_type IN ('protection_health_degraded', 'gps_disabled')
+           AND status IN ('active', 'acknowledged')
+         RETURNING alert_id`,
+        [familyId, subjectUid],
+      );
+      return rows.length;
+    },
+
+    // --- Disaster Mode (R4.3) ---
+    async getDisasterOverview(familyId) {
+      const sessionRows = await db.query(
+        `SELECT * FROM family_disaster_sessions
+         WHERE family_id = $1 AND status = 'active'
+         ORDER BY activated_at DESC LIMIT 1`,
+        [familyId],
+      );
+      const mapSession = (r) => (r ? {
+        sessionId: r.session_id,
+        familyId: r.family_id,
+        activatedByUid: r.activated_by_uid,
+        title: r.title,
+        disasterType: r.disaster_type,
+        status: r.status,
+        meetingPointName: r.meeting_point_name ?? null,
+        encryptedMeetingPoint: r.encrypted_meeting_point ?? null,
+        recipientKeys: parseJson(r.recipient_keys_json, {}),
+        activatedAt: toIsoOrNull(r.activated_at),
+        resolvedAt: toIsoOrNull(r.resolved_at),
+        createdAt: toIsoOrNull(r.created_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      } : null);
+
+      const activeSession = sessionRows.length ? mapSession(sessionRows[0]) : null;
+      const memberRows = await listMembersRaw(db, familyId);
+      let checkins = [];
+
+      if (activeSession) {
+        const cRows = await db.query(
+          `SELECT dc.*, u.display_name
+           FROM family_disaster_checkins dc
+           INNER JOIN users u ON u.uid = dc.user_uid
+           WHERE dc.session_id = $1
+           ORDER BY dc.updated_at DESC`,
+          [activeSession.sessionId],
+        );
+        checkins = cRows.map((c) => ({
+          sessionId: c.session_id,
+          familyId: c.family_id,
+          userUid: c.user_uid,
+          displayName: c.display_name ?? 'Thành viên',
+          status: c.status,
+          encryptedLocation: c.encrypted_location ?? null,
+          recipientKeys: parseJson(c.recipient_keys_json, {}),
+          note: c.note ?? null,
+          updatedAt: toIsoOrNull(c.updated_at),
+        }));
+      }
+
+      const byUid = new Map(checkins.map((c) => [c.userUid, c]));
+      const members = memberRows.map((m) => {
+        const c = byUid.get(m.uid);
+        return {
+          uid: m.uid,
+          displayName: m.displayName,
+          familyRole: m.role,
+          status: c?.status ?? 'unknown',
+          encryptedLocation: c?.encryptedLocation ?? null,
+          recipientKeys: c?.recipientKeys ?? {},
+          note: c?.note ?? null,
+          updatedAt: c?.updatedAt ?? null,
+        };
+      });
+
+      return { activeSession, checkins, members };
+    },
+
+    async activateDisasterSession({
+      sessionId,
+      familyId,
+      activatedByUid,
+      title,
+      disasterType = 'general',
+      meetingPointName = null,
+      encryptedMeetingPoint = null,
+      recipientKeys = {},
+    }) {
+      return db.withTransaction(async (tx) => {
+        await tx.query(
+          `UPDATE family_disaster_sessions
+           SET status = 'resolved', resolved_at = COALESCE(resolved_at, CURRENT_TIMESTAMP)
+           WHERE family_id = $1 AND status = 'active'`,
+          [familyId],
+        );
+        const rows = await tx.query(
+          `INSERT INTO family_disaster_sessions
+             (session_id, family_id, activated_by_uid, title, disaster_type, status,
+              meeting_point_name, encrypted_meeting_point, recipient_keys_json)
+           VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8::jsonb)
+           RETURNING *`,
+          [
+            sessionId,
+            familyId,
+            activatedByUid,
+            title,
+            disasterType,
+            meetingPointName,
+            encryptedMeetingPoint,
+            JSON.stringify(recipientKeys ?? {}),
+          ],
+        );
+        const r = rows[0];
+        return {
+          sessionId: r.session_id,
+          familyId: r.family_id,
+          activatedByUid: r.activated_by_uid,
+          title: r.title,
+          disasterType: r.disaster_type,
+          status: r.status,
+          meetingPointName: r.meeting_point_name ?? null,
+          encryptedMeetingPoint: r.encrypted_meeting_point ?? null,
+          recipientKeys: parseJson(r.recipient_keys_json, {}),
+          activatedAt: toIsoOrNull(r.activated_at),
+          resolvedAt: toIsoOrNull(r.resolved_at),
+          createdAt: toIsoOrNull(r.created_at),
+          updatedAt: toIsoOrNull(r.updated_at),
+        };
+      });
+    },
+
+    async resolveDisasterSession(familyId) {
+      const rows = await db.query(
+        `UPDATE family_disaster_sessions
+         SET status = 'resolved', resolved_at = CURRENT_TIMESTAMP
+         WHERE family_id = $1 AND status = 'active'
+         RETURNING *`,
+        [familyId],
+      );
+      if (!rows.length) return null;
+      const r = rows[0];
+      return {
+        sessionId: r.session_id,
+        familyId: r.family_id,
+        activatedByUid: r.activated_by_uid,
+        title: r.title,
+        disasterType: r.disaster_type,
+        status: r.status,
+        meetingPointName: r.meeting_point_name ?? null,
+        encryptedMeetingPoint: r.encrypted_meeting_point ?? null,
+        recipientKeys: parseJson(r.recipient_keys_json, {}),
+        activatedAt: toIsoOrNull(r.activated_at),
+        resolvedAt: toIsoOrNull(r.resolved_at),
+        createdAt: toIsoOrNull(r.created_at),
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+    },
+
+    async upsertDisasterCheckin({
+      sessionId,
+      familyId,
+      userUid,
+      status,
+      encryptedLocation = null,
+      recipientKeys = {},
+      note = null,
+    }) {
+      const rows = await db.query(
+        `INSERT INTO family_disaster_checkins
+           (session_id, family_id, user_uid, status, encrypted_location, recipient_keys_json, note)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+         ON CONFLICT (session_id, user_uid) DO UPDATE SET
+           status = EXCLUDED.status,
+           encrypted_location = COALESCE(EXCLUDED.encrypted_location, family_disaster_checkins.encrypted_location),
+           recipient_keys_json = CASE
+             WHEN EXCLUDED.recipient_keys_json = '{}'::jsonb THEN family_disaster_checkins.recipient_keys_json
+             ELSE EXCLUDED.recipient_keys_json END,
+           note = COALESCE(EXCLUDED.note, family_disaster_checkins.note)
+         RETURNING *`,
+        [
+          sessionId,
+          familyId,
+          userUid,
+          status,
+          encryptedLocation,
+          JSON.stringify(recipientKeys ?? {}),
+          note,
+        ],
+      );
+      const u = await db.query('SELECT display_name FROM users WHERE uid = $1', [userUid]);
+      const c = rows[0];
+      return {
+        sessionId: c.session_id,
+        familyId: c.family_id,
+        userUid: c.user_uid,
+        displayName: u[0]?.display_name ?? 'Thành viên',
+        status: c.status,
+        encryptedLocation: c.encrypted_location ?? null,
+        recipientKeys: parseJson(c.recipient_keys_json, {}),
+        note: c.note ?? null,
+        updatedAt: toIsoOrNull(c.updated_at),
+      };
+    },
+
+    // --- Grandparent Morning Check-in (R4.4) ---
+    async recordElderCheckin({ checkinId, familyId, elderUid, checkinDate, note = null }) {
+      const inserted = await db.query(
+        `INSERT INTO elder_daily_checkins
+           (checkin_id, family_id, elder_uid, checkin_date, note)
+         VALUES ($1, $2, $3, $4::date, $5)
+         ON CONFLICT (family_id, elder_uid, checkin_date) DO NOTHING
+         RETURNING *`,
+        [checkinId, familyId, elderUid, checkinDate, note],
+      );
+      const alreadyCheckedIn = inserted.length === 0;
+      const rows = inserted.length
+        ? inserted
+        : await db.query(
+            `SELECT * FROM elder_daily_checkins
+             WHERE family_id = $1 AND elder_uid = $2 AND checkin_date = $3::date
+             LIMIT 1`,
+            [familyId, elderUid, checkinDate],
+          );
+      const r = rows[0];
+      const u = await db.query('SELECT display_name FROM users WHERE uid = $1', [elderUid]);
+      return {
+        alreadyCheckedIn,
+        checkin: {
+          checkinId: r.checkin_id,
+          familyId: r.family_id,
+          elderUid: r.elder_uid,
+          elderName: u[0]?.display_name ?? 'Ông/Bà',
+          checkinDate: typeof r.checkin_date === 'string'
+            ? r.checkin_date.slice(0, 10)
+            : new Date(r.checkin_date).toISOString().slice(0, 10),
+          checkedInAt: toIsoOrNull(r.checked_in_at),
+          note: r.note ?? null,
+        },
+      };
+    },
+
+    async listElderCheckinsForDate(familyId, checkinDate) {
+      const rows = await db.query(
+        `SELECT ec.*, u.display_name
+         FROM elder_daily_checkins ec
+         INNER JOIN users u ON u.uid = ec.elder_uid
+         WHERE ec.family_id = $1 AND ec.checkin_date = $2::date
+         ORDER BY ec.checked_in_at DESC`,
+        [familyId, checkinDate],
+      );
+      return rows.map((r) => ({
+        checkinId: r.checkin_id,
+        familyId: r.family_id,
+        elderUid: r.elder_uid,
+        elderName: r.display_name ?? 'Ông/Bà',
+        checkinDate: typeof r.checkin_date === 'string'
+          ? r.checkin_date.slice(0, 10)
+          : new Date(r.checkin_date).toISOString().slice(0, 10),
+        checkedInAt: toIsoOrNull(r.checked_in_at),
+        note: r.note ?? null,
+      }));
+    },
+
+    // --- Monthly SOS Drill (R4.6) ---
+    async createSosDrill({ drillId, familyId, initiatedByUid, title }) {
+      const drill = await db.withTransaction(async (tx) => {
+        const rows = await tx.query(
+          `INSERT INTO sos_drills (drill_id, family_id, initiated_by_uid, title, status, is_drill)
+           VALUES ($1, $2, $3, $4, 'active', TRUE)
+           RETURNING *`,
+          [drillId, familyId, initiatedByUid, title],
+        );
+        const members = await listMembersRaw(tx, familyId);
+        for (const m of members) {
+          const isInitiator = m.uid === initiatedByUid;
+          await tx.query(
+            `INSERT INTO sos_drill_receipts
+               (drill_id, family_id, user_uid, delivered_at, participated_at)
+             VALUES ($1, $2, $3,
+                     CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END,
+                     CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END)
+             ON CONFLICT (drill_id, user_uid) DO NOTHING`,
+            [drillId, familyId, m.uid, isInitiator],
+          );
+        }
+        const r = rows[0];
+        return {
+          drillId: r.drill_id,
+          familyId: r.family_id,
+          initiatedByUid: r.initiated_by_uid,
+          title: r.title,
+          status: r.status,
+          isDrill: Boolean(r.is_drill),
+          createdAt: toIsoOrNull(r.created_at),
+          completedAt: toIsoOrNull(r.completed_at),
+        };
+      });
+      const report = await repo.getSosDrillReport(familyId, drill.drillId);
+      return { drill, report };
+    },
+
+    async listSosDrills(familyId, { now = new Date() } = {}) {
+      const rows = await db.query(
+        `SELECT * FROM sos_drills WHERE family_id = $1 ORDER BY created_at DESC LIMIT 50`,
+        [familyId],
+      );
+      const drills = rows.map((r) => ({
+        drillId: r.drill_id,
+        familyId: r.family_id,
+        initiatedByUid: r.initiated_by_uid,
+        title: r.title,
+        status: r.status,
+        isDrill: Boolean(r.is_drill),
+        createdAt: toIsoOrNull(r.created_at),
+        completedAt: toIsoOrNull(r.completed_at),
+      }));
+      const cadence = computeDrillCadence(drills, now);
+      const latestReport = drills.length
+        ? await repo.getSosDrillReport(familyId, drills[0].drillId, { now, drills })
+        : null;
+      return { drills, latestReport, cadence };
+    },
+
+    async ackSosDrill({
+      familyId,
+      drillId,
+      userUid,
+      ackType,
+      healthSnapshot = null,
+      deviceLabel = null,
+    }) {
+      const drillRows = await db.query(
+        'SELECT * FROM sos_drills WHERE family_id = $1 AND drill_id = $2 LIMIT 1',
+        [familyId, drillId],
+      );
+      if (!drillRows.length) return null;
+
+      const isParticipated = ackType === 'participated';
+      const snapJson = healthSnapshot ? JSON.stringify(healthSnapshot) : null;
+      const rows = await db.query(
+        `INSERT INTO sos_drill_receipts
+           (drill_id, family_id, user_uid, delivered_at, participated_at,
+            health_snapshot_json, device_label)
+         VALUES ($1, $2, $3, CURRENT_TIMESTAMP,
+                 CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END,
+                 $5::jsonb, $6)
+         ON CONFLICT (drill_id, user_uid) DO UPDATE SET
+           delivered_at = COALESCE(sos_drill_receipts.delivered_at, CURRENT_TIMESTAMP),
+           participated_at = CASE
+             WHEN $4 THEN COALESCE(sos_drill_receipts.participated_at, CURRENT_TIMESTAMP)
+             ELSE sos_drill_receipts.participated_at END,
+           health_snapshot_json = COALESCE($5::jsonb, sos_drill_receipts.health_snapshot_json),
+           device_label = COALESCE($6, sos_drill_receipts.device_label)
+         RETURNING *`,
+        [drillId, familyId, userUid, isParticipated, snapJson, deviceLabel],
+      );
+
+      const members = await listMembersRaw(db, familyId);
+      const receiptRows = await db.query(
+        'SELECT * FROM sos_drill_receipts WHERE drill_id = $1',
+        [drillId],
+      );
+      const participatedUids = new Set(
+        receiptRows.filter((r) => r.participated_at).map((r) => r.user_uid),
+      );
+      if (members.length > 0 && members.every((m) => participatedUids.has(m.uid))) {
+        await db.query(
+          `UPDATE sos_drills
+           SET status = 'completed', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)
+           WHERE drill_id = $1`,
+          [drillId],
+        );
+      }
+
+      const r = rows[0];
+      const receipt = {
+        drillId: r.drill_id,
+        familyId: r.family_id,
+        userUid: r.user_uid,
+        deliveredAt: toIsoOrNull(r.delivered_at),
+        participatedAt: toIsoOrNull(r.participated_at),
+        healthSnapshot: parseJson(r.health_snapshot_json, null),
+        deviceLabel: r.device_label ?? null,
+        updatedAt: toIsoOrNull(r.updated_at),
+      };
+      const report = await repo.getSosDrillReport(familyId, drillId);
+      return { receipt, report };
+    },
+
+    async getSosDrillReport(familyId, drillId, { now = new Date(), drills = null } = {}) {
+      const drillRows = await db.query(
+        'SELECT * FROM sos_drills WHERE family_id = $1 AND drill_id = $2 LIMIT 1',
+        [familyId, drillId],
+      );
+      if (!drillRows.length) return null;
+      const d = drillRows[0];
+      const drill = {
+        drillId: d.drill_id,
+        familyId: d.family_id,
+        initiatedByUid: d.initiated_by_uid,
+        title: d.title,
+        status: d.status,
+        isDrill: Boolean(d.is_drill),
+        createdAt: toIsoOrNull(d.created_at),
+        completedAt: toIsoOrNull(d.completed_at),
+      };
+
+      const members = await listMembersRaw(db, familyId);
+      const receiptRows = await db.query(
+        'SELECT * FROM sos_drill_receipts WHERE drill_id = $1',
+        [drillId],
+      );
+      const byUid = new Map(receiptRows.map((r) => [r.user_uid, r]));
+
+      const memberEntries = [];
+      const notReceivedMembers = [];
+      let deliveredCount = 0;
+      let participatedCount = 0;
+
+      for (const m of members) {
+        const rec = byUid.get(m.uid);
+        const deliveredAt = rec ? toIsoOrNull(rec.delivered_at) : null;
+        const participatedAt = rec ? toIsoOrNull(rec.participated_at) : null;
+        const received = Boolean(deliveredAt || participatedAt);
+        if (deliveredAt) deliveredCount += 1;
+        if (participatedAt) participatedCount += 1;
+        if (!received) {
+          notReceivedMembers.push({
+            uid: m.uid,
+            displayName: m.displayName,
+            familyRole: m.role,
+            reason: 'NO_DELIVERY_ACK',
+          });
+        }
+        memberEntries.push({
+          uid: m.uid,
+          displayName: m.displayName,
+          familyRole: m.role,
+          deliveredAt,
+          participatedAt,
+          healthSnapshot: rec ? parseJson(rec.health_snapshot_json, null) : null,
+          deviceLabel: rec?.device_label ?? null,
+          received,
+        });
+      }
+
+      const allDrills = drills ?? (await db.query(
+        'SELECT created_at FROM sos_drills WHERE family_id = $1 ORDER BY created_at DESC LIMIT 50',
+        [familyId],
+      )).map((r) => ({ createdAt: toIsoOrNull(r.created_at) }));
+      const cadence = computeDrillCadence(allDrills, now);
+
+      return {
+        drill,
+        totalMembers: members.length,
+        deliveredCount,
+        participatedCount,
+        notReceivedCount: notReceivedMembers.length,
+        notReceivedMembers,
+        members: memberEntries,
+        cadence,
+      };
     },
   };
 

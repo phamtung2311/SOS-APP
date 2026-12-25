@@ -1,5 +1,67 @@
+import crypto from 'node:crypto';
 import { createMemoryFamiliesRepo } from './familyMemory.js';
 import { isGhostUntilActive } from './familyShared.js';
+
+const FORBIDDEN_DMS_KEYS = new Set([
+  'lat',
+  'lng',
+  'latitude',
+  'longitude',
+  'plaintext',
+  'noteplaintext',
+  'note_plaintext',
+  'pin',
+  'duresspin',
+  'duress_pin',
+  'privatekey',
+  'private_key',
+  'password',
+  'passphrase',
+]);
+
+function findForbiddenDmsPayloadKey(value, visited = new Set()) {
+  if (!value || typeof value !== 'object') return null;
+  if (visited.has(value)) return null;
+  visited.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findForbiddenDmsPayloadKey(item, visited);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    if (FORBIDDEN_DMS_KEYS.has(String(k).trim().toLowerCase())) return k;
+    const nested = findForbiddenDmsPayloadKey(v, visited);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function assertZeroKnowledgeDmsField(fieldName, value) {
+  if (value === undefined || value === null) return;
+  if (typeof value !== 'string') {
+    const err = new Error(`Zero-Knowledge violation: ${fieldName} must be an encrypted string`);
+    err.status = 400;
+    err.code = 'ZERO_KNOWLEDGE_VIOLATION';
+    throw err;
+  }
+  const trimmed = value.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const hit = findForbiddenDmsPayloadKey(parsed);
+      if (hit) {
+        const err = new Error(`Zero-Knowledge violation: plaintext field "${hit}" is forbidden in ${fieldName}`);
+        err.status = 400;
+        err.code = 'ZERO_KNOWLEDGE_VIOLATION';
+        throw err;
+      }
+    } catch (err) {
+      if (err?.code === 'ZERO_KNOWLEDGE_VIOLATION') throw err;
+    }
+  }
+}
 
 /**
  * Repository in-memory cho test — cùng interface/ngữ nghĩa Schema Gia đình V2
@@ -25,6 +87,9 @@ export function createMemoryRepositories() {
   const evidenceLedgerMap = new Map();
   const sosRespondersMap = new Map();
   const avatarsMap = new Map();
+  const trustContactsMap = new Map();
+  const trustGrantsMap = new Map();
+  const locationAccessLogsList = [];
 
   const ensureUser = (uid, email = null, displayName = null) => {
     if (!usersMap.has(uid)) {
@@ -1007,12 +1072,48 @@ export function createMemoryRepositories() {
     },
   };
 
+  const locationAccessLocks = new Map();
+  const withLocationAccessLock = async (lockKey, fn) => {
+    const prev = locationAccessLocks.get(lockKey) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const cleanup = run.catch(() => undefined).finally(() => {
+      if (locationAccessLocks.get(lockKey) === cleanup) {
+        locationAccessLocks.delete(lockKey);
+      }
+    });
+    locationAccessLocks.set(lockKey, cleanup);
+    return run;
+  };
+
+  const dmsTriggerLocks = new Map();
+  const withDmsTimerLock = async (timerId, fn) => {
+    const prev = dmsTriggerLocks.get(timerId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const cleanup = run.catch(() => undefined).finally(() => {
+      if (dmsTriggerLocks.get(timerId) === cleanup) {
+        dmsTriggerLocks.delete(timerId);
+      }
+    });
+    dmsTriggerLocks.set(timerId, cleanup);
+    return run;
+  };
+
   const deadManSwitches = {
     async ensureSchema() { return true; },
     async create(input) {
+      assertZeroKnowledgeDmsField('encryptedLocation', input.encryptedLocation);
+      assertZeroKnowledgeDmsField('encryptedNote', input.encryptedNote);
+      assertZeroKnowledgeDmsField('encryptedEvent', input.encryptedEvent);
       ensureUser(input.userId);
       const familyId = input.familyId ?? await families.resolveFamilyId(input.userId, null);
       if (!familyId) throw familyRequiredError();
+      if (deadManSwitchesMap.has(input.id)) {
+        const err = new Error('Dead man switch id already exists');
+        err.status = 409;
+        err.statusCode = 409;
+        err.code = 'DMS_ID_CONFLICT';
+        throw err;
+      }
       const now = new Date().toISOString();
       for (const existing of deadManSwitchesMap.values()) {
         if (existing.userId === input.userId && existing.status === 'armed') {
@@ -1021,6 +1122,7 @@ export function createMemoryRepositories() {
           existing.resolvedAt = now;
         }
       }
+      const noteValue = input.encryptedNote ?? input.encryptedEvent ?? null;
       const record = {
         id: input.id,
         familyId,
@@ -1029,9 +1131,11 @@ export function createMemoryRepositories() {
         durationSec: Number(input.durationSec),
         gracePeriodSec: Number(input.gracePeriodSec ?? 60),
         expiresAt: new Date(input.expiresAt).toISOString(),
+        lastHeartbeatAt: null,
         encryptedLocation: input.encryptedLocation ?? null,
-        encryptedNote: input.encryptedNote ?? null,
+        encryptedNote: noteValue,
         recipientKeys: input.recipientKeys ? structuredClone(input.recipientKeys) : {},
+        trustCircleKeys: input.trustCircleKeys ? structuredClone(input.trustCircleKeys) : {},
         triggeredSosId: null,
         createdAt: now,
         updatedAt: now,
@@ -1050,29 +1154,44 @@ export function createMemoryRepositories() {
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return matches.length ? structuredClone(matches[0]) : null;
     },
-    async updateHeartbeat(id, userId, { encryptedLocation, encryptedNote, recipientKeys }) {
+    async updateHeartbeat(
+      id,
+      userId,
+      { encryptedLocation, encryptedNote, encryptedEvent, recipientKeys, trustCircleKeys } = {},
+    ) {
+      assertZeroKnowledgeDmsField('encryptedLocation', encryptedLocation);
+      assertZeroKnowledgeDmsField('encryptedNote', encryptedNote);
+      assertZeroKnowledgeDmsField('encryptedEvent', encryptedEvent);
       const rec = deadManSwitchesMap.get(id);
       if (!rec) return null;
       if (rec.userId !== userId) return { forbidden: true };
       if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
       if (encryptedLocation !== undefined) rec.encryptedLocation = encryptedLocation;
-      if (encryptedNote !== undefined) rec.encryptedNote = encryptedNote;
+      const noteValue = encryptedNote !== undefined ? encryptedNote : encryptedEvent;
+      if (noteValue !== undefined) rec.encryptedNote = noteValue;
       if (recipientKeys !== undefined && recipientKeys !== null) {
         rec.recipientKeys = structuredClone(recipientKeys);
       }
-      rec.updatedAt = new Date().toISOString();
+      if (trustCircleKeys !== undefined && trustCircleKeys !== null) {
+        rec.trustCircleKeys = structuredClone(trustCircleKeys);
+      }
+      const now = new Date().toISOString();
+      rec.lastHeartbeatAt = now;
+      rec.updatedAt = now;
       return structuredClone(rec);
     },
     async extend(id, userId, addSeconds) {
-      const rec = deadManSwitchesMap.get(id);
-      if (!rec) return null;
-      if (rec.userId !== userId) return { forbidden: true };
-      if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
-      const baseMs = Math.max(Date.now(), new Date(rec.expiresAt).getTime());
-      rec.expiresAt = new Date(baseMs + Number(addSeconds) * 1000).toISOString();
-      rec.durationSec = Number(rec.durationSec) + Number(addSeconds);
-      rec.updatedAt = new Date().toISOString();
-      return structuredClone(rec);
+      return withDmsTimerLock(id, async () => {
+        const rec = deadManSwitchesMap.get(id);
+        if (!rec) return null;
+        if (rec.userId !== userId) return { forbidden: true };
+        if (rec.status !== 'armed') return { notArmed: true, record: structuredClone(rec) };
+        const baseMs = Math.max(Date.now(), new Date(rec.expiresAt).getTime());
+        rec.expiresAt = new Date(baseMs + Number(addSeconds) * 1000).toISOString();
+        rec.durationSec = Number(rec.durationSec) + Number(addSeconds);
+        rec.updatedAt = new Date().toISOString();
+        return structuredClone(rec);
+      });
     },
     async transition(id, userId, status) {
       const rec = deadManSwitchesMap.get(id);
@@ -1087,6 +1206,123 @@ export function createMemoryRepositories() {
     },
     async markCheckedIn(id, userId) { return deadManSwitches.transition(id, userId, 'checked_in'); },
     async markCancelled(id, userId) { return deadManSwitches.transition(id, userId, 'cancelled'); },
+    async triggerAtomic(timerId, buildSosInput, options = {}) {
+      const { enforceExpired = false, now: nowInput = new Date() } = options ?? {};
+      return withDmsTimerLock(timerId, async () => {
+        const current = deadManSwitchesMap.get(timerId);
+        if (!current) return null;
+
+        const isArmed = current.status === 'armed';
+        const isOrphan = current.status === 'triggered' && !current.triggeredSosId;
+        if (!isArmed && !isOrphan) return null;
+
+        if (isArmed && enforceExpired) {
+          const checkNowMs =
+            nowInput instanceof Date ? nowInput.getTime() : new Date(nowInput).getTime();
+          const expiresMs = new Date(current.expiresAt).getTime();
+          if (
+            Number.isFinite(checkNowMs) &&
+            Number.isFinite(expiresMs) &&
+            expiresMs > checkNowMs
+          ) {
+            return null;
+          }
+        }
+
+        const prevSnapshot = structuredClone(current);
+        const now = new Date().toISOString();
+        const candidateClaimed = {
+          ...structuredClone(current),
+          status: 'triggered',
+          resolvedAt: current.resolvedAt ?? now,
+          updatedAt: now,
+        };
+
+        const deterministicNonce = `dms_trigger_${current.id}`;
+        const existingByNonce = [...sosEventsMap.values()].find(
+          (s) => s.senderUid === current.userId && s.nonce === deterministicNonce,
+        );
+        if (existingByNonce) {
+          current.status = 'triggered';
+          current.resolvedAt = current.resolvedAt ?? now;
+          current.triggeredSosId = existingByNonce.sosId;
+          current.updatedAt = now;
+          return {
+            timer: structuredClone(current),
+            sosEvent: structuredClone(existingByNonce),
+            recovered: isOrphan,
+            reusedExistingSos: true,
+          };
+        }
+
+        let createdSosId = null;
+        try {
+          const sosInput = typeof buildSosInput === 'function'
+            ? await buildSosInput(candidateClaimed)
+            : (buildSosInput ?? {});
+
+          if (!sosInput || !sosInput.encryptedEvent || !sosInput.encryptedLocation) {
+            throw new Error('triggerAtomic requires encryptedEvent and encryptedLocation');
+          }
+
+          const sosId = String(sosInput.sosId || `sos_dms_${crypto.randomUUID()}`).trim();
+          const familyId = sosInput.familyId ?? current.familyId;
+          if (!familyId) throw familyRequiredError();
+          const senderUid = sosInput.senderUid ?? current.userId;
+          const nonce = sosInput.nonce ?? deterministicNonce;
+
+          let sosEvent = null;
+          let reusedExistingSos = false;
+          const duplicate = [...sosEventsMap.values()].find(
+            (s) => (s.senderUid === senderUid && nonce && s.nonce === nonce) || s.sosId === sosId,
+          );
+          if (duplicate) {
+            sosEvent = duplicate;
+            reusedExistingSos = true;
+          } else {
+            ensureUser(senderUid, sosInput.senderEmail ?? null, sosInput.senderName ?? null);
+            sosEvent = {
+              sosId,
+              familyId,
+              senderUid,
+              senderName: usersMap.get(senderUid)?.displayName ?? sosInput.senderName ?? 'Thành viên',
+              senderEmail: sosInput.senderEmail ?? usersMap.get(senderUid)?.email ?? null,
+              status: sosInput.status ?? 'active',
+              triggerSource: sosInput.triggerSource ?? 'dead_man_switch',
+              encryptedEvent: sosInput.encryptedEvent,
+              encryptedLocation: sosInput.encryptedLocation,
+              encryptedAudio: sosInput.encryptedAudio ?? null,
+              audioDurationSec: sosInput.audioDurationSec ?? null,
+              audioMimeType: sosInput.audioMimeType ?? null,
+              nonce,
+              sessionKeyId: sosInput.sessionKeyId ?? null,
+              recipientKeys: sosInput.recipientKeys ? structuredClone(sosInput.recipientKeys) : null,
+              createdAt: now,
+              updatedAt: now,
+              resolvedAt: null,
+            };
+            sosEventsMap.set(sosEvent.sosId, sosEvent);
+            createdSosId = sosEvent.sosId;
+          }
+
+          current.status = 'triggered';
+          current.resolvedAt = current.resolvedAt ?? now;
+          current.triggeredSosId = sosEvent.sosId;
+          current.updatedAt = now;
+
+          return {
+            timer: structuredClone(current),
+            sosEvent: structuredClone(sosEvent),
+            recovered: isOrphan,
+            reusedExistingSos,
+          };
+        } catch (err) {
+          deadManSwitchesMap.set(timerId, prevSnapshot);
+          if (createdSosId) sosEventsMap.delete(createdSosId);
+          throw err;
+        }
+      });
+    },
     async claimAndTrigger(id, _sosId = null) {
       const rec = deadManSwitchesMap.get(id);
       if (!rec || rec.status !== 'armed') return null;
@@ -1108,6 +1344,13 @@ export function createMemoryRepositories() {
       return [...deadManSwitchesMap.values()]
         .filter((r) => r.status === 'armed' && new Date(r.expiresAt).getTime() <= nowMs)
         .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
+        .slice(0, limit)
+        .map((r) => structuredClone(r));
+    },
+    async listOrphanedTriggered({ limit = 100 } = {}) {
+      return [...deadManSwitchesMap.values()]
+        .filter((r) => r.status === 'triggered' && !r.triggeredSosId)
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
         .slice(0, limit)
         .map((r) => structuredClone(r));
     },
@@ -1170,6 +1413,314 @@ export function createMemoryRepositories() {
     },
   };
 
+  function enrichTrustContact(c) {
+    if (!c) return null;
+    const tu = usersMap.get(c.trustedUid) ?? {};
+    const ou = usersMap.get(c.ownerUid) ?? {};
+    return {
+      ...structuredClone(c),
+      trustedDisplayName: tu.displayName ?? null,
+      trustedEmail: tu.email ?? null,
+      trustedPublicKey: tu.publicKey ?? null,
+      ownerDisplayName: ou.displayName ?? null,
+      ownerEmail: ou.email ?? null,
+      ownerPublicKey: ou.publicKey ?? null,
+    };
+  }
+
+  const trustCircle = {
+    async listContactsForUser(uid) {
+      const owned = [...trustContactsMap.values()]
+        .filter((c) => c.ownerUid === uid && ['pending', 'active'].includes(c.status))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(enrichTrustContact);
+      const incoming = [...trustContactsMap.values()]
+        .filter((c) => c.trustedUid === uid && ['pending', 'active'].includes(c.status))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(enrichTrustContact);
+      return { owned, incoming };
+    },
+
+    async getContactById(contactId) {
+      return enrichTrustContact(trustContactsMap.get(contactId) ?? null);
+    },
+
+    async createOrReactivateContact({
+      contactId,
+      ownerUid,
+      familyId,
+      trustedUid,
+      contactName,
+      relationshipLabel = 'Hàng xóm / Người thân',
+      defaultTtlMinutes = 120,
+    }) {
+      ensureUser(ownerUid);
+      ensureUser(trustedUid);
+      const now = new Date().toISOString();
+      const existing = [...trustContactsMap.values()].find(
+        (c) => c.ownerUid === ownerUid && c.trustedUid === trustedUid,
+      );
+      if (existing) {
+        existing.familyId = familyId;
+        existing.contactName = contactName;
+        existing.relationshipLabel = relationshipLabel;
+        existing.status = 'pending';
+        existing.defaultTtlMinutes = Number(defaultTtlMinutes);
+        existing.updatedAt = now;
+        return enrichTrustContact(existing);
+      }
+      const record = {
+        contactId,
+        ownerUid,
+        familyId,
+        trustedUid,
+        contactName,
+        relationshipLabel,
+        status: 'pending',
+        defaultTtlMinutes: Number(defaultTtlMinutes),
+        createdAt: now,
+        updatedAt: now,
+      };
+      trustContactsMap.set(contactId, record);
+      return enrichTrustContact(record);
+    },
+
+    async respondContact(contactId, trustedUid, action) {
+      const c = trustContactsMap.get(contactId);
+      if (!c) return null;
+      if (c.trustedUid !== trustedUid) return { forbidden: true };
+      if (c.status !== 'pending') return { notPending: true, contact: enrichTrustContact(c) };
+      c.status = action === 'accept' ? 'active' : 'revoked';
+      c.updatedAt = new Date().toISOString();
+      return { contact: enrichTrustContact(c) };
+    },
+
+    async revokeContact(contactId, actorUid) {
+      const c = trustContactsMap.get(contactId);
+      if (!c) return null;
+      if (c.ownerUid !== actorUid && c.trustedUid !== actorUid) return { forbidden: true };
+      const now = new Date().toISOString();
+      c.status = 'revoked';
+      c.updatedAt = now;
+      for (const g of trustGrantsMap.values()) {
+        if (g.contactId === contactId && g.status === 'active') {
+          g.status = 'revoked';
+          g.revokedAt = now;
+        }
+      }
+      return { ok: true, contactId };
+    },
+
+    async issueGrantsForSos({ sosId, ownerUid, trustCircleKeys = {}, now = new Date() }) {
+      const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+      const nowIso = new Date(nowMs).toISOString();
+      const owner = usersMap.get(ownerUid) ?? {};
+      const grants = [];
+      for (const c of trustContactsMap.values()) {
+        if (c.ownerUid !== ownerUid || c.status !== 'active') continue;
+        const rawKey = trustCircleKeys?.[c.trustedUid];
+        const encryptedSosKey =
+          typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim() : null;
+        const existing = [...trustGrantsMap.values()].find(
+          (g) => g.contactId === c.contactId && g.sosId === sosId,
+        );
+        if (existing) {
+          if (encryptedSosKey) existing.encryptedSosKey = encryptedSosKey;
+          grants.push({
+            ...structuredClone(existing),
+            contactName: c.contactName,
+            relationshipLabel: c.relationshipLabel,
+            ownerName: owner.displayName ?? 'Người thân',
+          });
+          continue;
+        }
+        const grant = {
+          grantId: `tcg_${crypto.randomUUID()}`,
+          contactId: c.contactId,
+          sosId,
+          ownerUid,
+          trustedUid: c.trustedUid,
+          encryptedSosKey,
+          status: 'active',
+          expiresAt: new Date(nowMs + c.defaultTtlMinutes * 60 * 1000).toISOString(),
+          revokedAt: null,
+          createdAt: nowIso,
+        };
+        trustGrantsMap.set(grant.grantId, grant);
+        grants.push({
+          ...structuredClone(grant),
+          contactName: c.contactName,
+          relationshipLabel: c.relationshipLabel,
+          ownerName: owner.displayName ?? 'Người thân',
+        });
+      }
+      return grants;
+    },
+
+    async revokeGrantsForSos(sosId) {
+      const now = new Date().toISOString();
+      for (const g of trustGrantsMap.values()) {
+        if (g.sosId === sosId && g.status === 'active') {
+          g.status = 'revoked';
+          g.revokedAt = g.revokedAt ?? now;
+        }
+      }
+    },
+
+    async listActiveFeedForTrusted(trustedUid, { now = new Date() } = {}) {
+      const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+      const out = [];
+      for (const g of trustGrantsMap.values()) {
+        if (g.trustedUid !== trustedUid) continue;
+        if (g.status === 'active' && new Date(g.expiresAt).getTime() <= nowMs) {
+          g.status = 'expired';
+        }
+        if (g.status !== 'active' || new Date(g.expiresAt).getTime() <= nowMs) continue;
+        const c = trustContactsMap.get(g.contactId);
+        const s = sosEventsMap.get(g.sosId);
+        if (!c || c.status !== 'active' || !s || s.status !== 'active') continue;
+        const owner = usersMap.get(g.ownerUid) ?? {};
+        out.push({
+          ...structuredClone(g),
+          contactName: c.contactName,
+          relationshipLabel: c.relationshipLabel,
+          ownerName: owner.displayName ?? s.senderName ?? 'Người thân',
+          sosEvent: {
+            sosId: s.sosId,
+            familyId: s.familyId,
+            senderUid: s.senderUid,
+            senderName: owner.displayName ?? s.senderName ?? 'Người thân',
+            status: s.status,
+            triggerSource: s.triggerSource ?? 'manual',
+            encryptedEvent: s.encryptedEvent,
+            encryptedLocation: s.encryptedLocation,
+            encryptedAudio: s.encryptedAudio ?? null,
+            audioDurationSec: s.audioDurationSec ?? null,
+            audioMimeType: s.audioMimeType ?? null,
+            createdAt: s.createdAt,
+            updatedAt: s.updatedAt,
+          },
+        });
+      }
+      return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+
+    async getGrantForSosAndTrusted(sosId, trustedUid, { now = new Date() } = {}) {
+      const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+      const matches = [...trustGrantsMap.values()]
+        .filter((g) => g.sosId === sosId && g.trustedUid === trustedUid)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      if (!matches.length) return null;
+      const g = matches[0];
+      if (g.status === 'active' && new Date(g.expiresAt).getTime() <= nowMs) {
+        g.status = 'expired';
+      }
+      const c = trustContactsMap.get(g.contactId);
+      const s = sosEventsMap.get(g.sosId);
+      if (!s) return null;
+      const owner = usersMap.get(g.ownerUid) ?? {};
+      return {
+        grant: {
+          ...structuredClone(g),
+          contactStatus: c?.status ?? 'revoked',
+          contactName: c?.contactName ?? null,
+          relationshipLabel: c?.relationshipLabel ?? null,
+          ownerName: owner.displayName ?? s.senderName ?? 'Người thân',
+        },
+        sosEvent: {
+          sosId: s.sosId,
+          familyId: s.familyId,
+          senderUid: s.senderUid,
+          senderName: owner.displayName ?? s.senderName ?? 'Người thân',
+          status: s.status,
+          triggerSource: s.triggerSource ?? 'manual',
+          encryptedEvent: s.encryptedEvent,
+          encryptedLocation: s.encryptedLocation,
+          encryptedAudio: s.encryptedAudio ?? null,
+          audioDurationSec: s.audioDurationSec ?? null,
+          audioMimeType: s.audioMimeType ?? null,
+          createdAt: s.createdAt,
+          updatedAt: s.updatedAt,
+        },
+      };
+    },
+  };
+
+  const VALID_LOCATION_ACCESS_TYPES = new Set([
+    'map_view',
+    'sos_view',
+    'journey_view',
+    'safe_zone_check',
+  ]);
+
+  const locationAccessLogs = {
+    async recordAccess({
+      familyId = null,
+      viewerUid,
+      subjectUid,
+      accessType = 'map_view',
+      dedupeWindowSeconds = 60,
+      now = new Date(),
+    } = {}) {
+      if (!viewerUid || !subjectUid || viewerUid === subjectUid) return null;
+      if (!VALID_LOCATION_ACCESS_TYPES.has(accessType)) return null;
+
+      const lockKey = `${viewerUid}:${subjectUid}:${accessType}`;
+      return withLocationAccessLock(lockKey, async () => {
+        const resolvedFamilyId =
+          familyId ?? (await families.resolveSharedFamilyId(viewerUid, subjectUid));
+        if (!resolvedFamilyId) return null;
+
+        const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+        const windowMs = Math.max(0, Number(dedupeWindowSeconds) || 0) * 1000;
+        const findRecent = () => {
+          if (windowMs <= 0) return null;
+          const cutoffMs = nowMs - windowMs;
+          return locationAccessLogsList.find(
+            (l) =>
+              l.viewerUid === viewerUid &&
+              l.subjectUid === subjectUid &&
+              l.accessType === accessType &&
+              new Date(l.createdAt).getTime() >= cutoffMs,
+          );
+        };
+
+        const recentBefore = findRecent();
+        if (recentBefore) return structuredClone(recentBefore);
+
+        const viewerUser = usersMap.get(viewerUid) ?? {};
+        const viewerMember = await families.getMember(resolvedFamilyId, viewerUid);
+
+        const recentAfter = findRecent();
+        if (recentAfter) return structuredClone(recentAfter);
+
+        const record = {
+          logId: `lalog_${crypto.randomUUID()}`,
+          familyId: resolvedFamilyId,
+          viewerUid,
+          subjectUid,
+          viewerName: viewerUser.displayName ?? 'Người thân',
+          viewerRelation: viewerMember?.relation ?? null,
+          viewerRole: viewerMember?.role ?? null,
+          viewerPhotoUrl: viewerUser.photoUrl ?? null,
+          accessType,
+          createdAt: new Date(nowMs).toISOString(),
+        };
+        locationAccessLogsList.unshift(record);
+        return structuredClone(record);
+      });
+    },
+
+    async listForSubject(subjectUid, { limit = 50 } = {}) {
+      const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+      return locationAccessLogsList
+        .filter((l) => l.subjectUid === subjectUid)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, safeLimit)
+        .map((l) => structuredClone(l));
+    },
+  };
+
   return {
     users,
     families,
@@ -1186,5 +1737,7 @@ export function createMemoryRepositories() {
     remoteCommands,
     deadManSwitches,
     evidenceLedger,
+    trustCircle,
+    locationAccessLogs,
   };
 }

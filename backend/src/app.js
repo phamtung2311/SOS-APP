@@ -24,6 +24,10 @@ import { createPublicJourneysRouter } from './routes/publicJourneys.js';
 import { createDeadManSwitchesRouter } from './routes/deadManSwitches.js';
 import { createAvatarsRouter } from './routes/avatars.js';
 import { createFamiliesRouter } from './routes/families.js';
+import { createProtectionHealthRouter } from './routes/protectionHealth.js';
+import { createDisasterModeRouter } from './routes/disasterMode.js';
+import { createTrustCircleRouter } from './routes/trustCircle.js';
+import { createSosDrillsRouter } from './routes/sosDrills.js';
 import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
 import { createFamilyWatchdogService } from './services/familyWatchdogService.js';
 import { createFcmService } from './services/fcmService.js';
@@ -101,6 +105,9 @@ export function createApp({
 
   const api = express.Router();
   api.use(activeAuth);
+  api.use(createProtectionHealthRouter({ repos: activeRepos, realtime, fcmService }));
+  api.use(createDisasterModeRouter({ repos: activeRepos, realtime, fcmService }));
+  api.use(createSosDrillsRouter({ repos: activeRepos, realtime, fcmService }));
   api.use(
     '/users',
     createUsersRouter({
@@ -148,6 +155,14 @@ export function createApp({
     createDeadManSwitchesRouter({
       repos: activeRepos,
       watchdog: activeWatchdog,
+    }),
+  );
+  api.use(
+    '/trust-circle',
+    createTrustCircleRouter({
+      repos: activeRepos,
+      realtime,
+      fcmService,
     }),
   );
   api.use(

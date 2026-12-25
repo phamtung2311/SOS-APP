@@ -46,7 +46,7 @@ const deadManWatchdog = createDeadManWatchdogService({
   realtime,
   telemetry: telemetryService,
 });
-deadManWatchdog.startWatchdog({ intervalMs: 15000 });
+deadManWatchdog.startWatchdog({ intervalMs: 15000, runImmediately: true });
 const familyWatchdog = createFamilyWatchdogService({ repos, realtime });
 familyWatchdog.startWatchdog({ intervalMs: 30000 });
 const app = createApp({ repos, realtime, telemetryService, deadManWatchdog, familyWatchdog });

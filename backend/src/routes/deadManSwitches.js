@@ -42,8 +42,32 @@ function findForbiddenDmsKey(value, visited = new Set()) {
   return null;
 }
 
+const ZERO_KNOWLEDGE_CIPHERTEXT_FIELDS = ['encryptedLocation', 'encryptedNote', 'encryptedEvent'];
+
+function findCiphertextFieldViolation(body) {
+  if (!body || typeof body !== 'object') return null;
+  for (const field of ZERO_KNOWLEDGE_CIPHERTEXT_FIELDS) {
+    const val = body[field];
+    if (val === undefined || val === null) continue;
+    if (typeof val !== 'string') {
+      return `${field} (non-string ciphertext)`;
+    }
+    const trimmed = val.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const hit = findForbiddenDmsKey(parsed);
+        if (hit) return hit;
+      } catch {
+        // Non-JSON ciphertext string
+      }
+    }
+  }
+  return null;
+}
+
 function rejectPlaintextGuard(req, _res, next) {
-  const forbiddenKey = findForbiddenDmsKey(req.body);
+  const forbiddenKey = findForbiddenDmsKey(req.body) ?? findCiphertextFieldViolation(req.body);
   if (forbiddenKey) {
     return next(
       httpError(
@@ -63,7 +87,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
   router.get('/active', async (req, res, next) => {
     try {
       const timer = await repos.deadManSwitches.getActiveByUserId(req.uid);
-      res.json({ timer: timer ?? null });
+      res.json({ timer: timer ?? null, serverNow: new Date().toISOString() });
     } catch (err) {
       next(err);
     }
@@ -91,6 +115,10 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
         body.recipientKeys && typeof body.recipientKeys === 'object' && !Array.isArray(body.recipientKeys)
           ? body.recipientKeys
           : {};
+      const trustCircleKeys =
+        body.trustCircleKeys && typeof body.trustCircleKeys === 'object' && !Array.isArray(body.trustCircleKeys)
+          ? body.trustCircleKeys
+          : {};
 
       const familyId = await repos.families.resolveFamilyId(
         req.uid, body.familyId ? String(body.familyId).trim() : null,
@@ -100,8 +128,24 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
           'Create or join a family before arming a dead man switch'));
       }
       const expiresAt = new Date(Date.now() + durationSec * 1000).toISOString();
+      const rawNote = body.encryptedNote !== undefined ? body.encryptedNote : body.encryptedEvent;
+      const rawId =
+        typeof body.id === 'string'
+          ? body.id.trim()
+          : body.id != null
+            ? String(body.id).trim()
+            : '';
+      const timerId = rawId || `dms_${crypto.randomUUID()}`;
+      if (rawId) {
+        const existing = await repos.deadManSwitches.getById(timerId);
+        if (existing) {
+          return next(
+            httpError(409, 'DMS_ID_CONFLICT', 'Dead man switch id already exists'),
+          );
+        }
+      }
       const timer = await repos.deadManSwitches.create({
-        id: String(body.id ?? `dms_${crypto.randomUUID()}`).trim(),
+        id: timerId,
         familyId,
         userId: req.uid,
         durationSec,
@@ -112,14 +156,20 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
             ? body.encryptedLocation.trim()
             : null,
         encryptedNote:
-          typeof body.encryptedNote === 'string' && body.encryptedNote.trim()
-            ? body.encryptedNote.trim()
+          typeof rawNote === 'string' && rawNote.trim()
+            ? rawNote.trim()
             : null,
         recipientKeys,
+        trustCircleKeys,
       });
 
-      res.status(201).json({ timer });
+      res.status(201).json({ timer, serverNow: new Date().toISOString() });
     } catch (err) {
+      if (err?.code === 'DMS_ID_CONFLICT' || err?.code === '23505') {
+        return next(
+          httpError(409, 'DMS_ID_CONFLICT', 'Dead man switch id already exists'),
+        );
+      }
       next(err);
     }
   });
@@ -127,22 +177,27 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
   router.patch('/:id/heartbeat', async (req, res, next) => {
     try {
       const body = req.body ?? {};
+      const rawNote = body.encryptedNote !== undefined ? body.encryptedNote : body.encryptedEvent;
       const result = await repos.deadManSwitches.updateHeartbeat(req.params.id, req.uid, {
         encryptedLocation:
           body.encryptedLocation !== undefined
-            ? typeof body.encryptedLocation === 'string'
+            ? typeof body.encryptedLocation === 'string' && body.encryptedLocation.trim()
               ? body.encryptedLocation.trim()
               : null
             : undefined,
         encryptedNote:
-          body.encryptedNote !== undefined
-            ? typeof body.encryptedNote === 'string'
-              ? body.encryptedNote.trim()
+          rawNote !== undefined
+            ? typeof rawNote === 'string' && rawNote.trim()
+              ? rawNote.trim()
               : null
             : undefined,
         recipientKeys:
           body.recipientKeys && typeof body.recipientKeys === 'object' && !Array.isArray(body.recipientKeys)
             ? body.recipientKeys
+            : undefined,
+        trustCircleKeys:
+          body.trustCircleKeys && typeof body.trustCircleKeys === 'object' && !Array.isArray(body.trustCircleKeys)
+            ? body.trustCircleKeys
             : undefined,
       });
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Dead man switch timer not found'));
@@ -170,7 +225,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Dead man switch timer not found'));
       if (result.forbidden) return next(httpError(403, 'FORBIDDEN', 'Only timer owner can extend timer'));
       if (result.notArmed) return next(httpError(409, 'TIMER_NOT_ARMED', 'Timer is no longer armed'));
-      res.json({ timer: result });
+      res.json({ timer: result, serverNow: new Date().toISOString() });
     } catch (err) {
       next(err);
     }
@@ -182,7 +237,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Dead man switch timer not found'));
       if (result.forbidden) return next(httpError(403, 'FORBIDDEN', 'Only timer owner can check in'));
       if (result.notArmed) return next(httpError(409, 'TIMER_NOT_ARMED', 'Timer is no longer armed'));
-      res.json({ ok: true, timer: result });
+      res.json({ ok: true, timer: result, serverNow: new Date().toISOString() });
     } catch (err) {
       next(err);
     }
@@ -223,6 +278,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
           overrideEncryptedNote: body.encryptedNote,
           overrideEncryptedEvent: body.encryptedEvent,
           overrideRecipientKeys: body.recipientKeys,
+          overrideTrustCircleKeys: body.trustCircleKeys,
           ipAddress: req.ip ?? null,
         });
       }
