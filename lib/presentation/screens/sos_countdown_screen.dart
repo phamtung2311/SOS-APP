@@ -180,7 +180,8 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
                   ),
                 ),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppColors.nightBlue,
                   side: const BorderSide(
                     color: AppColors.lanternGold,
                     width: 1.6,

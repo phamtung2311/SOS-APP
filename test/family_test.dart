@@ -369,7 +369,7 @@ void main() {
       expect(find.byKey(const Key('create_family_btn')), findsOneWidget);
       expect(find.byKey(const Key('join_family_code_field')), findsNothing);
 
-      await tester.tap(find.text('Nhập mã mời 6 số'));
+      await tester.tap(find.text('Nhập mã mời'));
       await tester.pumpAndSettle();
       expect(find.text('Tham gia bằng mã mời'), findsOneWidget);
       expect(find.byKey(const Key('join_family_code_field')), findsOneWidget);
@@ -468,6 +468,11 @@ void main() {
         api: parentApi,
       );
       expect(find.byKey(const Key('task_confirm_task1')), findsOneWidget);
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const Key('task_confirm_task1'))),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('task_confirm_task1')));
       await tester.pumpAndSettle();
       expect(find.text('Đã xác nhận'), findsOneWidget);

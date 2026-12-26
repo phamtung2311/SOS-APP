@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sos_safe_family/presentation/widgets/emergency_panel.dart';
 
 import 'package:sos_safe_family/core/backend_config.dart';
 
@@ -421,6 +422,22 @@ class _MessengerNotificationOverlayState
           ),
         ),
         // Banner khẩn cấp SOS toàn cục — luôn nổi trên mọi màn hình (kể cả khi đang mở phòng chat).
+        if (!appState.isSosActive && appState.pendingEmergency != null)
+          Positioned(
+            top: 0, left: 0, right: 0,
+            child: FamilyEmergencyPanel(
+              alert: appState.pendingEmergency!,
+              onDetails: () {
+                final alert = appState.pendingEmergency;
+                final nav = navigatorKey.currentState;
+                if (alert == null || nav == null) return;
+                appState.hideEmergencyNotice(alert.id);
+                nav.push(MaterialPageRoute<void>(
+                  builder: (_) => const FamilyAlertsScreen(),
+                ));
+              },
+            ),
+          ),
         if (appState.isSosActive)
           Positioned(
             top: 0,
@@ -1460,11 +1477,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
   }
 }
 
-/// Banner khẩn cấp thiết kế theo phong cách Apple Dynamic Island / Floating Notification Pill.
-///
-/// Nổi trên đỉnh ứng dụng với kính mờ mỏng (frosted glass), bo tròn 22dp, đổ bóng mềm
-/// và phân tầng thị giác tương phản cao. Bảo toàn 100% các chuỗi text định danh, sự kiện
-/// và widget type `SosEmergencyBanner` / `_SosEmergencyBanner`.
+/// Global alert for a detailed SOS event.
 class SosEmergencyBanner extends StatelessWidget {
   const SosEmergencyBanner({super.key, required this.appState, this.onOpenMap});
 
@@ -1482,47 +1495,12 @@ class SosEmergencyBanner extends StatelessWidget {
     }
 
     final bool isSender = appState.isMySos;
-    final Color baseColor = isSender
-        ? const Color(0xFFB71C1C).withValues(alpha: 0.94)
-        : const Color(0xFFC62828).withValues(alpha: 0.94);
-    final Color glowColor = isSender
-        ? const Color(0xFFB71C1C)
-        : const Color(0xFFC62828);
-
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-        child: Container(
-          decoration: BoxDecoration(
-            color: baseColor,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.22),
-              width: 1.0,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.18),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
-              ),
-              BoxShadow(
-                color: glowColor.withValues(alpha: 0.35),
-                blurRadius: 12,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: isSender
-                ? _buildSenderPill(context, active)
-                : _buildReceiverPill(context, active),
-          ),
-        ),
-      ),
+    return EmergencyPanel(
+      key: ValueKey(active.sosId),
+      heading: isSender ? 'TRẠNG THÁI KHẨN CẤP ĐANG BẬT' : 'SOS KHẨN CẤP',
+      child: isSender
+          ? _buildSenderPill(context, active)
+          : _buildReceiverPill(context, active),
     );
   }
 
@@ -1533,46 +1511,14 @@ class SosEmergencyBanner extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.white,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'TRẠNG THÁI KHẨN CẤP ĐANG BẬT',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12.5,
-                    letterSpacing: 0.5,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
           Padding(
-            padding: const EdgeInsets.only(left: 40),
+            padding: const EdgeInsets.symmetric(vertical: 4),
             child: appState.isSosDelivered
                 ? Text(
-                    'Đã mã hóa E2EE • Đã gửi tới gia đình lúc ${_formatTime(active.timestamp)}',
+                    'Máy chủ đã nhận SOS • Phát lúc ${_formatTime(active.timestamp)}',
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.82),
-                      fontSize: 11,
+                      fontSize: 14,
                       fontWeight: FontWeight.normal,
                     ),
                   )
@@ -1590,7 +1536,7 @@ class SosEmergencyBanner extends StatelessWidget {
                           'Chưa gửi được tới máy chủ (Đang lưu cục bộ)',
                           style: TextStyle(
                             color: Color(0xFFFFCDD2),
-                            fontSize: 11,
+                            fontSize: 14,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -1598,17 +1544,17 @@ class SosEmergencyBanner extends StatelessWidget {
                     ],
                   )
                 : Text(
-                    'Đã mã hóa E2EE • Đang gửi tới gia đình…',
+                    'Đang gửi SOS tới máy chủ…',
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.82),
-                      fontSize: 11,
+                      fontSize: 14,
                       fontWeight: FontWeight.normal,
                     ),
                   ),
           ),
           if (appState.isRecordingSosAudio || active.hasAudio)
             Padding(
-              padding: const EdgeInsets.only(left: 40, top: 3),
+              padding: const EdgeInsets.only(top: 3),
               child: Row(
                 children: [
                   Icon(
@@ -1624,7 +1570,7 @@ class SosEmergencyBanner extends StatelessWidget {
                           : 'Đã đính kèm bản ghi âm ${active.audioDurationSec ?? 15}s (E2EE)',
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.92),
-                        fontSize: 11,
+                        fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1693,7 +1639,7 @@ class SosEmergencyBanner extends StatelessWidget {
                 'TÔI ĐÃ AN TOÀN',
                 style: TextStyle(
                   fontWeight: FontWeight.w800,
-                  fontSize: 11,
+                  fontSize: 14,
                   letterSpacing: 0.5,
                 ),
               ),
@@ -1807,7 +1753,9 @@ class SosEmergencyBanner extends StatelessWidget {
   }
 
   Widget _buildReceiverPill(BuildContext context, SosEvent active) {
-    final coordsShort =
+    final hasLocation = (active.lat != 0 || active.lng != 0) &&
+        active.lat.abs() <= 90 && active.lng.abs() <= 180;
+    final coordsShort = !hasLocation ? 'Chưa có vị trí' :
         '${active.lat.toStringAsFixed(4)}, ${active.lng.toStringAsFixed(4)}';
     final batteryPart =
         ' • Pin: ${active.batteryLevel != null ? "${active.batteryLevel}%" : "—"}';
@@ -1845,15 +1793,15 @@ class SosEmergencyBanner extends StatelessWidget {
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w900,
-                        fontSize: 13.5,
+                        fontSize: 18,
                         letterSpacing: 0.3,
                       ),
                       overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
+                      maxLines: 2,
                     ),
                     const SizedBox(height: 2),
                     GestureDetector(
-                      onTap: () => _openShareCoordinates(context, active),
+                      onTap: hasLocation ? () => _openShareCoordinates(context, active) : null,
                       child: Row(
                         children: [
                           Icon(
@@ -1867,11 +1815,11 @@ class SosEmergencyBanner extends StatelessWidget {
                               '$coordsShort$batteryPart • ${_formatTime(active.timestamp)}',
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 11.5,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w500,
                               ),
                               overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
+                              maxLines: 2,
                             ),
                           ),
                         ],
@@ -1884,7 +1832,7 @@ class SosEmergencyBanner extends StatelessWidget {
           ),
           const SizedBox(height: 11),
 
-          // Hàng 1 (2 nút hành động chính nổi bật, rộng rãi, dễ bấm 1 tay)
+          if (hasLocation)
           Row(
             children: [
               Expanded(
@@ -1907,7 +1855,7 @@ class SosEmergencyBanner extends StatelessWidget {
                       horizontal: 10,
                       vertical: 9,
                     ),
-                    minimumSize: const Size(0, 38),
+                    minimumSize: const Size(0, 48),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
@@ -1937,7 +1885,7 @@ class SosEmergencyBanner extends StatelessWidget {
                       horizontal: 10,
                       vertical: 9,
                     ),
-                    minimumSize: const Size(0, 38),
+                    minimumSize: const Size(0, 48),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
@@ -1957,7 +1905,7 @@ class SosEmergencyBanner extends StatelessWidget {
                 'Đang tới hỗ trợ: ${appState.sosResponders.map((r) => r['responderName'] ?? 'Thành viên').join(', ')}',
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.92),
-                  fontSize: 11.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -1991,11 +1939,11 @@ class SosEmergencyBanner extends StatelessWidget {
                       : 'Tôi đang tới',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
-                    fontSize: 11.5,
+                    fontSize: 13,
                   ),
                 ),
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF22C55E),
+                  backgroundColor: const Color(0xFF08704F),
                   foregroundColor: Colors.white,
                   disabledBackgroundColor: Colors.white.withValues(alpha: 0.35),
                   disabledForegroundColor: Colors.white,
@@ -2003,7 +1951,7 @@ class SosEmergencyBanner extends StatelessWidget {
                     horizontal: 11,
                     vertical: 7,
                   ),
-                  minimumSize: const Size(0, 32),
+                  minimumSize: const Size(0, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -2011,12 +1959,12 @@ class SosEmergencyBanner extends StatelessWidget {
                   elevation: 0,
                 ),
               ),
-              FilledButton.icon(
+              if (hasLocation) FilledButton.icon(
                 onPressed: onOpenMap,
                 icon: const Icon(Icons.explore_rounded, size: 14),
                 label: const Text(
                   'Mở bản đồ',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5),
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                 ),
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.white.withValues(alpha: 0.2),
@@ -2025,7 +1973,7 @@ class SosEmergencyBanner extends StatelessWidget {
                     horizontal: 11,
                     vertical: 7,
                   ),
-                  minimumSize: const Size(0, 32),
+                  minimumSize: const Size(0, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -2054,7 +2002,7 @@ class SosEmergencyBanner extends StatelessWidget {
                         : 'Nghe ghi âm (${appState.incomingSosAudioDurationSec ?? 15}s)',
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
-                      fontSize: 11.5,
+                      fontSize: 13,
                     ),
                   ),
                   style: FilledButton.styleFrom(
@@ -2068,7 +2016,7 @@ class SosEmergencyBanner extends StatelessWidget {
                       horizontal: 11,
                       vertical: 7,
                     ),
-                    minimumSize: const Size(0, 32),
+                    minimumSize: const Size(0, 48),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -2087,11 +2035,13 @@ class SosEmergencyBanner extends StatelessWidget {
                   'Tôi đã hỗ trợ',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    fontSize: 11.5,
+                    fontSize: 13,
                     color: Colors.white,
                   ),
                 ),
                 style: OutlinedButton.styleFrom(
+                  backgroundColor: Colors.transparent,
+                  foregroundColor: Colors.white,
                   side: BorderSide(
                     color: Colors.white.withValues(alpha: 0.6),
                     width: 1.0,
@@ -2100,7 +2050,7 @@ class SosEmergencyBanner extends StatelessWidget {
                     horizontal: 11,
                     vertical: 7,
                   ),
-                  minimumSize: const Size(0, 32),
+                  minimumSize: const Size(0, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),

@@ -1196,6 +1196,7 @@ class AppState extends ChangeNotifier {
     _familyDrillSub = null;
     _families = const [];
     _familyAlerts = const [];
+    _pendingEmergencies.clear();
     _familyTasks = const [];
     _elderCheckinsToday = const [];
     _locationAccessLogs = const [];
@@ -2636,6 +2637,15 @@ class AppState extends ChangeNotifier {
   bool _isLoadingFamily = false;
   String? _familyError;
   FamilyAlert? _lastFamilyAlertBanner;
+  // Family alerts may arrive independently of the detailed SOS event.
+  final Map<String, FamilyAlert> _pendingEmergencies = {};
+  FamilyAlert? get pendingEmergency => _pendingEmergencies.values.lastOrNull;
+
+  void hideEmergencyNotice(String alertId) {
+    _pendingEmergencies.removeWhere((_, alert) => alert.id == alertId);
+    notifyListeners();
+  }
+
   String? _lastFamilyTaskNotice;
   StreamSubscription<Map<String, dynamic>>? _familyAlertSub;
   StreamSubscription<Map<String, dynamic>>? _familyTaskSub;
@@ -2999,6 +3009,7 @@ class AppState extends ChangeNotifier {
         if (!family.iAmParent) _outgoingFamilyInvitations = const [];
       } else {
         _familyAlerts = const [];
+        _pendingEmergencies.clear();
         _familyTasks = const [];
         _elderCheckinsToday = const [];
         _outgoingFamilyInvitations = const [];
@@ -3521,6 +3532,7 @@ class AppState extends ChangeNotifier {
       await api.leaveFamily(family.id);
       _families = _families.where((f) => f.id != family.id).toList();
       _familyAlerts = const [];
+      _pendingEmergencies.clear();
       _familyTasks = const [];
       notifyListeners();
       await refreshFamilyData();
@@ -3721,6 +3733,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  @visibleForTesting
+  void simulateFamilyAlert(Map<String, dynamic> data) => _handleFamilyAlertPayload(data);
+
   void _handleFamilyAlertPayload(Map<String, dynamic> data) {
     final raw = data['alert'] is Map ? data['alert'] : data;
     if (raw is! Map) return;
@@ -3745,7 +3760,22 @@ class AppState extends ChangeNotifier {
 
     final alreadyExists = _familyAlerts.any((a) => a.id == alert.id);
     _familyAlerts = [alert, ..._familyAlerts.where((a) => a.id != alert.id)];
-    _lastFamilyAlertBanner = alert;
+    final eventId = alert.metadata['sosId']?.toString() ?? '';
+    if (alert.isSosResolved && eventId.isNotEmpty) {
+      _pendingEmergencies.remove(eventId);
+      clearIncomingSos(eventId);
+    }
+    if (alert.isSos) {
+      final resolved = eventId.isNotEmpty && _familyAlerts.any(
+        (a) => a.isSosResolved && a.metadata['sosId'] == eventId,
+      );
+      if (!alreadyExists && !resolved && alert.childUid != _currentUserUid &&
+          eventId != _activeSos?.sosId) {
+        _pendingEmergencies[eventId.isEmpty ? alert.id : eventId] = alert;
+      }
+    } else {
+      _lastFamilyAlertBanner = alert;
+    }
     HapticFeedback.heavyImpact();
     addAuditLog('[CẢNH BÁO GIA ĐÌNH] ${alert.title}: ${alert.body}');
 
@@ -6896,6 +6926,7 @@ class AppState extends ChangeNotifier {
         }
       }
 
+      _pendingEmergencies.remove(event.sosId);
       _activeSos = event;
       _isMySos = false;
       unawaited(
@@ -7235,6 +7266,7 @@ class AppState extends ChangeNotifier {
 
   /// Tự động xóa cảnh báo SOS khi đối phương đã an toàn trên Firestore.
   void clearIncomingSos(String sosId) {
+    if (_pendingEmergencies.remove(sosId) != null) notifyListeners();
     if (_activeSos != null && _activeSos!.sosId == sosId && !_isMySos) {
       unawaited(_sosAudioService.stopPlayback());
       _isPlayingSosAudio = false;
