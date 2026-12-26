@@ -243,6 +243,7 @@ void main() {
           home: Scaffold(
             body: SosEmergencyBanner(
               appState: bobState,
+              isOnMapScreen: false,
               onOpenMap: () => mapOpened = true,
             ),
           ),
@@ -250,21 +251,39 @@ void main() {
       );
       await tester.pump();
 
-      // Kiểm tra banner người nhận hiển thị đúng
+      // Kiểm tra banner người nhận V3 hiển thị đúng: không viết hoa, không tọa độ GPS trên giao diện chính
       expect(find.byType(SosEmergencyBanner), findsOneWidget);
-      expect(find.textContaining('PHẠM VĂN TÙNG GỬI SOS'), findsOneWidget);
-      expect(find.textContaining('21.0285, 105.8542'), findsOneWidget);
-      expect(find.text('Mở bản đồ'), findsOneWidget);
-      expect(find.text('Tôi đã hỗ trợ'), findsOneWidget);
+      expect(find.text('Phạm Văn Tùng'), findsOneWidget);
+      expect(find.textContaining('21.0285'), findsNothing);
+      expect(find.text('Chỉ đường'), findsOneWidget);
+      expect(find.text('Gọi'), findsOneWidget);
+      expect(find.text('Tôi đang đến'), findsOneWidget);
 
-      // Nhấn "Mở bản đồ"
-      await tester.tap(find.text('Mở bản đồ'));
-      await tester.pump();
+      // Mở menu phụ (dấu ba chấm) -> nhấn "Xem vị trí trên bản đồ"
+      await tester.tap(find.byKey(const Key('sos_more_menu_button')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      expect(find.text('Xem vị trí trên bản đồ'), findsOneWidget);
+      await tester.tap(find.text('Xem vị trí trên bản đồ'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
       expect(mapOpened, isTrue);
 
-      // Nhấn "Tôi đã hỗ trợ" -> tắt banner người nhận
-      await tester.tap(find.text('Tôi đã hỗ trợ'));
-      await tester.pump();
+      // Mở lại menu phụ -> nhấn "Tôi đã hỗ trợ" -> xác nhận hộp thoại -> tắt banner người nhận
+      await tester.tap(find.byKey(const Key('sos_more_menu_button')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      await tester.tap(find.byKey(const Key('sos_menu_dismiss')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      await tester.tap(find.byKey(const Key('sos_dismiss_confirm_button')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+      }
       expect(bobState.isSosActive, isFalse);
 
       // --- BƯỚC 3: Máy A giải quyết SOS ("TÔI ĐÃ AN TOÀN") ---

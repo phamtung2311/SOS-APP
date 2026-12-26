@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
@@ -2574,6 +2575,117 @@ class AppState extends ChangeNotifier {
     (r) => r['responderUid']?.toString() == _currentUserUid,
   );
 
+  // Quản lý hàng đợi nhiều sự kiện SOS đến đồng thời từ các thành viên khác nhau,
+  // giữ tách biệt danh sách phản hồi, ghi âm và UID đã xác thực cho từng sosId.
+  final LinkedHashMap<String, _IncomingSosEntry> _incomingSosEntries =
+      LinkedHashMap<String, _IncomingSosEntry>();
+  final Set<String> _resolvedSosIds = <String>{};
+  final Set<String> _dismissedSosIds = <String>{};
+  String? _selectedIncomingSosId;
+  bool _isAckingSos = false;
+
+  /// UID đã được xác thực của người gửi SOS hiện tại (không suy đoán theo tên).
+  String? get activeSosSenderUid {
+    if (_isMySos) {
+      final mine = (_currentUserUid ?? _userProfile?.uid ?? '').trim();
+      return mine.isEmpty ? null : mine;
+    }
+    final active = _activeSos;
+    if (active == null) return null;
+    final fromEntry =
+        (_incomingSosEntries[active.sosId]?.senderUid ?? '').trim();
+    if (fromEntry.isNotEmpty) return fromEntry;
+    final fromEvent = (active.senderUid ?? '').trim();
+    return fromEvent.isEmpty ? null : fromEvent;
+  }
+
+  /// Tất cả sự kiện SOS đang hoạt động từ các thành viên khác.
+  List<SosEvent> get activeIncomingSosEvents => _incomingSosEntries.values
+      .map((entry) => entry.event)
+      .toList(growable: false);
+
+  /// Chỉ số sự kiện SOS đang hiển thị trong danh sách SOS đến (0-based).
+  int get activeIncomingSosIndex {
+    final active = _activeSos;
+    if (active == null || _incomingSosEntries.isEmpty) return 0;
+    var index = 0;
+    for (final key in _incomingSosEntries.keys) {
+      if (key == active.sosId) return index;
+      index++;
+    }
+    return 0;
+  }
+
+  void selectIncomingSos(String sosId) {
+    if (_isMySos || !_incomingSosEntries.containsKey(sosId)) return;
+    _selectedIncomingSosId = sosId;
+    _syncActiveIncomingSosFromQueue();
+    notifyListeners();
+  }
+
+  void cycleActiveIncomingSos() {
+    if (_isMySos || _incomingSosEntries.length < 2) return;
+    final keys = _incomingSosEntries.keys.toList(growable: false);
+    final currentIdx = _activeSos == null ? -1 : keys.indexOf(_activeSos!.sosId);
+    final nextIdx = (currentIdx + 1) % keys.length;
+    _selectedIncomingSosId = keys[nextIdx];
+    _syncActiveIncomingSosFromQueue();
+    notifyListeners();
+  }
+
+  /// Tra cứu thành viên CHỈ theo UID đã xác thực (tuyệt đối không khớp theo tên).
+  FamilyMemberItem? findVerifiedMemberByUid(String? uid) {
+    final cleanUid = (uid ?? '').trim();
+    if (cleanUid.isEmpty) return null;
+    for (final m in _familyMembers) {
+      if (m.id.trim() == cleanUid) return m;
+    }
+    final famMember = myFamily?.memberByUid(cleanUid);
+    if (famMember != null) {
+      return FamilyMemberItem(
+        id: famMember.uid,
+        name: famMember.displayName,
+        relation: famMember.relation ?? famMember.roleLabel,
+        avatarColor: const Color(0xFF5145CB),
+        email: famMember.email,
+        photoUrl: famMember.photoUrl ?? _userPhotoCache[cleanUid],
+      );
+    }
+    return null;
+  }
+
+  /// Tra cứu URL ảnh đại diện CHỈ theo UID đã xác thực.
+  String? findVerifiedPhotoUrlByUid(String? uid) {
+    final cleanUid = (uid ?? '').trim();
+    if (cleanUid.isEmpty) return null;
+    final verified = findVerifiedMemberByUid(cleanUid);
+    final fromMember = (verified?.photoUrl ?? '').trim();
+    if (fromMember.isNotEmpty) return fromMember;
+    final fromCache = (_userPhotoCache[cleanUid] ?? '').trim();
+    return fromCache.isNotEmpty ? fromCache : null;
+  }
+
+  void _syncActiveIncomingSosFromQueue() {
+    if (_isMySos) return;
+    if (_incomingSosEntries.isEmpty) {
+      _selectedIncomingSosId = null;
+      _activeSos = null;
+      _sosResponders = const [];
+      _incomingSosAudioBytes = null;
+      _incomingSosAudioDurationSec = null;
+      return;
+    }
+    final entry = (_selectedIncomingSosId != null &&
+            _incomingSosEntries.containsKey(_selectedIncomingSosId))
+        ? _incomingSosEntries[_selectedIncomingSosId]!
+        : _incomingSosEntries.values.last;
+    _selectedIncomingSosId = entry.event.sosId;
+    _activeSos = entry.event;
+    _sosResponders = List<Map<String, dynamic>>.from(entry.responders);
+    _incomingSosAudioBytes = entry.audioBytes;
+    _incomingSosAudioDurationSec = entry.audioDurationSec;
+  }
+
   /// Bật tạm ẩn vị trí [duration] (null = tắt). SOS vẫn hoạt động khi ẩn.
   /// Tài khoản con không được ẩn vị trí (backend trả 403).
   Future<bool> setGhostMode(Duration? duration) async {
@@ -2642,7 +2754,19 @@ class AppState extends ChangeNotifier {
   FamilyAlert? get pendingEmergency => _pendingEmergencies.values.lastOrNull;
 
   void hideEmergencyNotice(String alertId) {
-    _pendingEmergencies.removeWhere((_, alert) => alert.id == alertId);
+    final removedKeys = <String>[];
+    _pendingEmergencies.forEach((key, alert) {
+      if (alert.id == alertId) {
+        removedKeys.add(key);
+        final sosId = alert.metadata['sosId']?.toString().trim() ?? '';
+        if (sosId.isNotEmpty) {
+          _dismissedSosIds.add(sosId);
+        }
+      }
+    });
+    for (final key in removedKeys) {
+      _pendingEmergencies.remove(key);
+    }
     notifyListeners();
   }
 
@@ -2650,6 +2774,8 @@ class AppState extends ChangeNotifier {
   StreamSubscription<Map<String, dynamic>>? _familyAlertSub;
   StreamSubscription<Map<String, dynamic>>? _familyTaskSub;
   StreamSubscription<Map<String, dynamic>>? _familyDrillSub;
+  StreamSubscription<Map<String, dynamic>>? _sosAckSub;
+  StreamSubscription<Map<String, dynamic>>? _ghostSub;
 
   List<Family> get families => List.unmodifiable(_families);
 
@@ -3760,17 +3886,30 @@ class AppState extends ChangeNotifier {
 
     final alreadyExists = _familyAlerts.any((a) => a.id == alert.id);
     _familyAlerts = [alert, ..._familyAlerts.where((a) => a.id != alert.id)];
-    final eventId = alert.metadata['sosId']?.toString() ?? '';
+    final eventId = alert.metadata['sosId']?.toString().trim() ?? '';
     if (alert.isSosResolved && eventId.isNotEmpty) {
+      _resolvedSosIds.add(eventId);
       _pendingEmergencies.remove(eventId);
       clearIncomingSos(eventId);
     }
     if (alert.isSos) {
-      final resolved = eventId.isNotEmpty && _familyAlerts.any(
-        (a) => a.isSosResolved && a.metadata['sosId'] == eventId,
-      );
-      if (!alreadyExists && !resolved && alert.childUid != _currentUserUid &&
-          eventId != _activeSos?.sosId) {
+      final resolved = eventId.isNotEmpty &&
+          (_resolvedSosIds.contains(eventId) ||
+              _familyAlerts.any(
+                (a) =>
+                    a.isSosResolved &&
+                    a.metadata['sosId']?.toString().trim() == eventId,
+              ));
+      final alreadyDetailed = eventId.isNotEmpty &&
+          (_incomingSosEntries.containsKey(eventId) ||
+              eventId == _activeSos?.sosId);
+      final dismissedLocally =
+          eventId.isNotEmpty && _dismissedSosIds.contains(eventId);
+      if (!alreadyExists &&
+          !resolved &&
+          !alreadyDetailed &&
+          !dismissedLocally &&
+          alert.childUid != _currentUserUid) {
         _pendingEmergencies[eventId.isEmpty ? alert.id : eventId] = alert;
       }
     } else {
@@ -3900,35 +4039,58 @@ class AppState extends ChangeNotifier {
   Future<bool> ackActiveSos() async {
     final api = _tryGetApi();
     final active = _activeSos;
-    if (api == null || active == null || _isMySos) return false;
+    if (_isAckingSos || api == null || active == null || _isMySos) {
+      return false;
+    }
+    _isAckingSos = true;
     try {
       final resp = await api.ackSos(
         active.sosId,
         responderName: _userProfile?.displayName,
       );
       final raw = resp['responders'] as List<dynamic>? ?? const [];
-      _sosResponders = raw
+      final parsed = raw
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+      final entry = _incomingSosEntries[active.sosId];
+      if (entry != null) {
+        entry.responders = parsed;
+      }
+      if (_activeSos?.sosId == active.sosId) {
+        _sosResponders = parsed;
+      }
       notifyListeners();
       return true;
     } catch (e) {
       debugPrint('[AppState] ackActiveSos failed: $e');
       return false;
+    } finally {
+      _isAckingSos = false;
     }
   }
 
+  @visibleForTesting
+  void simulateSosAck(Map<String, dynamic> data) => _handleSosAckPayload(data);
+
   void _handleSosAckPayload(Map<String, dynamic> data) {
-    if (_activeSos == null || data['sosId']?.toString() != _activeSos!.sosId) {
-      return;
-    }
+    final sosId = (data['sosId']?.toString() ?? '').trim();
+    if (sosId.isEmpty) return;
     final raw = data['responders'] as List<dynamic>? ?? const [];
-    _sosResponders = raw
+    final parsed = raw
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
-    notifyListeners();
+    final entry = _incomingSosEntries[sosId];
+    if (entry != null) {
+      entry.responders = parsed;
+    }
+    if (_activeSos != null && _activeSos!.sosId == sosId) {
+      _sosResponders = parsed;
+      notifyListeners();
+    } else if (entry != null) {
+      notifyListeners();
+    }
   }
 
   void _handleGhostPayload(Map<String, dynamic> data) {
@@ -6890,6 +7052,8 @@ class AppState extends ChangeNotifier {
     required String encryptedEventBase64,
     required String encryptedLocationBase64,
     required Uint8List key,
+    String? senderUid,
+    List<Map<String, dynamic>>? responders,
     String? encryptedAudioBase64,
     int? audioDurationSec,
     String? audioMimeType,
@@ -6908,17 +7072,32 @@ class AppState extends ChangeNotifier {
         sharedKey: SecretKey(key),
       );
 
+      // Không cho phép sự kiện đã kết thúc hoặc đã bị người nhận ẩn xuất hiện lại
+      // do gói tin realtime cũ đến muộn.
+      if (event.isResolved ||
+          _resolvedSosIds.contains(event.sosId) ||
+          _dismissedSosIds.contains(event.sosId)) {
+        return null;
+      }
+
+      final cleanSenderUid = (senderUid ?? event.senderUid ?? '').trim();
+      if (cleanSenderUid.isNotEmpty) {
+        event = event.copyWith(senderUid: cleanSenderUid);
+      }
+
+      Uint8List? decryptedAudioBytes;
+      int? decryptedAudioDuration;
       if (encryptedAudioBase64 != null && encryptedAudioBase64.isNotEmpty) {
         try {
           final audioBytes = await _sosAudioService.decryptAudioBytes(
             encryptedBase64: encryptedAudioBase64,
             sessionKey: key,
           );
-          _incomingSosAudioBytes = audioBytes;
-          _incomingSosAudioDurationSec = audioDurationSec ?? 15;
+          decryptedAudioBytes = audioBytes;
+          decryptedAudioDuration = audioDurationSec ?? 15;
           event = event.copyWith(
             hasAudio: true,
-            audioDurationSec: _incomingSosAudioDurationSec,
+            audioDurationSec: decryptedAudioDuration,
             audioMimeType: audioMimeType ?? 'audio/mp4',
           );
         } catch (e) {
@@ -6927,8 +7106,24 @@ class AppState extends ChangeNotifier {
       }
 
       _pendingEmergencies.remove(event.sosId);
-      _activeSos = event;
+      final existingEntry = _incomingSosEntries[event.sosId];
+      final entry = _IncomingSosEntry(
+        event: event,
+        senderUid: cleanSenderUid.isNotEmpty
+            ? cleanSenderUid
+            : existingEntry?.senderUid,
+        responders: responders != null
+            ? List<Map<String, dynamic>>.from(responders)
+            : (existingEntry?.responders ?? const <Map<String, dynamic>>[]),
+        audioBytes: decryptedAudioBytes ?? existingEntry?.audioBytes,
+        audioDurationSec:
+            decryptedAudioDuration ?? existingEntry?.audioDurationSec,
+      );
+      _incomingSosEntries.remove(event.sosId);
+      _incomingSosEntries[event.sosId] = entry;
       _isMySos = false;
+      _selectedIncomingSosId = event.sosId;
+      _syncActiveIncomingSosFromQueue();
       unawaited(
         _encryptedLocalDb.saveSosEvent(
           ownerUid: _currentUserUid ?? 'local_guest',
@@ -7243,36 +7438,52 @@ class AppState extends ChangeNotifier {
     return _sosEvidenceService.fetchAndVerifySosEvidence(sosId);
   }
 
-  /// Người nhận xác nhận đã hỗ trợ sự kiện SOS (ẩn banner phía người nhận).
-  void dismissIncomingSos() {
-    if (_activeSos != null && !_isMySos) {
+  /// Người nhận xác nhận đã hỗ trợ sự kiện SOS (chỉ ẩn banner phía người nhận,
+  /// tuyệt đối không kết thúc trạng thái SOS của người gặp nạn).
+  void dismissIncomingSos({String? sosId}) {
+    final targetId = (sosId ?? _activeSos?.sosId ?? '').trim();
+    if (targetId.isEmpty || _isMySos) return;
+
+    final removedEntry = _incomingSosEntries.remove(targetId);
+    final pendingRemoved = _pendingEmergencies.remove(targetId);
+    final isCurrentActive = _activeSos != null && _activeSos!.sosId == targetId;
+    if (removedEntry == null && pendingRemoved == null && !isCurrentActive) {
+      return;
+    }
+
+    _dismissedSosIds.add(targetId);
+    final senderName =
+        removedEntry?.event.senderName ?? _activeSos?.senderName ?? 'Thành viên';
+    if (isCurrentActive) {
       unawaited(_sosAudioService.stopPlayback());
       _isPlayingSosAudio = false;
-      _incomingSosAudioBytes = null;
-      _incomingSosAudioDurationSec = null;
-      final senderName = _activeSos!.senderName;
-      final sosId = _activeSos!.sosId;
-      _activeSos = null;
-      unawaited(
-        NotificationService.instance.cancelNotification(sosId.hashCode),
-      );
-      final String hhmm = DateTime.now().toIso8601String().substring(11, 16);
-      addAuditLog(
-        '$hhmm - Bạn đã xác nhận hỗ trợ sự kiện SOS của "$senderName"',
-      );
-      notifyListeners();
+      _selectedIncomingSosId = null;
+      _syncActiveIncomingSosFromQueue();
     }
+    unawaited(
+      NotificationService.instance.cancelNotification(targetId.hashCode),
+    );
+    final String hhmm = DateTime.now().toIso8601String().substring(11, 16);
+    addAuditLog(
+      '$hhmm - Bạn đã xác nhận hỗ trợ sự kiện SOS của "$senderName"',
+    );
+    notifyListeners();
   }
 
-  /// Tự động xóa cảnh báo SOS khi đối phương đã an toàn trên Firestore.
+  /// Tự động xóa cảnh báo SOS khi đối phương đã xác nhận an toàn.
   void clearIncomingSos(String sosId) {
-    if (_pendingEmergencies.remove(sosId) != null) notifyListeners();
-    if (_activeSos != null && _activeSos!.sosId == sosId && !_isMySos) {
-      unawaited(_sosAudioService.stopPlayback());
-      _isPlayingSosAudio = false;
-      _incomingSosAudioBytes = null;
-      _incomingSosAudioDurationSec = null;
-      final resolvedEvent = _activeSos!.resolve();
+    final cleanId = sosId.trim();
+    if (cleanId.isEmpty) return;
+    _resolvedSosIds.add(cleanId);
+
+    var changed = _pendingEmergencies.remove(cleanId) != null;
+    final removedEntry = _incomingSosEntries.remove(cleanId);
+    final isCurrentActive =
+        _activeSos != null && _activeSos!.sosId == cleanId && !_isMySos;
+
+    if (removedEntry != null || isCurrentActive) {
+      final eventToResolve = removedEntry?.event ?? _activeSos!;
+      final resolvedEvent = eventToResolve.resolve();
       final senderName = resolvedEvent.senderName;
       unawaited(
         _encryptedLocalDb.saveSosEvent(
@@ -7280,12 +7491,21 @@ class AppState extends ChangeNotifier {
           event: resolvedEvent,
         ),
       );
-      _activeSos = null;
+      if (isCurrentActive) {
+        unawaited(_sosAudioService.stopPlayback());
+        _isPlayingSosAudio = false;
+        _selectedIncomingSosId = null;
+        _syncActiveIncomingSosFromQueue();
+      }
       unawaited(
-        NotificationService.instance.cancelNotification(sosId.hashCode),
+        NotificationService.instance.cancelNotification(cleanId.hashCode),
       );
       final String hhmm = DateTime.now().toIso8601String().substring(11, 16);
       addAuditLog('$hhmm - "$senderName" đã an toàn (Cảnh báo SOS kết thúc)');
+      changed = true;
+    }
+
+    if (changed) {
       notifyListeners();
     }
   }
@@ -7302,10 +7522,20 @@ class AppState extends ChangeNotifier {
     if (isMine) return;
 
     if (status.toLowerCase() == 'active') {
+      if (_resolvedSosIds.contains(sosId) || _dismissedSosIds.contains(sosId)) {
+        return;
+      }
+
       final encAudio = data['encryptedAudio'] as String?;
       final audioDuration = (data['audioDurationSec'] as num?)?.toInt();
       final audioMime = data['audioMimeType'] as String?;
       final senderEmail = data['senderEmail'] as String?;
+      final rawResponders = data['responders'] is List
+          ? (data['responders'] as List<dynamic>)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+          : null;
       final sessId =
           data['sessionKeyId'] as String? ??
           getCircleRoomId(peerEmail: senderEmail, peerUid: senderUid);
@@ -7314,13 +7544,15 @@ class AppState extends ChangeNotifier {
           ? Map<String, dynamic>.from(data['recipientKeys'] as Map)
           : null;
 
-      if (_activeSos == null || _activeSos!.sosId != sosId) {
+      final existingEntry = _incomingSosEntries[sosId];
+      if (existingEntry == null) {
         final encEvent = data['encryptedEvent'] as String? ?? '';
         final encLoc = data['encryptedLocation'] as String? ?? '';
 
         if (encEvent.isNotEmpty && encLoc.isNotEmpty) {
           try {
             final previousCachedPubKey = _userPublicKeyCache[senderUid];
+            SosEvent? received;
             try {
               final key = await resolveSosSessionKey(
                 targetUid: senderUid,
@@ -7328,10 +7560,12 @@ class AppState extends ChangeNotifier {
                 sessionKeyId: sessId,
                 recipientKeys: recipientKeysMap,
               );
-              await receiveIncomingSos(
+              received = await receiveIncomingSos(
                 encryptedEventBase64: encEvent,
                 encryptedLocationBase64: encLoc,
                 key: key,
+                senderUid: senderUid,
+                responders: rawResponders,
                 encryptedAudioBase64: encAudio,
                 audioDurationSec: audioDuration,
                 audioMimeType: audioMime,
@@ -7354,10 +7588,12 @@ class AppState extends ChangeNotifier {
                   debugPrint(
                     '[AppState] 🔄 Public Key của $senderUid đã thay đổi — thử giải mã lại gói SOS ($sosId)',
                   );
-                  await receiveIncomingSos(
+                  received = await receiveIncomingSos(
                     encryptedEventBase64: encEvent,
                     encryptedLocationBase64: encLoc,
                     key: freshKey,
+                    senderUid: senderUid,
+                    responders: rawResponders,
                     encryptedAudioBase64: encAudio,
                     audioDurationSec: audioDuration,
                     audioMimeType: audioMime,
@@ -7379,68 +7615,103 @@ class AppState extends ChangeNotifier {
                 notifyListeners();
               }
             }
+            if (received != null && rawResponders == null) {
+              unawaited(_syncRespondersForSos(received.sosId));
+            }
           } catch (e) {
             debugPrint('[AppState] Lỗi xử lý gói tin SOS đến ($sosId): $e');
           }
         }
-      } else if (encAudio != null &&
-          encAudio.isNotEmpty &&
-          !hasIncomingSosAudio) {
-        // Bản cập nhật `sos:updated` mang đoạn ghi âm 15s vừa gửi bổ sung sau SOS ban đầu.
-        try {
-          final previousCachedPubKey = _userPublicKeyCache[senderUid];
-          Uint8List audioBytes;
+      } else {
+        if (rawResponders != null) {
+          existingEntry.responders = rawResponders;
+          if (_activeSos?.sosId == sosId) {
+            _sosResponders = List<Map<String, dynamic>>.from(rawResponders);
+            notifyListeners();
+          }
+        }
+        if (encAudio != null &&
+            encAudio.isNotEmpty &&
+            (existingEntry.audioBytes == null ||
+                existingEntry.audioBytes!.isEmpty)) {
+          // Bản cập nhật `sos:updated` mang đoạn ghi âm 15s vừa gửi bổ sung sau SOS ban đầu.
           try {
-            final key = await resolveSosSessionKey(
-              targetUid: senderUid,
-              senderEmail: senderEmail,
-              sessionKeyId: sessId,
-              recipientKeys: recipientKeysMap,
+            final previousCachedPubKey = _userPublicKeyCache[senderUid];
+            Uint8List audioBytes;
+            try {
+              final key = await resolveSosSessionKey(
+                targetUid: senderUid,
+                senderEmail: senderEmail,
+                sessionKeyId: sessId,
+                recipientKeys: recipientKeysMap,
+              );
+              audioBytes = await _sosAudioService.decryptAudioBytes(
+                encryptedBase64: encAudio,
+                sessionKey: key,
+              );
+            } on SecretBoxAuthenticationError {
+              if (previousCachedPubKey == null) rethrow;
+              final freshKey = await resolveSosSessionKey(
+                targetUid: senderUid,
+                senderEmail: senderEmail,
+                sessionKeyId: sessId,
+                recipientKeys: recipientKeysMap,
+                forceRefreshPeerKey: true,
+              );
+              audioBytes = await _sosAudioService.decryptAudioBytes(
+                encryptedBase64: encAudio,
+                sessionKey: freshKey,
+              );
+            }
+            final targetEntry = _incomingSosEntries[sosId];
+            if (_isDisposed || targetEntry == null) {
+              return;
+            }
+            targetEntry.audioBytes = audioBytes;
+            targetEntry.audioDurationSec = audioDuration ?? 15;
+            targetEntry.event = targetEntry.event.copyWith(
+              hasAudio: true,
+              audioDurationSec: targetEntry.audioDurationSec,
+              audioMimeType: audioMime ?? 'audio/mp4',
             );
-            audioBytes = await _sosAudioService.decryptAudioBytes(
-              encryptedBase64: encAudio,
-              sessionKey: key,
+            _syncActiveIncomingSosFromQueue();
+            unawaited(
+              _encryptedLocalDb.saveSosEvent(
+                ownerUid: _currentUserUid ?? 'local_guest',
+                event: targetEntry.event,
+              ),
             );
-          } on SecretBoxAuthenticationError {
-            if (previousCachedPubKey == null) rethrow;
-            final freshKey = await resolveSosSessionKey(
-              targetUid: senderUid,
-              senderEmail: senderEmail,
-              sessionKeyId: sessId,
-              recipientKeys: recipientKeysMap,
-              forceRefreshPeerKey: true,
-            );
-            audioBytes = await _sosAudioService.decryptAudioBytes(
-              encryptedBase64: encAudio,
-              sessionKey: freshKey,
-            );
+            notifyListeners();
+          } catch (e) {
+            debugPrint('[AppState] Lỗi giải mã bản ghi âm SOS bổ sung: $e');
           }
-          if (_isDisposed || _activeSos == null || _activeSos!.sosId != sosId) {
-            return;
-          }
-          _incomingSosAudioBytes = audioBytes;
-          _incomingSosAudioDurationSec = audioDuration ?? 15;
-          final updatedSos = _activeSos!.copyWith(
-            hasAudio: true,
-            audioDurationSec: _incomingSosAudioDurationSec,
-            audioMimeType: audioMime ?? 'audio/mp4',
-          );
-          _activeSos = updatedSos;
-          unawaited(
-            _encryptedLocalDb.saveSosEvent(
-              ownerUid: _currentUserUid ?? 'local_guest',
-              event: updatedSos,
-            ),
-          );
-          notifyListeners();
-        } catch (e) {
-          debugPrint('[AppState] Lỗi giải mã bản ghi âm SOS bổ sung: $e');
         }
       }
     } else if (status.toLowerCase() == 'resolved' ||
         status.toLowerCase() == 'cancelled') {
       clearIncomingSos(sosId);
     }
+  }
+
+  Future<void> _syncRespondersForSos(String sosId) async {
+    final api = _tryGetApi();
+    if (api == null || _isDisposed || sosId.isEmpty) return;
+    try {
+      final resp = await api.get('/api/sos-events/$sosId');
+      final raw = resp['responders'] as List<dynamic>? ?? const <dynamic>[];
+      final parsed = raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final entry = _incomingSosEntries[sosId];
+      if (entry != null) {
+        entry.responders = parsed;
+      }
+      if (!_isDisposed && _activeSos?.sosId == sosId) {
+        _sosResponders = parsed;
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   /// Đồng bộ lại danh sách sự kiện SOS mới nhất từ server (`GET /api/sos-events`).
@@ -7454,6 +7725,9 @@ class AppState extends ChangeNotifier {
         if (item is Map) {
           await _handleSosEventPayload(Map<String, dynamic>.from(item));
         }
+      }
+      for (final sosId in _incomingSosEntries.keys.toList(growable: false)) {
+        unawaited(_syncRespondersForSos(sosId));
       }
     } catch (e) {
       debugPrint('[AppState] refreshSosEventsFromServer skipped: $e');
@@ -7474,6 +7748,8 @@ class AppState extends ChangeNotifier {
       _familyAlertSub?.cancel();
       _familyTaskSub?.cancel();
       _familyDrillSub?.cancel();
+      _sosAckSub?.cancel();
+      _ghostSub?.cancel();
       _familyAlertSub = realtime
           .events('family:alert')
           .listen(_handleFamilyAlertPayload);
@@ -7488,8 +7764,8 @@ class AppState extends ChangeNotifier {
           ),
         );
       });
-      realtime.events('sos:ack').listen(_handleSosAckPayload);
-      realtime.events('ghost:updated').listen(_handleGhostPayload);
+      _sosAckSub = realtime.events('sos:ack').listen(_handleSosAckPayload);
+      _ghostSub = realtime.events('ghost:updated').listen(_handleGhostPayload);
       _sosEventsSub = realtime
           .events('sos:updated')
           .listen(
@@ -8835,6 +9111,8 @@ class AppState extends ChangeNotifier {
     _familyAlertSub?.cancel();
     _familyTaskSub?.cancel();
     _familyDrillSub?.cancel();
+    _sosAckSub?.cancel();
+    _ghostSub?.cancel();
     _globalPositionSub?.cancel();
     for (final sub in _chatSubscriptions.values) {
       sub.cancel();
@@ -8872,4 +9150,20 @@ class AppScope extends InheritedNotifier<AppState> {
   static AppState? maybeOf(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<AppScope>()?.notifier;
   }
+}
+
+class _IncomingSosEntry {
+  _IncomingSosEntry({
+    required this.event,
+    this.senderUid,
+    this.responders = const [],
+    this.audioBytes,
+    this.audioDurationSec,
+  });
+
+  SosEvent event;
+  String? senderUid;
+  List<Map<String, dynamic>> responders;
+  Uint8List? audioBytes;
+  int? audioDurationSec;
 }

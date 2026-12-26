@@ -144,8 +144,10 @@ void main() {
       );
       await tester.pump();
 
-      // Xác minh UI hiển thị dấu gạch ngang (—) thay vì pin giả
-      expect(find.textContaining('Pin: —'), findsOneWidget);
+      // Xác minh UI KHÔNG hiển thị pin giả hay dấu gạch ngang khi batteryLevel == null
+      expect(find.textContaining('%'), findsNothing);
+      expect(find.textContaining('Pin:'), findsNothing);
+      expect(find.text('Phạm Văn Tùng'), findsOneWidget);
     });
   });
 }

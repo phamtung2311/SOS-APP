@@ -31,6 +31,7 @@ class SosEvent {
   const SosEvent({
     required this.sosId,
     required this.senderName,
+    this.senderUid,
     required this.lat,
     required this.lng,
     required this.isMocked,
@@ -48,6 +49,9 @@ class SosEvent {
 
   /// Tên người gửi (chủ thiết bị).
   final String senderName;
+
+  /// UID đã được xác thực của người gửi (không suy đoán theo tên hiển thị).
+  final String? senderUid;
 
   /// Vĩ độ lúc kích hoạt.
   final double lat;
@@ -82,6 +86,14 @@ class SosEvent {
   bool get isActive => status == SosStatus.active;
   bool get isResolved => status == SosStatus.resolved;
 
+  /// Tọa độ GPS hợp lệ (không phải 0,0 và nằm trong phạm vi vĩ độ/kinh độ).
+  bool get hasValidLocation =>
+      lat.isFinite &&
+      lng.isFinite &&
+      (lat != 0 || lng != 0) &&
+      lat.abs() <= 90 &&
+      lng.abs() <= 180;
+
   /// Đóng gói sự kiện thành payload JSON để mã hóa.
   ///
   /// Khóa: `sosId`, `senderName`, `lat`, `lng`, `isMocked`, `batteryLevel` (tùy chọn),
@@ -89,6 +101,8 @@ class SosEvent {
   Map<String, dynamic> toJson() => {
         'sosId': sosId,
         'senderName': senderName,
+        if (senderUid != null && senderUid!.trim().isNotEmpty)
+          'senderUid': senderUid,
         'lat': lat,
         'lng': lng,
         'isMocked': isMocked,
@@ -118,9 +132,11 @@ class SosEvent {
   }
 
   factory SosEvent.fromJson(Map<String, dynamic> json) {
+    final rawUid = (json['senderUid'] as String?)?.trim();
     return SosEvent(
       sosId: json['sosId'] as String? ?? '',
       senderName: json['senderName'] as String? ?? '',
+      senderUid: (rawUid != null && rawUid.isNotEmpty) ? rawUid : null,
       lat: (json['lat'] as num?)?.toDouble() ?? 0.0,
       lng: (json['lng'] as num?)?.toDouble() ?? 0.0,
       isMocked: json['isMocked'] as bool? ?? false,
@@ -150,6 +166,7 @@ class SosEvent {
   SosEvent copyWith({
     String? sosId,
     String? senderName,
+    String? senderUid,
     double? lat,
     double? lng,
     bool? isMocked,
@@ -164,6 +181,7 @@ class SosEvent {
     return SosEvent(
       sosId: sosId ?? this.sosId,
       senderName: senderName ?? this.senderName,
+      senderUid: senderUid ?? this.senderUid,
       lat: lat ?? this.lat,
       lng: lng ?? this.lng,
       isMocked: isMocked ?? this.isMocked,

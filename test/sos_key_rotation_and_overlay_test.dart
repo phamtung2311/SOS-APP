@@ -282,10 +282,14 @@ void main() {
         // Màn hình chat vẫn đang mở VÀ banner SOS đỏ vẫn hiển thị ngay trên đỉnh!
         expect(find.text('Phòng chat đang mở'), findsOneWidget);
         expect(find.byType(SosEmergencyBanner), findsOneWidget);
-        expect(find.text('Mở bản đồ'), findsOneWidget);
 
-        // Bấm "Mở bản đồ" -> tự thoát màn hình chat và chuyển sang tab Bản đồ (index 2).
-        await tester.tap(find.text('Mở bản đồ'));
+        // Mở menu hành động phụ -> bấm "Xem vị trí trên bản đồ" -> thoát phòng chat và chuyển tab Bản đồ (index 2).
+        await tester.tap(find.byKey(const Key('sos_more_menu_button')));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text('Xem vị trí trên bản đồ'), findsOneWidget);
+        await tester.tap(find.text('Xem vị trí trên bản đồ'));
         for (var i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }
@@ -346,11 +350,17 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
 
-        // Kiểm tra cả 2 nút mới hiển thị rõ ràng trên Banner SOS.
+        // Kiểm tra giao diện chính V3 chỉ có Chỉ đường & Gọi (Chia sẻ tọa độ nằm trong menu phụ).
         expect(find.text('Chỉ đường'), findsOneWidget);
-        expect(find.text('Chia sẻ tọa độ'), findsOneWidget);
+        expect(find.text('Gọi'), findsOneWidget);
+        expect(find.text('Chia sẻ tọa độ'), findsNothing);
 
-        // 1. Nhấn "Chia sẻ tọa độ" -> mở bảng chia sẻ tọa độ & copy tọa độ.
+        // 1. Mở menu phụ -> Nhấn "Chia sẻ tọa độ" -> mở bảng chia sẻ tọa độ & copy tọa độ.
+        await tester.tap(find.byKey(const Key('sos_more_menu_button')));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text('Chia sẻ tọa độ'), findsOneWidget);
         await tester.tap(find.text('Chia sẻ tọa độ'));
         for (var i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 100));
