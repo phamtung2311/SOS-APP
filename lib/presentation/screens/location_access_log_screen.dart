@@ -25,7 +25,7 @@ class _LocationAccessLogScreenState extends State<LocationAccessLogScreen> {
   Color _chipColor(String accessType) => switch (accessType) {
     'sos_view' => AppColors.danger,
     'journey_view' => const Color(0xFF7C3AED),
-    'safe_zone_check' => const Color(0xFF059669),
+    'safe_zone_check' => AppColors.safeGreen,
     _ => AppColors.accentBlue,
   };
 
@@ -35,8 +35,7 @@ class _LocationAccessLogScreenState extends State<LocationAccessLogScreen> {
     final logs = state.locationAccessLogs;
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text('Ai đã xem vị trí của tôi'),
         backgroundColor: Colors.white,
         foregroundColor: AppColors.textPrimary,
@@ -64,7 +63,7 @@ class _LocationAccessLogScreenState extends State<LocationAccessLogScreen> {
                 key: const Key('location_access_log_header'),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
+                  color: AppColors.accentBlueBg,
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: const Color(0xFFBFDBFE)),
                 ),

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 
-/// Nút khẩn cấp SOS trung tâm — "AURA SAFETY V2".
+/// Nút khẩn cấp SOS trung tâm — phong cách "NGỌN ĐÈN NHÀ".
 ///
-/// - Đường kính tổng 64dp (lõi 56dp gradient đỏ san hô `#EF4444 -> #B91C1C` + viền trắng 4dp tạo notch tự nhiên).
-/// - Hiệu ứng tỏa sáng đỏ bán trong suốt mềm mại.
-/// - Khi `isActive == true`, hiển thị vòng sóng radar nhịp thở mượt mà.
+/// - Tròn đỏ `#E5383B` (màu đỏ chỉ dùng riêng cho SOS và nguy hiểm).
+/// - To nhất trên màn hình (đường kính 72dp: lõi 64dp + viền 4dp), ghi rõ chữ "SOS".
+/// - Giữ nguyên cơ chế kích hoạt (chạm mở bảng Công cụ an toàn / đếm ngược, nhấn giữ mở thẳng đếm ngược 3-2-1).
 class RadarSosFab extends StatefulWidget {
   const RadarSosFab({
     super.key,
@@ -66,9 +66,9 @@ class _RadarSosFabState extends State<RadarSosFab>
   }
 
   Widget _buildCompactPill(BuildContext context) {
-    const double width = 76.0;
-    const double height = 36.0;
-    const double radius = 18.0;
+    const double width = 82.0;
+    const double height = 40.0;
+    const double radius = 20.0;
 
     return SizedBox(
       key: radarSosFabKey,
@@ -97,9 +97,9 @@ class _RadarSosFabState extends State<RadarSosFab>
               borderRadius: BorderRadius.circular(radius),
               boxShadow: const [
                 BoxShadow(
-                  color: Color(0x44EF4444),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
+                  color: Color(0x55E5383B),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
                 ),
               ],
             ),
@@ -107,11 +107,7 @@ class _RadarSosFabState extends State<RadarSosFab>
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.isActive) ...[
-                  const Icon(
-                    Icons.sos,
-                    color: Colors.white,
-                    size: 18,
-                  ),
+                  const Icon(Icons.sos, color: Colors.white, size: 20),
                 ] else ...[
                   Container(
                     width: 6,
@@ -126,9 +122,9 @@ class _RadarSosFabState extends State<RadarSosFab>
                     'SOS',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: 0.9,
+                      letterSpacing: 1.0,
                       height: 1.0,
                     ),
                   ),
@@ -147,126 +143,117 @@ class _RadarSosFabState extends State<RadarSosFab>
       return _buildCompactPill(context);
     }
 
-    final double coreSize = widget.hubMode && !widget.isActive ? 46.0 : 56.0;
-    final double borderWidth = widget.hubMode && !widget.isActive ? 3.0 : 4.0;
-    final double outerSize = coreSize + borderWidth * 2;
+    final palette = AppPalette.of(context);
+    const double coreSize = 64.0;
+    const double borderWidth = 4.0;
+    const double outerSize = coreSize + borderWidth * 2; // 72dp — to nhất
 
-    return SizedBox(
-      key: radarSosFabKey,
-      width: outerSize,
-      height: outerSize,
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.center,
-        children: [
-          if (widget.isActive)
-            AnimatedBuilder(
-              key: radarPulseKey,
-              animation: _pulseCtrl,
-              builder: (context, _) {
-                final t = _pulseCtrl.value;
-                final scale = 1.0 + t * 0.65;
-                final opacity = (1.0 - t) * 0.45;
-                return IgnorePointer(
-                  child: Transform.scale(
-                    scale: scale,
-                    child: Container(
-                      key: radarPulseRingKey,
-                      width: outerSize,
-                      height: outerSize,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: AppColors.danger.withValues(alpha: opacity),
+    return Semantics(
+      button: true,
+      label: widget.isActive
+          ? 'Đang phát tín hiệu SOS khẩn cấp'
+          : 'Nút SOS khẩn cấp. Chạm hoặc nhấn giữ để kích hoạt',
+      child: SizedBox(
+        key: radarSosFabKey,
+        width: outerSize,
+        height: outerSize,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            if (widget.isActive)
+              AnimatedBuilder(
+                key: radarPulseKey,
+                animation: _pulseCtrl,
+                builder: (context, _) {
+                  final t = _pulseCtrl.value;
+                  final scale = 1.0 + t * 0.6;
+                  final opacity = (1.0 - t) * 0.45;
+                  return IgnorePointer(
+                    child: Transform.scale(
+                      scale: scale,
+                      child: Container(
+                        key: radarPulseRingKey,
+                        width: outerSize,
+                        height: outerSize,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.danger.withValues(alpha: opacity),
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
-            ),
-          GestureDetector(
-            key: sosFabButtonKey,
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTapCancel: () => setState(() => _pressed = false),
-            onLongPressStart: widget.onLongPressStart,
-            onLongPressEnd: widget.onLongPressEnd,
-            onLongPressCancel: widget.onLongPressCancel,
-            onTap: widget.onTap,
-            child: AnimatedScale(
-              scale: _pressed ? 0.93 : 1.0,
-              duration: const Duration(milliseconds: 120),
-              curve: Curves.easeOutCubic,
-              child: Container(
-                width: outerSize,
-                height: outerSize,
-                padding: EdgeInsets.all(borderWidth),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white,
-                  boxShadow: widget.hubMode && !widget.isActive
-                      ? const [
-                          BoxShadow(
-                            color: Color(0x282563EB),
-                            blurRadius: 14,
-                            offset: Offset(0, 4),
-                          ),
-                        ]
-                      : AppColors.sosGlowShadow,
-                ),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOut,
-                  width: coreSize,
-                  height: coreSize,
+                  );
+                },
+              ),
+            GestureDetector(
+              key: sosFabButtonKey,
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) => setState(() => _pressed = true),
+              onTapUp: (_) => setState(() => _pressed = false),
+              onTapCancel: () => setState(() => _pressed = false),
+              onLongPressStart: widget.onLongPressStart,
+              onLongPressEnd: widget.onLongPressEnd,
+              onLongPressCancel: widget.onLongPressCancel,
+              onTap: widget.onTap,
+              child: AnimatedScale(
+                scale: _pressed ? 0.93 : 1.0,
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOutCubic,
+                child: Container(
+                  width: outerSize,
+                  height: outerSize,
+                  padding: const EdgeInsets.all(borderWidth),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: widget.isActive
-                        ? const LinearGradient(
-                            colors: [Color(0xFFDC2626), Color(0xFF991B1B)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          )
-                        : (widget.hubMode
-                              ? const LinearGradient(
-                                  colors: [
-                                    Color(0xFF2563EB),
-                                    Color(0xFF1D4ED8),
-                                  ],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                )
-                              : AppColors.sosGradient),
+                    color: palette.surface,
+                    boxShadow: AppColors.sosGlowShadow,
                   ),
-                  child: Center(
-                    child: widget.isActive
-                        ? const Icon(
-                            Icons.sos,
-                            color: Colors.white,
-                            size: 28,
-                          )
-                        : (widget.hubMode
-                              ? const Icon(
-                                  Icons.shield_rounded,
-                                  color: Colors.white,
-                                  size: 26,
-                                )
-                              : const Text(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOut,
+                    width: coreSize,
+                    height: coreSize,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: widget.isActive
+                          ? const LinearGradient(
+                              colors: [AppColors.danger, Color(0xFF991B1E)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            )
+                          : AppColors.sosGradient,
+                    ),
+                    child: Center(
+                      child: widget.isActive
+                          ? const Icon(
+                              Icons.sos,
+                              color: Colors.white,
+                              size: 32,
+                            )
+                          : const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 6),
+                                child: Text(
                                   'SOS',
+                                  textScaler: TextScaler.noScaling,
                                   style: TextStyle(
                                     color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.0,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 1.2,
                                     height: 1.0,
                                   ),
-                                )),
+                                ),
+                              ),
+                            ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

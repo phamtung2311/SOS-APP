@@ -1,4 +1,14 @@
+import { publicBreak } from '../services/locationBreak.js';
 import crypto from 'node:crypto';
+import {
+  AGE_GROUPS,
+  BIRTH_DATE_STATUSES,
+  canViewerAccessRoutineLocation,
+  evaluateGuardianBirthDateConfirmation,
+  evaluateGuardianshipEstablishment,
+  evaluateMemberGuardianPolicy,
+  evaluateOwnerLocationPrivacyChange,
+} from '../services/familyGuardianPolicy.js';
 import {
   circleRelationFor,
   computeDrillCadence,
@@ -12,7 +22,13 @@ import {
  * bản PostgreSQL Schema V2: thành viên active/removed, ghost chỉ phụ huynh,
  * việc nhà theo occurrence, cảnh báo chống trùng theo dedupeKey.
  */
-export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap, ensureUser }) {
+export function createMemoryFamiliesRepo({
+  usersMap,
+  locationsMap,
+  safeZonesMap,
+  ensureUser,
+  nowProvider = () => new Date(),
+}) {
   const familiesMap = new Map();
   const membersMap = new Map(); // `${familyId}:${uid}` -> member
   const inviteCodesMap = new Map();
@@ -31,11 +47,21 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     .filter((m) => m.familyId === familyId && m.status === 'active')
     .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt) || a.uid.localeCompare(b.uid));
 
-  const publicMember = (m) => {
+  const publicMember = (m, familyMembers = null) => {
     if (!m) return null;
     const u = usersMap.get(m.uid) ?? {};
     const loc = locationsMap.get(m.uid) ?? null;
+    const allPeers = familyMembers ?? rawMembers(m.familyId);
+    const guardianPolicy = evaluateMemberGuardianPolicy({
+      member: m,
+      user: u,
+      familyMembers: allPeers,
+      now: nowProvider(),
+    });
+    const agedOutChild =
+      m.role === 'child' && guardianPolicy.ageGroup === AGE_GROUPS.INDEPENDENT;
     return {
+      ...publicBreak(m.locationBreak, nowProvider()),
       uid: m.uid,
       displayName: u.displayName ?? 'Người dùng',
       email: u.email ?? '',
@@ -43,16 +69,19 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       role: m.role,
       dbRole: m.dbRole,
       relation: m.relation,
-      guardianUid: m.guardianUid ?? null,
-      guardianStatus: m.guardianStatus ?? 'none',
-      guardianLocked: Boolean(m.guardianLocked),
+      guardianUid: agedOutChild ? null : (m.guardianUid ?? null),
+      guardianStatus: agedOutChild ? 'none' : (m.guardianStatus ?? 'none'),
+      guardianLocked: guardianPolicy.effectiveGuardianLocked,
       canViewLocation: m.canViewLocation !== false,
+      emergencyOnlySharing: guardianPolicy.emergencyOnlySharing,
       alertEnabled: m.alertEnabled !== false,
       isGhost: isGhostUntilActive(m.ghostUntil),
       ghostUntil: isGhostUntilActive(m.ghostUntil) ? m.ghostUntil : null,
       joinedAt: m.joinedAt,
       signalThresholdMinutes: Number(loc?.signalTimeoutMinutes ?? 30),
       signalLostSince: loc?.signalLostSince ?? null,
+      ageGroup: guardianPolicy.ageGroup,
+      guardianPolicy,
     };
   };
 
@@ -71,7 +100,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       createdAt: family.createdAt,
       updatedAt: family.updatedAt,
       myRole: mine?.role ?? null,
-      members: members.map(publicMember),
+      members: members.map((m) => publicMember(m, members)),
     };
   };
 
@@ -85,6 +114,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     guardianStatus: 'none',
     guardianLocked: false,
     canViewLocation: true,
+    emergencyOnlySharing: false,
     alertEnabled: true,
     ghostUntil: null,
     status: 'active',
@@ -92,6 +122,16 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
   });
 
   const repo = {
+    async readLocationBreak(id, uid) {
+      return membersMap.get(key(id, uid))?.locationBreak ?? {};
+    },
+    async saveLocationBreak(id, uid, old, next) {
+      const member = membersMap.get(key(id, uid));
+      if (!member || JSON.stringify(member.locationBreak ?? {}) !== JSON.stringify(old)) return false;
+      member.locationBreak = next;
+      return true;
+    },
+
     async ensureSchema() { return true; },
 
     async createFamily({ id, name, createdBy, relation = null }) {
@@ -121,7 +161,8 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     },
 
     async listMembers(familyId) {
-      return rawMembers(familyId).map(publicMember);
+      const members = rawMembers(familyId);
+      return members.map((m) => publicMember(m, members));
     },
 
     async addMember({ familyId, uid, role, relation = null }) {
@@ -146,6 +187,11 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
             ? 'elder'
             : 'child';
         if (role === 'child' || role === 'elder') m.ghostUntil = null;
+        if (role === 'parent') {
+          m.guardianLocked = false;
+          m.guardianUid = null;
+          m.guardianStatus = 'none';
+        }
       }
       if (relation !== undefined) m.relation = relation || defaultRelationForRole(m.role);
       return publicMember(m);
@@ -154,7 +200,9 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     async removeMember(familyId, uid) {
       const m = membersMap.get(key(familyId, uid));
       if (!m || m.status !== 'active') return null;
-      if (m.guardianLocked) return { forbidden: true, reason: 'GUARDIAN_LOCKED', member: publicMember(m) };
+      const pub = publicMember(m);
+      if (pub.guardianLocked) return { forbidden: true, reason: 'GUARDIAN_LOCKED', member: pub };
+      m.guardianLocked = false;
       m.status = 'removed';
       m.ghostUntil = null;
       let familyDeleted = false;
@@ -171,7 +219,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
         }
         familyDeleted = true;
       }
-      return { member: publicMember(m), familyDeleted };
+      return { member: pub, familyDeleted };
     },
 
     async createInviteCode(invite) {
@@ -394,28 +442,59 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     async listCoMembers(uid) {
       const byUid = new Map();
       for (const membership of await repo.membershipsForUser(uid)) {
-        const members = rawMembers(membership.familyId).map(publicMember);
+        const rawList = rawMembers(membership.familyId);
+        const members = rawList.map((m) => publicMember(m, rawList));
         const me = members.find((m) => m.uid === uid);
         for (const other of members) {
           if (other.uid === uid || byUid.has(other.uid)) continue;
           const u = usersMap.get(other.uid) ?? {};
+          const {
+            birthDate: _dob,
+            birthDateStatus: _dobStatus,
+            birthDateConfirmedByUid: _dobConfBy,
+            birthDateConfirmedAt: _dobConfAt,
+            birthDateUpdatedAt: _dobUpdAt,
+            birthDateChangeCount: _dobCnt,
+            ...safeUser
+          } = u;
+          const otherIsIndependentChild =
+            other.role === 'child' && other.ageGroup === AGE_GROUPS.INDEPENDENT;
+          const meLockedByOther = Boolean(
+            me.guardianPolicy.effectiveGuardianLocked &&
+              me.guardianPolicy.guardianUid === other.uid,
+          );
+          const otherLockedByMe = Boolean(
+            other.guardianPolicy.effectiveGuardianLocked &&
+              other.guardianPolicy.guardianUid === uid,
+          );
           byUid.set(other.uid, {
-            ...u,
+            ...safeUser,
             familyId: membership.familyId,
             familyRole: other.role,
             relation: circleRelationFor(me, other),
-            isGuardian: (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
-              || other.guardianUid === uid,
+            isGuardian: !otherIsIndependentChild && (
+              (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
+              || other.guardianUid === uid
+            ),
             alertEnabled: me.alertEnabled,
             canViewLocation: other.canViewLocation,
-            isGuardedByMember: Boolean(me.guardianLocked && me.guardianUid === other.uid),
+            emergencyOnlySharing: other.emergencyOnlySharing,
+            isGuardedByMember: meLockedByOther,
             guardianStatus: me.guardianUid === other.uid ? me.guardianStatus : 'none',
             guardianRequestedBy: null,
-            peerCanShareWithMe: other.canViewLocation || Boolean(other.guardianLocked),
+            peerCanShareWithMe: canViewerAccessRoutineLocation({
+              viewerUid: uid,
+              subjectMember: other,
+              subjectPolicy: other.guardianPolicy,
+              isRoutineSharing: true,
+              isGhost: other.isGhost,
+            }),
             isGhost: other.isGhost,
             ghostUntil: other.ghostUntil,
             outgoingGuardianStatus: other.guardianUid === uid ? other.guardianStatus : 'none',
-            outgoingGuardianLocked: Boolean(other.guardianLocked && other.guardianUid === uid),
+            outgoingGuardianLocked: otherLockedByMe,
+            ageGroup: other.ageGroup,
+            guardianPolicy: other.guardianPolicy,
           });
         }
       }
@@ -425,23 +504,57 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     async getCoMemberSettings(viewerUid, targetUid) {
       const familyId = await repo.resolveSharedFamilyId(viewerUid, targetUid);
       if (!familyId) return null;
-      const viewer = publicMember(membersMap.get(key(familyId, viewerUid)));
-      const target = publicMember(membersMap.get(key(familyId, targetUid)));
+      const rawList = rawMembers(familyId);
+      const viewer = publicMember(membersMap.get(key(familyId, viewerUid)), rawList);
+      const target = publicMember(membersMap.get(key(familyId, targetUid)), rawList);
+      const targetIsIndependentChild =
+        target.role === 'child' && target.ageGroup === AGE_GROUPS.INDEPENDENT;
+      const viewerLockedByTarget = Boolean(
+        viewer.guardianPolicy.effectiveGuardianLocked &&
+          viewer.guardianPolicy.guardianUid === targetUid,
+      );
+      const targetLockedByViewer = Boolean(
+        target.guardianPolicy.effectiveGuardianLocked &&
+          target.guardianPolicy.guardianUid === viewerUid,
+      );
       return {
         userUid: viewerUid,
         memberUid: targetUid,
         familyId,
         relation: circleRelationFor(viewer, target),
-        isGuardian: (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
-          || target.guardianUid === viewerUid,
+        isGuardian: !targetIsIndependentChild && (
+          (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
+          || target.guardianUid === viewerUid
+        ),
         alertEnabled: viewer.alertEnabled,
         canViewLocation: target.canViewLocation,
-        guardianLocked: Boolean(viewer.guardianLocked && viewer.guardianUid === targetUid),
+        emergencyOnlySharing: target.emergencyOnlySharing,
+        guardianLocked: viewerLockedByTarget,
         guardianStatus: viewer.guardianUid === targetUid ? viewer.guardianStatus : 'none',
         guardianRequestedBy: null,
         outgoingGuardianStatus: target.guardianUid === viewerUid ? target.guardianStatus : 'none',
-        outgoingGuardianLocked: Boolean(target.guardianLocked && target.guardianUid === viewerUid),
+        outgoingGuardianLocked: targetLockedByViewer,
+        ageGroup: target.ageGroup,
+        guardianPolicy: target.guardianPolicy,
       };
+    },
+
+    async canViewerSeeRoutineLocation(viewerUid, ownerUid, { isSharing = true } = {}) {
+      if (!viewerUid || viewerUid === ownerUid) return true;
+      const ghost = await repo.getGhost(ownerUid);
+      if (ghost.isGhost) return false;
+      const familyId = await repo.resolveSharedFamilyId(viewerUid, ownerUid);
+      if (!familyId) return false;
+      const rawList = rawMembers(familyId);
+      const owner = publicMember(membersMap.get(key(familyId, ownerUid)), rawList);
+      if (!owner) return false;
+      return canViewerAccessRoutineLocation({
+        viewerUid,
+        subjectMember: owner,
+        subjectPolicy: owner.guardianPolicy,
+        isRoutineSharing: isSharing,
+        isGhost: owner.isGhost || ghost.isGhost,
+      });
     },
 
     async updateCoMemberSettings(viewerUid, targetUid, settings = {}) {
@@ -451,6 +564,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
       const target = membersMap.get(key(familyId, targetUid));
       if (settings.relation) target.relation = settings.relation;
       if (settings.alertEnabled !== undefined) viewer.alertEnabled = Boolean(settings.alertEnabled);
+      // Đổi quan hệ / cài đặt hiển thị không bao giờ tự gán guardian_uid hay mở khóa vị trí.
       if (settings.isGuardian === false) {
         if (target.guardianUid === viewerUid) {
           target.guardianUid = null;
@@ -461,43 +575,183 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
           if (zone.familyId === familyId && zone.guardianUid === viewerUid
             && zone.targetUid === targetUid) safeZonesMap.delete(zoneId);
         }
-      } else if (settings.isGuardian === true && !target.guardianUid) {
-        target.guardianUid = viewerUid;
       }
       return repo.getCoMemberSettings(viewerUid, targetUid);
     },
 
-    async updateMemberPrivacy(ownerUid, viewerUid, { canViewLocation }) {
+    async updateMemberPrivacy(ownerUid, viewerUid, { canViewLocation, emergencyOnlySharing } = {}) {
       const familyId = await repo.resolveSharedFamilyId(ownerUid, viewerUid);
       if (!familyId) return { notFound: true };
       const owner = membersMap.get(key(familyId, ownerUid));
-      if (owner.guardianLocked && owner.guardianUid === viewerUid && !canViewLocation) {
-        return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
+      if (!owner) return { notFound: true };
+      const rawList = rawMembers(familyId);
+      const ownerUser = usersMap.get(ownerUid) ?? null;
+
+      const decision = evaluateOwnerLocationPrivacyChange({
+        ownerMember: owner,
+        ownerUser,
+        viewerUid,
+        canViewLocation,
+        emergencyOnlySharing,
+        familyMembers: rawList,
+        now: nowProvider(),
+      });
+
+      if (!decision.allowed) {
+        return {
+          forbidden: true,
+          status: decision.status,
+          reason: decision.code,
+          message: decision.message,
+        };
       }
-      owner.canViewLocation = Boolean(canViewLocation);
+
+      if (canViewLocation !== undefined) {
+        owner.canViewLocation = Boolean(canViewLocation);
+      }
+      if (emergencyOnlySharing !== undefined) {
+        owner.emergencyOnlySharing = Boolean(emergencyOnlySharing);
+      }
+      if (decision.shouldReleaseStaleLock && (!owner.canViewLocation || owner.emergencyOnlySharing)) {
+        owner.guardianLocked = false;
+      }
+
+      const refreshed = publicMember(owner, rawList);
       return {
         settings: {
           userUid: ownerUid,
           memberUid: viewerUid,
           familyId,
-          canViewLocation: Boolean(canViewLocation),
-          guardianLocked: Boolean(owner.guardianLocked && owner.guardianUid === viewerUid),
-          guardianStatus: owner.guardianUid === viewerUid ? owner.guardianStatus : 'none',
+          canViewLocation: owner.canViewLocation,
+          emergencyOnlySharing: refreshed.emergencyOnlySharing,
+          guardianLocked: Boolean(
+            refreshed.guardianPolicy.effectiveGuardianLocked &&
+              refreshed.guardianPolicy.guardianUid === viewerUid,
+          ),
+          guardianStatus: refreshed.guardianUid === viewerUid ? refreshed.guardianStatus : 'none',
+          ageGroup: refreshed.ageGroup,
+          guardianPolicy: refreshed.guardianPolicy,
         },
       };
+    },
+
+    async updateOwnFamilySharingPolicy(familyId, ownerUid, { canViewLocation, emergencyOnlySharing } = {}) {
+      const owner = membersMap.get(key(familyId, ownerUid));
+      if (!owner || owner.status !== 'active') return { notFound: true };
+      const rawList = rawMembers(familyId);
+      const ownerUser = usersMap.get(ownerUid) ?? null;
+
+      const decision = evaluateOwnerLocationPrivacyChange({
+        ownerMember: owner,
+        ownerUser,
+        viewerUid: owner.guardianUid,
+        canViewLocation,
+        emergencyOnlySharing,
+        familyMembers: rawList,
+        now: nowProvider(),
+      });
+
+      if (!decision.allowed) {
+        return {
+          forbidden: true,
+          status: decision.status,
+          reason: decision.code,
+          message: decision.message,
+        };
+      }
+
+      if (canViewLocation !== undefined) {
+        owner.canViewLocation = Boolean(canViewLocation);
+      }
+      if (emergencyOnlySharing !== undefined) {
+        owner.emergencyOnlySharing = Boolean(emergencyOnlySharing);
+      }
+      if (decision.shouldReleaseStaleLock && (!owner.canViewLocation || owner.emergencyOnlySharing)) {
+        owner.guardianLocked = false;
+      }
+
+      const refreshed = publicMember(owner, rawList);
+      return { member: refreshed, guardianPolicy: refreshed.guardianPolicy };
+    },
+
+    async confirmMemberBirthDate(familyId, actorUid, targetUid, { expectedBirthDate } = {}) {
+      const rawList = rawMembers(familyId);
+      const members = rawList.map((m) => publicMember(m, rawList));
+      const actorMember = members.find((m) => m.uid === actorUid);
+      const targetMember = members.find((m) => m.uid === targetUid);
+      const targetUser = usersMap.get(targetUid) ?? null;
+      const decision = evaluateGuardianBirthDateConfirmation({
+        actorMember,
+        targetMember,
+        targetUser,
+        expectedBirthDate,
+        now: nowProvider(),
+      });
+      if (!decision.allowed) {
+        return {
+          error: true,
+          status: decision.status,
+          code: decision.code,
+          message: decision.message,
+        };
+      }
+      usersMap.set(targetUid, {
+        ...targetUser,
+        birthDateStatus: BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+        birthDateConfirmedByUid: decision.confirmedByUid,
+        birthDateConfirmedAt: decision.confirmedAt,
+        updatedAt: decision.confirmedAt,
+      });
+      const refreshed = publicMember(membersMap.get(key(familyId, targetUid)), rawList);
+      return {
+        ok: true,
+        confirmation: {
+          uid: targetUid,
+          familyId,
+          birthDateStatus: BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+          ageGroup: refreshed.ageGroup,
+          confirmedByUid: decision.confirmedByUid,
+          confirmedAt: decision.confirmedAt,
+        },
+        member: refreshed,
+      };
+    },
+
+    async hasActiveGuardianLockForUser(uid) {
+      for (const m of membersMap.values()) {
+        if (m.uid !== uid || m.status !== 'active') continue;
+        const pub = publicMember(m);
+        if (pub.guardianPolicy.effectiveGuardianLocked) return true;
+      }
+      return false;
     },
 
     async requestGuardian(guardianUid, targetUid) {
       const familyId = await repo.resolveSharedFamilyId(guardianUid, targetUid);
       if (!familyId) return null;
-      const guardian = membersMap.get(key(familyId, guardianUid));
-      const target = membersMap.get(key(familyId, targetUid));
-      if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
-        return { forbidden: true, reason: 'GUARDIAN_CONFLICT' };
+      const rawList = rawMembers(familyId);
+      const members = rawList.map((m) => publicMember(m, rawList));
+      const guardianPub = members.find((m) => m.uid === guardianUid);
+      const targetPub = members.find((m) => m.uid === targetUid);
+      const targetRaw = membersMap.get(key(familyId, targetUid));
+      const check = evaluateGuardianshipEstablishment({
+        guardianMember: guardianPub,
+        targetMember: targetPub,
+        targetUser: usersMap.get(targetUid) ?? null,
+        familyMembers: members,
+        now: nowProvider(),
+      });
+      if (!check.allowed) {
+        return {
+          forbidden: true,
+          status: check.status,
+          reason: check.code,
+          message: check.message,
+        };
       }
-      const alreadyLocked = Boolean(target.guardianLocked && target.guardianUid === guardianUid);
-      target.guardianUid = guardianUid;
-      target.guardianStatus = alreadyLocked ? 'accepted' : 'pending';
+      const alreadyLocked = Boolean(targetPub.guardianLocked && targetPub.guardianUid === guardianUid);
+      targetRaw.guardianUid = guardianUid;
+      targetRaw.guardianStatus = alreadyLocked ? 'accepted' : 'pending';
       return {
         guardianUid, targetUid, familyId,
         guardianStatus: alreadyLocked ? 'active' : 'pending',
@@ -508,22 +762,50 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     async respondGuardian(targetUid, guardianUid, accept) {
       const familyId = await repo.resolveSharedFamilyId(targetUid, guardianUid);
       if (!familyId) return null;
-      const target = membersMap.get(key(familyId, targetUid));
+      const rawList = rawMembers(familyId);
+      const members = rawList.map((m) => publicMember(m, rawList));
+      const guardianPub = members.find((m) => m.uid === guardianUid);
+      const targetPub = members.find((m) => m.uid === targetUid);
+      const targetRaw = membersMap.get(key(familyId, targetUid));
+      if (!targetRaw) return null;
       if (accept) {
-        target.guardianUid = guardianUid;
-        target.guardianStatus = 'accepted';
-        target.guardianLocked = true;
-        target.canViewLocation = true;
-        target.ghostUntil = null;
+        const check = evaluateGuardianshipEstablishment({
+          guardianMember: guardianPub,
+          targetMember: targetPub,
+          targetUser: usersMap.get(targetUid) ?? null,
+          familyMembers: members,
+          now: nowProvider(),
+        });
+        if (!check.allowed) {
+          return {
+            forbidden: true,
+            status: check.status,
+            reason: check.code,
+            message: check.message,
+          };
+        }
+        targetRaw.guardianUid = guardianUid;
+        targetRaw.guardianStatus = 'accepted';
+        targetRaw.guardianLocked = Boolean(check.shouldLock);
+        targetRaw.canViewLocation = true;
+        targetRaw.emergencyOnlySharing = false;
+        targetRaw.ghostUntil = null;
+        const refreshed = publicMember(targetRaw, rawList);
         return {
-          guardianUid, targetUid, familyId,
-          guardianStatus: 'active', guardianLocked: true, canViewLocation: true,
+          guardianUid,
+          targetUid,
+          familyId,
+          guardianStatus: 'active',
+          guardianLocked: refreshed.guardianLocked,
+          canViewLocation: true,
+          ageGroup: refreshed.ageGroup,
+          guardianPolicy: refreshed.guardianPolicy,
         };
       }
-      if (target.guardianLocked) return { forbidden: true };
-      target.guardianUid = null;
-      target.guardianStatus = 'none';
-      target.guardianLocked = false;
+      if (targetPub.guardianLocked) return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
+      targetRaw.guardianUid = null;
+      targetRaw.guardianStatus = 'none';
+      targetRaw.guardianLocked = false;
       return { guardianUid, targetUid, familyId, guardianStatus: 'none', guardianLocked: false };
     },
 
@@ -680,8 +962,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
     // --- Việc nhà (occurrence) ---
     async createTask(task) {
       const now = new Date().toISOString();
-      const dueAt = toIsoOrNull(task.dueAt) ?? toIsoOrNull(task.remindAt)
-        ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const dueAt = toIsoOrNull(task.dueAt);
       const record = {
         id: task.occurrenceId ?? task.id,
         occurrenceId: task.occurrenceId ?? task.id,
@@ -748,7 +1029,7 @@ export function createMemoryFamiliesRepo({ usersMap, locationsMap, safeZonesMap,
 
     async listWatchdogTasks() {
       return [...tasksMap.values()]
-        .filter((t) => t.status === 'pending')
+        .filter((t) => t.status === 'pending' && (Boolean(t.dueAt) || Boolean(t.remindAt)))
         .map((t) => structuredClone(t));
     },
 

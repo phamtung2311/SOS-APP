@@ -645,7 +645,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.lock_reset, color: Color(0xFF1E88E5)),
+                leading: const Icon(Icons.lock_reset, color: AppColors.accentBlue),
                 title: const Text('Khôi phục khóa E2EE từ máy chủ'),
                 subtitle: const Text(
                   'Nhập mật mã để khôi phục khóa cũ và giải mã lại lịch sử tin nhắn.',
@@ -865,7 +865,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                     children: [
                       Icon(
                         Icons.timer_outlined,
-                        color: Color(0xFF1E88E5),
+                        color: AppColors.accentBlue,
                         size: 22,
                       ),
                       SizedBox(width: 10),
@@ -886,7 +886,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                   trailing: _selectedEphemeralSeconds == 0
                       ? const Icon(
                           Icons.check_circle_rounded,
-                          color: Color(0xFF1E88E5),
+                          color: AppColors.accentBlue,
                         )
                       : null,
                   onTap: () {
@@ -1921,9 +1921,10 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final chatPalette = AppPalette.of(context);
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: chatPalette.surface,
         elevation: 0,
         titleSpacing: 0,
         toolbarHeight: 78,
@@ -1933,8 +1934,8 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
               children: [
                 CircleAvatar(
                   radius: 20,
-                  backgroundColor: const Color(0xFF7E57C2),
-                  foregroundColor: Colors.white,
+                  backgroundColor: AppColors.nightBlue,
+                  foregroundColor: AppColors.lanternGold,
                   backgroundImage:
                       (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
                       ? NetworkImage(
@@ -2002,7 +2003,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                             style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 16,
-                              color: Color(0xFF18191F),
+                              color: AppColors.nightBlue,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -2017,7 +2018,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF475569),
+                                color: Color(0xFF535471),
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -2029,7 +2030,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                         Icon(
                           Icons.edit_outlined,
                           size: 15,
-                          color: const Color(0xFF1E88E5),
+                          color: AppColors.accentBlue,
                         ),
                       ],
                     ),
@@ -2070,14 +2071,14 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                             height: 10,
                             child: CircularProgressIndicator(
                               strokeWidth: 1.5,
-                              color: Color(0xFF1E88E5),
+                              color: AppColors.accentBlue,
                             ),
                           ),
                           SizedBox(width: 5),
                           Icon(
                             Icons.edit_rounded,
                             size: 12,
-                            color: Color(0xFF1E88E5),
+                            color: AppColors.accentBlue,
                           ),
                           SizedBox(width: 3),
                           Flexible(
@@ -2088,7 +2089,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFF1E88E5),
+                                color: AppColors.accentBlue,
                               ),
                             ),
                           ),
@@ -2116,7 +2117,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
             IconButton(
               key: callButtonKey,
               tooltip: 'Gọi điện thoại bảo mật',
-              icon: const Icon(Icons.phone_rounded, color: Color(0xFF2563EB)),
+              icon: const Icon(Icons.phone_rounded, color: AppColors.accentBlue),
               onPressed: _startSecureCall,
             ),
           IconButton(
@@ -2125,7 +2126,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
             icon: Icon(
               Icons.security_rounded,
               color: _isInspectorEnabled
-                  ? const Color(0xFF1E88E5)
+                  ? AppColors.accentBlue
                   : Colors.grey.shade400,
             ),
             onPressed: () {
@@ -2144,7 +2145,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           ),
           IconButton(
             tooltip: 'Sao lưu / Khôi phục khóa E2EE',
-            icon: const Icon(Icons.cloud_sync, color: Color(0xFF1E88E5)),
+            icon: const Icon(Icons.cloud_sync, color: AppColors.accentBlue),
             onPressed: _handleKeyBackupSyncAction,
           ),
         ],
@@ -2285,7 +2286,7 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
                             icon: const Icon(Icons.refresh_rounded, size: 18),
                             label: const Text('Thử lại'),
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF1E88E5),
+                              backgroundColor: AppColors.accentBlue,
                               foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
@@ -2737,13 +2738,13 @@ class _MessageBubbleState extends State<_MessageBubble> {
                       borderRadius: BorderRadius.only(
                         topLeft: const Radius.circular(18),
                         topRight: const Radius.circular(18),
-                        bottomLeft: Radius.circular(isMine ? 18 : 4),
-                        bottomRight: Radius.circular(isMine ? 4 : 18),
+                        bottomLeft: Radius.circular(isMine ? 18 : 7),
+                        bottomRight: Radius.circular(isMine ? 7 : 18),
                       ),
                       boxShadow: [
                         BoxShadow(
                           color: isMine
-                              ? const Color(0x222563EB)
+                              ? const Color(0x225145CB)
                               : const Color(0x0B0F172A),
                           blurRadius: 10,
                           offset: const Offset(0, 3),
@@ -2985,7 +2986,7 @@ class _CryptoInspectorSheet extends StatelessWidget {
                   Icon(
                     Icons.biotech_rounded,
                     size: 18,
-                    color: Color(0xFF18191F),
+                    color: AppColors.nightBlue,
                   ),
                   SizedBox(width: 8),
                   Expanded(
@@ -2994,7 +2995,7 @@ class _CryptoInspectorSheet extends StatelessWidget {
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 15,
-                        color: Color(0xFF18191F),
+                        color: AppColors.nightBlue,
                       ),
                     ),
                   ),
@@ -3025,7 +3026,7 @@ class _CryptoInspectorSheet extends StatelessWidget {
                                 fit: BoxFit.contain,
                                 errorBuilder: (_, _, _) => Container(
                                   height: 120,
-                                  color: const Color(0xFFF1F3F6),
+                                  color: AppColors.surfaceSubtle,
                                   child: const Center(
                                     child: Icon(Icons.image_rounded, size: 40),
                                   ),
@@ -3053,7 +3054,7 @@ class _CryptoInspectorSheet extends StatelessWidget {
               _Section(
                 title: 'Dữ liệu trên đường truyền (Ciphertext)',
                 icon: Icons.lock_outline_rounded,
-                iconColor: const Color(0xFF1E88E5),
+                iconColor: AppColors.accentBlue,
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),
@@ -3103,7 +3104,7 @@ class _CryptoInspectorSheet extends StatelessWidget {
                       style: const TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 11.5,
-                        color: Color(0xFF18191F),
+                        color: AppColors.nightBlue,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -3133,7 +3134,7 @@ class _CryptoInspectorSheet extends StatelessWidget {
                       style: const TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 11.5,
-                        color: Color(0xFF18191F),
+                        color: AppColors.nightBlue,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -3154,7 +3155,7 @@ class _CryptoInspectorSheet extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F3F6),
+                  color: AppColors.surfaceSubtle,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(
@@ -3277,8 +3278,8 @@ class _BouncingDotsState extends State<_BouncingDots>
               height: 5.5,
               decoration: BoxDecoration(
                 color: Color.lerp(
-                  const Color(0xFF1E88E5).withValues(alpha: 0.35),
-                  const Color(0xFF1E88E5),
+                  AppColors.accentBlue.withValues(alpha: 0.35),
+                  AppColors.accentBlue,
                   bounce.clamp(0.0, 1.0),
                 ),
                 shape: BoxShape.circle,

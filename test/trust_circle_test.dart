@@ -187,6 +187,7 @@ Future<AppState> _buildAppState({
       transport: _NoopExternalTriggerTransport(),
     ),
     trustCircleService: trustCircleService,
+    enableTrustCircle: true,
     batteryLevelReader: () async => 92,
   );
   await appState.signInWithTestAccount(
@@ -297,8 +298,7 @@ void main() {
         ),
       );
       expect(
-        () =>
-            neighborState.trustCircleService.decryptTrustedSosLocation(grant),
+        () => neighborState.trustCircleService.decryptTrustedSosLocation(grant),
         throwsStateError,
       );
 
@@ -388,99 +388,242 @@ void main() {
       expect(loc.lng, closeTo(108.2022, 1e-5));
     });
 
-    testWidgets('TrustCircleScreen invites, accepts, decrypts SOS feed & revokes contact', (tester) async {
-      final store = FakeBackendStore();
-      final ownerState = await _buildAppState(
-        store: store,
-        uid: 'ui_owner_tc1',
-        email: 'uiowner@example.com',
-        displayName: 'Anh Tuấn',
-      );
-      final neighborState = await _buildAppState(
-        store: store,
-        uid: 'ui_neighbor_tc1',
-        email: 'uineighbor@example.com',
-        displayName: 'Bác Bảo Vệ',
-      );
-      var disposed = false;
-      addTearDown(() {
-        if (!disposed) {
-          ownerState.dispose();
-          neighborState.dispose();
-        }
-      });
-
-      // Neighbor has an incoming invitation + active SOS from owner
-      await ownerState.inviteTrustContact(
-        trustedEmail: 'uineighbor@example.com',
-        contactName: 'Bác Bảo Vệ',
-        relationshipLabel: 'Hàng xóm',
-        defaultTtlMinutes: 60,
-      );
-      await neighborState.refreshTrustCircle();
-
-      // Mount neighbor's TrustCircleScreen -> accept invite
-      await tester.pumpWidget(
-        AppScope(
-          state: neighborState,
-          child: const MaterialApp(home: TrustCircleScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final acceptKey = Key(
-        'trust_accept_${neighborState.incomingTrustContacts.first.contactId}',
-      );
-      await tester.ensureVisible(find.byKey(acceptKey));
-      await tester.tap(find.byKey(acceptKey));
-      await tester.pumpAndSettle();
-      expect(neighborState.incomingTrustContacts.first.isActive, isTrue);
-
-      // Owner fires SOS -> neighbor refreshes feed & decrypts coordinates in UI
-      final sos = await tester.runAsync(() async {
-        await ownerState.refreshTrustCircle();
-        final event = await ownerState.activateSos(
-          lat: 21.03012,
-          lng: 105.84987,
-          isMocked: false,
-          senderName: 'Anh Tuấn',
+    testWidgets(
+      'TrustCircleScreen invites, accepts, decrypts SOS feed & revokes contact',
+      (tester) async {
+        final store = FakeBackendStore();
+        final ownerState = await _buildAppState(
+          store: store,
+          uid: 'ui_owner_tc1',
+          email: 'uiowner@example.com',
+          displayName: 'Anh Tuấn',
         );
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final neighborState = await _buildAppState(
+          store: store,
+          uid: 'ui_neighbor_tc1',
+          email: 'uineighbor@example.com',
+          displayName: 'Bác Bảo Vệ',
+        );
+        var disposed = false;
+        addTearDown(() {
+          if (!disposed) {
+            ownerState.dispose();
+            neighborState.dispose();
+          }
+        });
+
+        // Neighbor has an incoming invitation + active SOS from owner
+        await ownerState.inviteTrustContact(
+          trustedEmail: 'uineighbor@example.com',
+          contactName: 'Bác Bảo Vệ',
+          relationshipLabel: 'Hàng xóm',
+          defaultTtlMinutes: 60,
+        );
         await neighborState.refreshTrustCircle();
-        return event;
-      });
-      await tester.pumpAndSettle();
 
-      final decryptBtn = find.byKey(Key('trust_decrypt_grant_${sos!.sosId}'));
-      await tester.ensureVisible(decryptBtn);
-      await tester.tap(decryptBtn);
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        // Mount neighbor's TrustCircleScreen -> accept invite
+        await tester.pumpWidget(
+          AppScope(
+            state: neighborState,
+            child: const MaterialApp(home: TrustCircleScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final acceptKey = Key(
+          'trust_accept_${neighborState.incomingTrustContacts.first.contactId}',
+        );
+        await tester.ensureVisible(find.byKey(acceptKey));
+        await tester.tap(find.byKey(acceptKey));
+        await tester.pumpAndSettle();
+        expect(neighborState.incomingTrustContacts.first.isActive, isTrue);
+
+        // Owner fires SOS -> neighbor refreshes feed & decrypts coordinates in UI
+        final sos = await tester.runAsync(() async {
+          await ownerState.refreshTrustCircle();
+          final event = await ownerState.activateSos(
+            lat: 21.03012,
+            lng: 105.84987,
+            isMocked: false,
+            senderName: 'Anh Tuấn',
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await neighborState.refreshTrustCircle();
+          return event;
+        });
+        await tester.pumpAndSettle();
+
+        final decryptBtn = find.byKey(Key('trust_decrypt_grant_${sos!.sosId}'));
+        await tester.ensureVisible(decryptBtn);
+        await tester.tap(decryptBtn);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('21.03012, 105.84987'), findsOneWidget);
+
+        // Switch to owner's screen -> revoke neighbor contact
+        await tester.pumpWidget(
+          AppScope(
+            state: ownerState,
+            child: const MaterialApp(home: TrustCircleScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final revokeKey = Key(
+          'trust_revoke_${ownerState.ownedTrustContacts.first.contactId}',
+        );
+        await tester.ensureVisible(find.byKey(revokeKey));
+        await tester.tap(find.byKey(revokeKey));
+        await tester.pumpAndSettle();
+        expect(ownerState.ownedTrustContacts, isEmpty);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        disposed = true;
+        ownerState.dispose();
+        neighborState.dispose();
+        await tester.pump();
+      },
+    );
+
+    test('Cấu hình mặc định (Trust Circle tắt): không gọi /trust-circle, không gửi trustCircleKeys trên SOS/Check-in và vẫn giữ nguyên E2EE gia đình (recipientKeys)', () async {
+      final store = FakeBackendStore();
+      final apiOwner = store.clientFor(uid: 'demo_m1', email: 'm1@gmail.com');
+      final apiFamily = store.clientFor(uid: 'demo_m2', email: 'm2@gmail.com');
+      final storageOwner = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
       );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('21.03012, 105.84987'), findsOneWidget);
+      final storageFamily = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
+      );
+      final crypto = CryptoService();
 
-      // Switch to owner's screen -> revoke neighbor contact
-      await tester.pumpWidget(
-        AppScope(
-          state: ownerState,
-          child: const MaterialApp(home: TrustCircleScreen()),
+      final ownerState = AppState(
+        secureStorage: storageOwner,
+        cryptoService: crypto,
+        authService: AuthService(
+          secureStorage: storageOwner,
+          cryptoService: crypto,
+          apiClient: apiOwner,
         ),
+        apiClient: apiOwner,
+        realtimeService: store.realtime,
+        pushService: _NoopPushService(),
+        sosAudioService: SosAudioService(backend: _SilentAudioBackend()),
+        externalSosTriggerService: ExternalSosTriggerService(
+          transport: _NoopExternalTriggerTransport(),
+        ),
+        batteryLevelReader: () async => 90,
       );
-      await tester.pumpAndSettle();
-      final revokeKey = Key(
-        'trust_revoke_${ownerState.ownedTrustContacts.first.contactId}',
+      final familyState = AppState(
+        secureStorage: storageFamily,
+        cryptoService: crypto,
+        authService: AuthService(
+          secureStorage: storageFamily,
+          cryptoService: crypto,
+          apiClient: apiFamily,
+        ),
+        apiClient: apiFamily,
+        realtimeService: store.realtime,
+        pushService: _NoopPushService(),
+        sosAudioService: SosAudioService(backend: _SilentAudioBackend()),
+        externalSosTriggerService: ExternalSosTriggerService(
+          transport: _NoopExternalTriggerTransport(),
+        ),
+        batteryLevelReader: () async => 88,
       );
-      await tester.ensureVisible(find.byKey(revokeKey));
-      await tester.tap(find.byKey(revokeKey));
-      await tester.pumpAndSettle();
-      expect(ownerState.ownedTrustContacts, isEmpty);
+      addTearDown(() {
+        ownerState.dispose();
+        familyState.dispose();
+      });
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      disposed = true;
-      ownerState.dispose();
-      neighborState.dispose();
-      await tester.pump();
+      expect(ownerState.isTrustCircleEnabled, isFalse);
+
+      await ownerState.signInWithTestAccount(
+        email: 'm1@gmail.com',
+        displayName: 'Bố Hùng',
+        uid: 'demo_m1',
+      );
+      await familyState.signInWithTestAccount(
+        email: 'm2@gmail.com',
+        displayName: 'Con Lan',
+        uid: 'demo_m2',
+      );
+      await ownerState.createFamily('Nhà Mặc Định', relation: 'Bố');
+      final famId = ownerState.myFamily!.id;
+      await apiOwner.post('/api/families/$famId/members', {
+        'uid': 'demo_m2',
+        'role': 'child',
+        'relation': 'Con',
+      });
+
+      // Giả lập dữ liệu lịch sử đã có một liên hệ Trust Circle ngoài gia đình trong DB
+      store.trustCircleContacts['tc_legacy_1'] = <String, dynamic>{
+        'contactId': 'tc_legacy_1',
+        'ownerUid': 'demo_m1',
+        'trustedUid': 'outside_neighbor_uid',
+        'status': 'active',
+        'defaultTtlMinutes': 60,
+      };
+
+      apiOwner.recordedCalls.clear();
+      await ownerState.refreshFamilyData();
+      await ownerState.refreshCircleMembers();
+      await familyState.refreshFamilyData();
+      await familyState.refreshCircleMembers();
+      familyState.initSosListener();
+
+      // Không có request nào tới /api/trust-circle
+      expect(
+        apiOwner.recordedCalls.where(
+          (c) => c.path.toLowerCase().contains('trust-circle'),
+        ),
+        isEmpty,
+      );
+      // Gọi invite khi đang tắt không gửi request backend
+      final inviteErr = await ownerState.inviteTrustContact(
+        trustedUid: 'outside_neighbor_uid',
+        contactName: 'Hàng xóm',
+      );
+      expect(inviteErr, isNotNull);
+      expect(
+        apiOwner.recordedCalls.where(
+          (c) => c.path.toLowerCase().contains('trust-circle'),
+        ),
+        isEmpty,
+      );
+
+      // Phát SOS thủ công: KHÔNG gửi trustCircleKeys, thành viên gia đình vẫn giải mã được SOS
+      final sos = await ownerState.activateSos(
+        lat: 21.0285,
+        lng: 105.8542,
+        isMocked: false,
+        senderName: 'Bố Hùng',
+      );
+      final sosPost = apiOwner.recordedCalls.lastWhere(
+        (c) => c.method == 'POST' && c.path == '/api/sos-events',
+      );
+      expect(sosPost.body?.containsKey('trustCircleKeys'), isFalse);
+
+      await familyState.refreshSosEventsFromServer();
+      expect(familyState.isSosActive, isTrue);
+      expect(familyState.activeSos?.sosId, sos.sosId);
+      expect(familyState.activeSos?.lat, closeTo(21.0285, 1e-4));
+      expect(familyState.activeSos?.lng, closeTo(105.8542, 1e-4));
+
+      // Bật hẹn giờ Check-in: KHÔNG gửi trustCircleKeys, vẫn giữ recipientKeys gia đình
+      await ownerState.deadManSwitchService.armTimer(
+        duration: const Duration(minutes: 5),
+        lat: 21.0285,
+        lng: 105.8542,
+      );
+      final dmsPost = apiOwner.recordedCalls.lastWhere(
+        (c) => c.method == 'POST' && c.path == '/api/dead-man-switches',
+      );
+      expect(dmsPost.body?.containsKey('trustCircleKeys'), isFalse);
+      final recipientKeys = dmsPost.body?['recipientKeys'] as Map?;
+      expect(recipientKeys, isNotNull);
+      expect(recipientKeys!.containsKey('demo_m2'), isTrue);
     });
   });
 }

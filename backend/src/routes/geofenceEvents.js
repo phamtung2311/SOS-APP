@@ -1,3 +1,4 @@
+import { publicBreak } from '../services/locationBreak.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
@@ -41,6 +42,10 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
       if (!ownMembership) {
         return next(httpError(409, 'FAMILY_REQUIRED',
           'Join or create a family before sending geofence events'));
+      }
+      const pause = await repos.families.readLocationBreak(ownMembership.familyId, req.uid);
+      if (publicBreak(pause).locationPaused) {
+        return res.status(204).end();
       }
       if (body.guardianUid
         && !(await repos.families.getMember(ownMembership.familyId, String(body.guardianUid).trim()))) {

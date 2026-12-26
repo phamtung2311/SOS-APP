@@ -458,7 +458,7 @@ class _SosCoordinateShareSheetState extends State<_SosCoordinateShareSheet> {
                           : const Color(0xFF1D4ED8),
                       backgroundColor: _copiedFullMessage
                           ? const Color(0xFFECFDF5)
-                          : const Color(0xFFEFF6FF),
+                          : AppColors.accentBlueBg,
                       side: BorderSide(
                         color: _copiedFullMessage
                             ? const Color(0xFF86EFAC)

@@ -81,6 +81,7 @@ test('Trust Circle invite/accept isolates non-family trusted contact from normal
     realtime: fakeRealtime,
     tokenVerifier: makeFakeVerifier(),
     enableRateLimit: false,
+    enableTrustCircle: true,
   });
 
   // 1. Alice invites non-family neighbor Bác Hai
@@ -207,12 +208,16 @@ test('DMS Watchdog trigger issues trust_circle_grants using persisted trustCircl
     displayName: 'Bác Hai Hàng Xóm',
   });
 
-  const watchdog = createDeadManWatchdogService({ repos });
+  const watchdog = createDeadManWatchdogService({
+    repos,
+    enableTrustCircle: true,
+  });
   const app = createApp({
     repos,
     deadManWatchdog: watchdog,
     tokenVerifier: makeFakeVerifier(),
     enableRateLimit: false,
+    enableTrustCircle: true,
   });
 
   const inv = await request(app)
@@ -332,4 +337,147 @@ test('postgresRepositories.trustCircle executes parameterized SQL safely', async
   assert.ok(queries.some((q) => q.sql.includes('INSERT INTO trust_circle_contacts')));
   assert.ok(queries.some((q) => q.sql.includes('INSERT INTO trust_circle_grants')));
   assert.ok(queries.some((q) => q.sql.includes("UPDATE trust_circle_grants")));
+});
+
+test('TEST 08 & 09 (Default config disabled): blocks Trust Circle endpoints, ignores legacy trustCircleKeys on SOS/DMS/Watchdog, preserves family SOS and legacy grant revocation', async () => {
+  const repos = createMemoryRepositories();
+  const family = await makeFamily(repos, 'alice_uid', ['bob_uid']);
+  await repos.users.upsertProfile('alice_uid', {
+    email: 'alice@family.vn',
+    displayName: 'Alice Nguyen',
+    publicKey: 'ALICE_X25519_PUB',
+  });
+  await repos.users.upsertProfile('neighbor_uid', {
+    email: 'bac.hai@neighbor.vn',
+    displayName: 'Bác Hai Hàng Xóm',
+    publicKey: 'NEIGHBOR_X25519_PUB',
+  });
+
+  // Historical active Trust Circle contact already stored in DB before feature was disabled
+  const contact = await repos.trustCircle.createOrReactivateContact({
+    contactId: 'tcc_hist_1',
+    ownerUid: 'alice_uid',
+    familyId: family.id,
+    trustedUid: 'neighbor_uid',
+    contactName: 'Bác Hai',
+    defaultTtlMinutes: 60,
+  });
+  await repos.trustCircle.respondContact(contact.contactId, 'neighbor_uid', 'accept');
+
+  const realtimeEmits = [];
+  const fakeRealtime = {
+    emitToUsers(uids, event, payload) {
+      realtimeEmits.push({ uids, event, payload });
+    },
+    emitToSoc() {},
+  };
+
+  // Default createApp() & default watchdog (Trust Circle disabled by default)
+  const watchdog = createDeadManWatchdogService({ repos, realtime: fakeRealtime });
+  const app = createApp({
+    repos,
+    realtime: fakeRealtime,
+    deadManWatchdog: watchdog,
+    tokenVerifier: makeFakeVerifier(),
+    enableRateLimit: false,
+  });
+
+  // 1. Trust Circle endpoints return 404 FEATURE_DISABLED
+  const listRes = await request(app)
+    .get('/api/trust-circle/contacts')
+    .set('Authorization', 'Bearer alice-token');
+  assert.equal(listRes.status, 404);
+  assert.equal(listRes.body.error, 'FEATURE_DISABLED');
+
+  const invRes = await request(app)
+    .post('/api/trust-circle/contacts')
+    .set('Authorization', 'Bearer alice-token')
+    .send({ trustedUid: 'neighbor_uid', contactName: 'Bác Hai' });
+  assert.equal(invRes.status, 404);
+  assert.equal(invRes.body.error, 'FEATURE_DISABLED');
+
+  // 2. Legacy client sends trustCircleKeys in POST /api/sos-events -> NO grant, NO trust_circle:sos, family Bob STILL gets SOS
+  const sosRes = await request(app)
+    .post('/api/sos-events')
+    .set('Authorization', 'Bearer alice-token')
+    .send({
+      sosId: 'sos_disabled_tc_1',
+      triggerSource: 'manual',
+      encryptedEvent: 'E2EE_SOS_EVENT_FAM',
+      encryptedLocation: 'E2EE_SOS_LOC_FAM',
+      nonce: 'nonce_disabled_tc_1',
+      recipientKeys: { bob_uid: 'BOB_FAMILY_KEY' },
+      trustCircleKeys: { neighbor_uid: 'LEGACY_WRAPPED_TC_KEY' },
+    });
+  assert.equal(sosRes.status, 201);
+  assert.deepEqual(sosRes.body.event.recipientKeys, { bob_uid: 'BOB_FAMILY_KEY' });
+  assert.ok(
+    realtimeEmits.some(
+      (e) => e.event === 'sos:updated' && e.uids.includes('bob_uid'),
+    ),
+  );
+  assert.equal(
+    realtimeEmits.some((e) => e.event === 'trust_circle:sos'),
+    false,
+  );
+  const grantsAfterManual = await repos.trustCircle.listActiveFeedForTrusted('neighbor_uid');
+  assert.equal(grantsAfterManual.length, 0);
+
+  // 3. Old timer already persisted in DB with trustCircleKeys -> Watchdog triggers family SOS ONLY, NO Trust Circle grant
+  await repos.deadManSwitches.create({
+    id: 'dms_legacy_tc_keys',
+    familyId: family.id,
+    userId: 'alice_uid',
+    durationSec: 60,
+    gracePeriodSec: 30,
+    expiresAt: new Date(Date.now() - 5000).toISOString(),
+    encryptedLocation: 'E2EE_DMS_LOC',
+    encryptedNote: 'E2EE_DMS_NOTE',
+    recipientKeys: { bob_uid: 'BOB_DMS_KEY' },
+    trustCircleKeys: { neighbor_uid: 'OLD_STORED_TC_KEY' },
+  });
+  const swept = await watchdog.processExpiredTimers({ now: new Date() });
+  assert.equal(swept.length, 1);
+  assert.equal(
+    realtimeEmits.some((e) => e.event === 'trust_circle:sos'),
+    false,
+  );
+  const grantsAfterWatchdog = await repos.trustCircle.listActiveFeedForTrusted('neighbor_uid');
+  assert.equal(grantsAfterWatchdog.length, 0);
+
+  // 4. Legacy client sending trustCircleKeys to POST /api/dead-man-switches is stripped
+  const dmsPost = await request(app)
+    .post('/api/dead-man-switches')
+    .set('Authorization', 'Bearer alice-token')
+    .send({
+      id: 'dms_new_client_legacy_payload',
+      durationSec: 120,
+      encryptedLocation: 'E2EE_LOC',
+      recipientKeys: { bob_uid: 'BOB_KEY_2' },
+      trustCircleKeys: { neighbor_uid: 'SHOULD_NOT_PERSIST' },
+    });
+  assert.equal(dmsPost.status, 201);
+  const storedTimer = await repos.deadManSwitches.getById('dms_new_client_legacy_payload');
+  assert.deepEqual(storedTimer.trustCircleKeys, {});
+  assert.deepEqual(storedTimer.recipientKeys, { bob_uid: 'BOB_KEY_2' });
+
+  // 5. Historical grant revocation on SOS resolve still works when feature is disabled
+  await repos.trustCircle.issueGrantsForSos({
+    sosId: 'sos_disabled_tc_1',
+    ownerUid: 'alice_uid',
+    trustCircleKeys: { neighbor_uid: 'HISTORICAL_PRE_DISABLE_GRANT' },
+  });
+  assert.equal(
+    (await repos.trustCircle.listActiveFeedForTrusted('neighbor_uid')).length,
+    1,
+  );
+  const resolveRes = await request(app)
+    .patch('/api/sos-events/sos_disabled_tc_1')
+    .set('Authorization', 'Bearer alice-token')
+    .send({ status: 'resolved' });
+  assert.equal(resolveRes.status, 200);
+  assert.equal(
+    (await repos.trustCircle.listActiveFeedForTrusted('neighbor_uid')).length,
+    0,
+  );
 });

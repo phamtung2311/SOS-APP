@@ -72,8 +72,7 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
             .where((alert) => _matchesFilter(alert, appState.currentUserUid))
             .toList(growable: false);
         return Scaffold(
-          backgroundColor: AppColors.backgroundLight,
-          appBar: AppBar(
+                    appBar: AppBar(
             title: const Text('Cảnh báo gia đình'),
             backgroundColor: AppColors.backgroundLight,
             elevation: 0,
@@ -217,33 +216,33 @@ class _FamilyAlertsScreenState extends State<FamilyAlertsScreen> {
   ),
   'task_reminder' => (AppColors.accentBlue, Icons.alarm_rounded, 'Nhắc việc'),
   'safe_zone_enter' => (
-    const Color(0xFF059669),
+    AppColors.safeGreen,
     Icons.home_rounded,
     'Thông tin',
   ),
   'signal_recovered' => (
-    const Color(0xFF059669),
+    AppColors.safeGreen,
     Icons.signal_cellular_alt_rounded,
     'Thông tin',
   ),
-  'task_done' => (const Color(0xFF059669), Icons.task_alt_rounded, 'Thông tin'),
+  'task_done' => (AppColors.safeGreen, Icons.task_alt_rounded, 'Thông tin'),
   'task_assigned' => (
     AppColors.accentBlue,
     Icons.assignment_ind_rounded,
     'Việc nhà',
   ),
   'task_confirmed' => (
-    const Color(0xFF059669),
+    AppColors.safeGreen,
     Icons.verified_rounded,
     'Thông tin',
   ),
   'sos_resolved' => (
-    const Color(0xFF059669),
+    AppColors.safeGreen,
     Icons.verified_user_rounded,
     'An toàn',
   ),
   'member_joined' => (
-    const Color(0xFF059669),
+    AppColors.safeGreen,
     Icons.person_add_alt_1_rounded,
     'Thành viên',
   ),
@@ -447,7 +446,7 @@ class _EmptyAlertsCard extends StatelessWidget {
     ),
     child: Column(
       children: [
-        Icon(icon, size: 44, color: const Color(0xFF059669)),
+        Icon(icon, size: 44, color: AppColors.safeGreen),
         const SizedBox(height: 12),
         Text(
           title,

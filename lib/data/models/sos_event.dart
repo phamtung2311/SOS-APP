@@ -10,9 +10,9 @@ enum SosStatus {
 /// Tên chuỗi tương ứng với [SosStatus], dùng khi đóng gói payload.
 extension SosStatusX on SosStatus {
   String get wireName => switch (this) {
-        SosStatus.active => 'ACTIVE',
-        SosStatus.resolved => 'RESOLVED',
-      };
+    SosStatus.active => 'ACTIVE',
+    SosStatus.resolved => 'RESOLVED',
+  };
 
   static SosStatus fromWireName(String value) {
     return switch (value.toUpperCase()) {
@@ -31,6 +31,8 @@ class SosEvent {
   const SosEvent({
     required this.sosId,
     required this.senderName,
+    this.senderUid,
+    this.triggerSource,
     required this.lat,
     required this.lng,
     required this.isMocked,
@@ -48,6 +50,13 @@ class SosEvent {
 
   /// Tên người gửi (chủ thiết bị).
   final String senderName;
+
+  /// UID đã được xác thực của người gửi (không suy đoán theo tên hiển thị).
+  final String? senderUid;
+
+  /// Nguồn kích hoạt SOS (vd: `manual`, `dead_man_switch`, `duress_pin`...).
+  /// Có thể null với dữ liệu cũ để tương thích ngược.
+  final String? triggerSource;
 
   /// Vĩ độ lúc kích hoạt.
   final double lat;
@@ -82,25 +91,46 @@ class SosEvent {
   bool get isActive => status == SosStatus.active;
   bool get isResolved => status == SosStatus.resolved;
 
+  String get normalizedTriggerSource =>
+      (triggerSource ?? '').trim().toLowerCase();
+
+  /// SOS tự động do quá hạn Hẹn giờ Check-in (Dead Man's Switch).
+  bool get isAutomaticCheckInSos =>
+      normalizedTriggerSource == 'dead_man_switch';
+
+  /// SOS ngầm kích hoạt bằng Duress PIN (tuyệt đối không gộp với Check-in quá hạn).
+  bool get isDuressPinSos => normalizedTriggerSource == 'duress_pin';
+
+  /// Tọa độ GPS hợp lệ (không phải 0,0 và nằm trong phạm vi vĩ độ/kinh độ).
+  bool get hasValidLocation =>
+      lat.isFinite &&
+      lng.isFinite &&
+      (lat != 0 || lng != 0) &&
+      lat.abs() <= 90 &&
+      lng.abs() <= 180;
+
   /// Đóng gói sự kiện thành payload JSON để mã hóa.
   ///
   /// Khóa: `sosId`, `senderName`, `lat`, `lng`, `isMocked`, `batteryLevel` (tùy chọn),
   /// `timestamp`, `status`, `hasAudio`, `audioDurationSec`, `audioMimeType`.
   Map<String, dynamic> toJson() => {
-        'sosId': sosId,
-        'senderName': senderName,
-        'lat': lat,
-        'lng': lng,
-        'isMocked': isMocked,
-        if (batteryLevel != null) 'batteryLevel': batteryLevel,
-        'timestamp': timestamp.millisecondsSinceEpoch,
-        'status': status.wireName,
-        if (resolvedAt != null)
-          'resolvedAt': resolvedAt!.millisecondsSinceEpoch,
-        if (hasAudio) 'hasAudio': true,
-        if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
-        if (audioMimeType != null) 'audioMimeType': audioMimeType,
-      };
+    'sosId': sosId,
+    'senderName': senderName,
+    if (senderUid != null && senderUid!.trim().isNotEmpty)
+      'senderUid': senderUid,
+    if (triggerSource != null && triggerSource!.trim().isNotEmpty)
+      'triggerSource': triggerSource!.trim(),
+    'lat': lat,
+    'lng': lng,
+    'isMocked': isMocked,
+    if (batteryLevel != null) 'batteryLevel': batteryLevel,
+    'timestamp': timestamp.millisecondsSinceEpoch,
+    'status': status.wireName,
+    if (resolvedAt != null) 'resolvedAt': resolvedAt!.millisecondsSinceEpoch,
+    if (hasAudio) 'hasAudio': true,
+    if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+    if (audioMimeType != null) 'audioMimeType': audioMimeType,
+  };
 
   static DateTime _parseTimestamp(dynamic raw, {DateTime? fallback}) {
     if (raw is num) {
@@ -118,9 +148,17 @@ class SosEvent {
   }
 
   factory SosEvent.fromJson(Map<String, dynamic> json) {
+    final rawUid = (json['senderUid'] as String?)?.trim();
+    final rawSource = (json['triggerSource'] ?? json['trigger_source'])
+        ?.toString()
+        .trim();
     return SosEvent(
       sosId: json['sosId'] as String? ?? '',
       senderName: json['senderName'] as String? ?? '',
+      senderUid: (rawUid != null && rawUid.isNotEmpty) ? rawUid : null,
+      triggerSource: (rawSource != null && rawSource.isNotEmpty)
+          ? rawSource
+          : null,
       lat: (json['lat'] as num?)?.toDouble() ?? 0.0,
       lng: (json['lng'] as num?)?.toDouble() ?? 0.0,
       isMocked: json['isMocked'] as bool? ?? false,
@@ -141,15 +179,14 @@ class SosEvent {
   /// Trả về bản sao mới; trạng thái cũ không bị thay đổi.
   SosEvent resolve({DateTime? at}) {
     final resolvedTime = at ?? DateTime.now();
-    return copyWith(
-      status: SosStatus.resolved,
-      resolvedAt: resolvedTime,
-    );
+    return copyWith(status: SosStatus.resolved, resolvedAt: resolvedTime);
   }
 
   SosEvent copyWith({
     String? sosId,
     String? senderName,
+    String? senderUid,
+    String? triggerSource,
     double? lat,
     double? lng,
     bool? isMocked,
@@ -164,6 +201,8 @@ class SosEvent {
     return SosEvent(
       sosId: sosId ?? this.sosId,
       senderName: senderName ?? this.senderName,
+      senderUid: senderUid ?? this.senderUid,
+      triggerSource: triggerSource ?? this.triggerSource,
       lat: lat ?? this.lat,
       lng: lng ?? this.lng,
       isMocked: isMocked ?? this.isMocked,
@@ -178,6 +217,5 @@ class SosEvent {
   }
 
   @override
-  String toString() =>
-      'SosEvent($sosId, $senderName, ${status.wireName})';
+  String toString() => 'SosEvent($sosId, $senderName, ${status.wireName})';
 }

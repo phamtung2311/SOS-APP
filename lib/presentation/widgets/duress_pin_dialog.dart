@@ -69,7 +69,7 @@ class _SixDigitPinDialogState extends State<_SixDigitPinDialog> {
         children: [
           Text(
             widget.subtitle,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+            style: const TextStyle(fontSize: 13, color: Color(0xFF535471)),
           ),
           const SizedBox(height: 14),
           TextField(
@@ -195,7 +195,7 @@ class _DuressPinSetupDialogState extends State<_DuressPinSetupDialog> {
             const Text(
               'Khi bị ép mở khóa hoặc tắt SOS, nhập Duress PIN sẽ hiển thị giao diện an toàn giả '
               'nhưng âm thầm gửi SOS khẩn cấp kèm ghi âm 15s (E2EE) tới người thân & Mini-SOC.',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF535471)),
             ),
             const SizedBox(height: 14),
             TextField(

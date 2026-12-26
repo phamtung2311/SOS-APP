@@ -211,14 +211,8 @@ class _OfflineSmsSettingsScreenState extends State<OfflineSmsSettingsScreen> {
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
-        title: const Text(
-          'SMS Dự Phòng Mất Mạng',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        backgroundColor: AppColors.backgroundLight,
-        foregroundColor: AppColors.textPrimary,
+            appBar: AppBar(
+        title: const SafetyTitle('SMS Dự Phòng Mất Mạng', Icons.sms_rounded),
         elevation: 0,
       ),
       body: ListenableBuilder(

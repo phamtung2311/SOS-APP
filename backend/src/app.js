@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { createPostgresDb } from './config/db.js';
-import { resolveCorsOriginOption } from './config/env.js';
+import { env, resolveCorsOriginOption } from './config/env.js';
 import { createPostgresRepositories } from './repositories/index.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { apiRateLimit } from './middleware/rateLimit.js';
@@ -44,11 +44,15 @@ export function createApp({
   authMiddleware,
   tokenVerifier,
   enableRateLimit = true,
+  enableTrustCircle = env.features.trustCircle,
+  enableSosDrill = env.features.sosDrill,
   sosRateLimitOptions,
   guestLookupRateLimitOptions,
   avatarRateLimitOptions,
+  nowProvider,
 } = {}) {
-  const activeRepos = repos ?? createPostgresRepositories(db ?? createPostgresDb());
+  const activeRepos =
+    repos ?? createPostgresRepositories(db ?? createPostgresDb(), { nowProvider });
   const activeAuth =
     authMiddleware ?? createAuthMiddleware(tokenVerifier, { repos: activeRepos });
   const activeTelemetry =
@@ -61,6 +65,7 @@ export function createApp({
       realtime,
       fcmService,
       telemetry: activeTelemetry,
+      enableTrustCircle,
     });
   const activeFamilyWatchdog =
     familyWatchdog ??
@@ -107,7 +112,13 @@ export function createApp({
   api.use(activeAuth);
   api.use(createProtectionHealthRouter({ repos: activeRepos, realtime, fcmService }));
   api.use(createDisasterModeRouter({ repos: activeRepos, realtime, fcmService }));
-  api.use(createSosDrillsRouter({ repos: activeRepos, realtime, fcmService }));
+  if (enableSosDrill) {
+    api.use(createSosDrillsRouter({ repos: activeRepos, realtime, fcmService }));
+  } else {
+    const sosDrillDisabled = (_req, _res, next) =>
+      next(httpError(404, 'FEATURE_DISABLED', 'Monthly SOS Drill feature is disabled'));
+    api.use('/families/:familyId/drills', sosDrillDisabled);
+  }
   api.use(
     '/users',
     createUsersRouter({
@@ -139,6 +150,7 @@ export function createApp({
       fcmService,
       telemetry: activeTelemetry,
       enableRateLimit,
+      enableTrustCircle,
       sosRateLimitOptions,
     }),
   );
@@ -155,16 +167,23 @@ export function createApp({
     createDeadManSwitchesRouter({
       repos: activeRepos,
       watchdog: activeWatchdog,
+      enableTrustCircle,
     }),
   );
-  api.use(
-    '/trust-circle',
-    createTrustCircleRouter({
-      repos: activeRepos,
-      realtime,
-      fcmService,
-    }),
-  );
+  if (enableTrustCircle) {
+    api.use(
+      '/trust-circle',
+      createTrustCircleRouter({
+        repos: activeRepos,
+        realtime,
+        fcmService,
+      }),
+    );
+  } else {
+    api.use('/trust-circle', (_req, _res, next) =>
+      next(httpError(404, 'FEATURE_DISABLED', 'Trust Circle feature is disabled')),
+    );
+  }
   api.use(
     '/security-events',
     createSecurityEventsRouter({

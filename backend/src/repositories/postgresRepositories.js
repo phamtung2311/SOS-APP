@@ -1,6 +1,14 @@
 import crypto from 'node:crypto';
 import { createPostgresFamiliesRepo } from './familyPostgres.js';
 import {
+  AGE_GROUPS,
+  BIRTH_DATE_STATUSES,
+  evaluateSelfBirthDateUpdate,
+  normalizeBirthDateStatus,
+  normalizeStoredBirthDate,
+  parseAndValidateBirthDate,
+} from '../services/familyGuardianPolicy.js';
+import {
   apiRoleFromDb,
   isGhostUntilActive,
   relationLabelFor,
@@ -347,7 +355,7 @@ function mapDmsRow(row) {
   };
 }
 
-export function createPostgresRepositories(db) {
+export function createPostgresRepositories(db, { nowProvider = () => new Date() } = {}) {
   const ensureUserExists = async (executor, uid, email = null, displayName = null) => {
     await executor.query(
       `INSERT INTO users (uid, email, display_name)
@@ -363,7 +371,7 @@ export function createPostgresRepositories(db) {
     );
   };
 
-  const families = createPostgresFamiliesRepo({ db, ensureUserExists });
+  const families = createPostgresFamiliesRepo({ db, ensureUserExists, nowProvider });
 
   const familyRequiredError = () => {
     const err = new Error('User must belong to a family first');
@@ -532,6 +540,110 @@ export function createPostgresRepositories(db) {
       return families.revokeGuardian(guardianUid, targetUid);
     },
 
+    async getOwnBirthDateProfile(uid) {
+      const rows = await db.query(
+        `SELECT uid, birth_date, birth_date_status, birth_date_confirmed_by_uid,
+                birth_date_confirmed_at, birth_date_updated_at, birth_date_change_count
+         FROM users WHERE uid = $1 LIMIT 1`,
+        [uid],
+      );
+      if (!rows.length) {
+        return {
+          uid,
+          birthDate: null,
+          birthDateStatus: BIRTH_DATE_STATUSES.UNSET,
+          ageGroup: AGE_GROUPS.UNKNOWN,
+          isBirthDateConfirmed: false,
+        };
+      }
+      const r = rows[0];
+      const birthDate = normalizeStoredBirthDate(r.birth_date);
+      const parsed = birthDate
+        ? parseAndValidateBirthDate(birthDate, { now: nowProvider() })
+        : { valid: false };
+      const birthDateStatus = normalizeBirthDateStatus(
+        r.birth_date_status,
+        parsed.valid,
+      );
+      return {
+        uid,
+        birthDate: parsed.valid ? birthDate : null,
+        birthDateStatus,
+        ageGroup: parsed.valid ? parsed.ageGroup : AGE_GROUPS.UNKNOWN,
+        isBirthDateConfirmed:
+          parsed.valid && birthDateStatus === BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+      };
+    },
+
+    async setOwnBirthDate(actorUid, targetUid, rawBirthDate) {
+      await ensureUserExists(db, actorUid);
+      const rows = await db.query(
+        `SELECT uid, birth_date, birth_date_status, birth_date_updated_at, birth_date_change_count
+         FROM users WHERE uid = $1 LIMIT 1`,
+        [targetUid],
+      );
+      const current = rows[0] ?? null;
+      const hasActiveGuardianLock =
+        actorUid === targetUid
+          ? await families.hasActiveGuardianLockForUser(targetUid)
+          : false;
+      const now = nowProvider();
+      const decision = evaluateSelfBirthDateUpdate({
+        actorUid,
+        targetUid,
+        currentBirthDate: current?.birth_date ?? null,
+        currentBirthDateStatus: current?.birth_date_status ?? BIRTH_DATE_STATUSES.UNSET,
+        birthDateUpdatedAt: current?.birth_date_updated_at ?? null,
+        birthDateChangeCount: current?.birth_date_change_count ?? 0,
+        hasActiveGuardianLock,
+        rawBirthDate,
+        now,
+      });
+
+      if (!decision.allowed) {
+        return {
+          error: true,
+          status: decision.status,
+          code: decision.code,
+          message: decision.message,
+        };
+      }
+
+      if (!decision.unchanged) {
+        const nowIso = (now instanceof Date ? now : new Date(now)).toISOString();
+        await db.query(
+          `UPDATE users
+           SET birth_date = $2::date,
+               birth_date_status = $3,
+               birth_date_confirmed_by_uid = NULL,
+               birth_date_confirmed_at = NULL,
+               birth_date_updated_at = $4::timestamptz,
+               birth_date_change_count = $5
+           WHERE uid = $1`,
+          [
+            targetUid,
+            decision.birthDate,
+            decision.birthDateStatus,
+            nowIso,
+            decision.nextChangeCount,
+          ],
+        );
+      }
+
+      return {
+        ok: true,
+        unchanged: Boolean(decision.unchanged),
+        profile: {
+          uid: targetUid,
+          birthDate: decision.birthDate,
+          birthDateStatus: decision.birthDateStatus,
+          ageGroup: decision.ageGroup,
+          isBirthDateConfirmed:
+            decision.birthDateStatus === BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+        },
+      };
+    },
+
     async saveFcmToken(uid, fcmToken) {
       await ensureUserExists(db, uid);
       await db.query(
@@ -611,10 +723,10 @@ export function createPostgresRepositories(db) {
     if (ghost.isGhost) {
       return { ...loc, isSharing: false, ...ghost, encryptedPos: null, recipientKeys: null };
     }
-    const settings = await families.getCoMemberSettings(viewerUid, loc.uid);
-    const isGuardian = Boolean(settings?.outgoingGuardianLocked);
-    const canView = settings?.canViewLocation !== false || isGuardian;
-    if (!canView || (!loc.isSharing && !isGuardian)) {
+    const allowed = await families.canViewerSeeRoutineLocation(viewerUid, loc.uid, {
+      isSharing: loc.isSharing,
+    });
+    if (!allowed) {
       return {
         ...loc, isSharing: false, isGhost: false, ghostUntil: null,
         encryptedPos: null, recipientKeys: null,
@@ -698,10 +810,10 @@ export function createPostgresRepositories(db) {
       const allowed = [];
       const blocked = [];
       for (const memberUid of ids) {
-        const settings = await families.getCoMemberSettings(memberUid, ownerUid);
-        const isGuardian = Boolean(settings?.outgoingGuardianLocked);
-        const canView = settings?.canViewLocation !== false || isGuardian;
-        if (canView && (isSharing || isGuardian)) allowed.push(memberUid);
+        const ok = await families.canViewerSeeRoutineLocation(memberUid, ownerUid, {
+          isSharing,
+        });
+        if (ok) allowed.push(memberUid);
         else blocked.push(memberUid);
       }
       return { allowed, blocked };

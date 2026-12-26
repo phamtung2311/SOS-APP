@@ -205,11 +205,11 @@ class _CallScreenState extends State<CallScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: const Color(0xFF171730),
         body: SafeArea(
           child: Container(
             // Nền phẳng tối — cố tình không dùng gradient/shader để nhẹ máy.
-            color: const Color(0xFF0F172A),
+            color: const Color(0xFF171730),
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Column(
               children: [
@@ -260,14 +260,14 @@ class _TopBar extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        const Icon(Icons.shield_moon_rounded, size: 18, color: Color(0xFF64748B)),
+        const Icon(Icons.shield_moon_rounded, size: 18, color: Color(0xFF656681)),
         const SizedBox(width: 8),
         Text(
           session.type == CallType.video
               ? 'CUỘC GỌI VIDEO BẢO MẬT'
               : 'CUỘC GỌI THOẠI BẢO MẬT',
           style: const TextStyle(
-            color: Color(0xFF94A3B8),
+            color: Color(0xFFA5A5C3),
             fontSize: 12,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.2,
@@ -348,7 +348,7 @@ class _AvatarBlockState extends State<_AvatarBlock>
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: const Color(0xFF3B82F6).withValues(alpha: opacity),
+                            color: const Color(0xFF887AFF).withValues(alpha: opacity),
                             width: 2,
                           ),
                         ),
@@ -364,13 +364,13 @@ class _AvatarBlockState extends State<_AvatarBlock>
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
-                color: const Color(0xFF3B82F6).withValues(alpha: 0.6),
+                color: const Color(0xFF887AFF).withValues(alpha: 0.6),
                 width: 2,
               ),
             ),
             child: CircleAvatar(
               radius: 55,
-              backgroundColor: const Color(0xFF1E293B),
+              backgroundColor: const Color(0xFF272745),
               foregroundColor: Colors.white,
               backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(peerPhotoUrl)) : null,
               onBackgroundImageError: hasPhoto ? (e, s) {} : null,
@@ -443,7 +443,7 @@ class _StatusLabel extends StatelessWidget {
         Text(
           label,
           style: const TextStyle(
-            color: Color(0xFF94A3B8),
+            color: Color(0xFFA5A5C3),
             fontSize: 15,
             fontWeight: FontWeight.w500,
           ),
@@ -543,7 +543,7 @@ class _Controls extends StatelessWidget {
       children: [
         _RoundButton(
           icon: isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
-          color: isMuted ? const Color(0xFFE53935) : const Color(0xFF334155),
+          color: isMuted ? const Color(0xFFE53935) : const Color(0xFF393957),
           size: 58,
           label: isMuted ? 'Bật mic' : 'Tắt mic',
           onTap: onToggleMute,
@@ -552,7 +552,7 @@ class _Controls extends StatelessWidget {
           icon: isSpeakerOn
               ? Icons.volume_up_rounded
               : Icons.volume_down_rounded,
-          color: isSpeakerOn ? const Color(0xFF2563EB) : const Color(0xFF334155),
+          color: isSpeakerOn ? const Color(0xFF5145CB) : const Color(0xFF393957),
           size: 58,
           label: isSpeakerOn ? 'Tắt loa ngoài' : 'Bật loa ngoài',
           onTap: onToggleSpeaker,
@@ -611,7 +611,7 @@ class _RoundButton extends StatelessWidget {
         ExcludeSemantics(
           child: Text(
             label,
-            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+            style: const TextStyle(color: Color(0xFFA5A5C3), fontSize: 11),
           ),
         ),
       ],

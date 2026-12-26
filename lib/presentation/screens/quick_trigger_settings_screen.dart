@@ -159,14 +159,8 @@ class _QuickTriggerSettingsScreenState
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
-        title: const Text(
-          'SOS Không Cần Mở App',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        backgroundColor: AppColors.backgroundLight,
-        foregroundColor: AppColors.textPrimary,
+            appBar: AppBar(
+        title: const SafetyTitle('SOS Không Cần Mở App', Icons.bolt_rounded),
         elevation: 0,
       ),
       body: ListenableBuilder(

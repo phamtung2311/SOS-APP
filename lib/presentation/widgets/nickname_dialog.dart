@@ -77,7 +77,7 @@ class _NicknameDialogWidgetState extends State<_NicknameDialogWidget> {
         children: [
           Icon(
             _hasNickname ? Icons.edit_outlined : Icons.badge_outlined,
-            color: const Color(0xFF1E88E5),
+            color: const Color(0xFF5145CB),
             size: 22,
           ),
           const SizedBox(width: 8),
@@ -87,7 +87,7 @@ class _NicknameDialogWidgetState extends State<_NicknameDialogWidget> {
               style: const TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 16,
-                color: Color(0xFF18191F),
+                color: Color(0xFF212142),
               ),
             ),
           ),
@@ -146,7 +146,7 @@ class _NicknameDialogWidgetState extends State<_NicknameDialogWidget> {
           child: const Text(
             'Lưu',
             style: TextStyle(
-              color: Color(0xFF1E88E5),
+              color: Color(0xFF5145CB),
               fontWeight: FontWeight.w600,
             ),
           ),

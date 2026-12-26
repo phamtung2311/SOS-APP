@@ -1,3 +1,4 @@
+import 'package:sos_safe_family/presentation/screens/guardian_privacy_screen.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -5,15 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
+import 'package:sos_safe_family/core/theme/pulse_art.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
+import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_group_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
 import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
-import 'package:sos_safe_family/presentation/screens/sos_drill_screen.dart';
-import 'package:sos_safe_family/presentation/screens/trust_circle_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/family_widgets.dart';
 import 'package:sos_safe_family/presentation/widgets/safe_zone_picker_sheet.dart';
 import 'package:sos_safe_family/presentation/widgets/sensitive_access_gate.dart';
@@ -77,10 +78,11 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
   @override
   Widget build(BuildContext context) {
     final appState = AppScope.of(context);
+    final palette = AppPalette.of(context);
     return SensitiveAccessGate(
       title: 'Gia đình của bạn',
       child: Scaffold(
-        backgroundColor: AppColors.backgroundLight,
+        backgroundColor: palette.background,
         body: SafeArea(
           bottom: false,
           child: RefreshIndicator(
@@ -102,10 +104,13 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                       const SizedBox(height: 28),
                       const Center(child: CircularProgressIndicator()),
                       const SizedBox(height: 10),
-                      const Center(
+                      Center(
                         child: Text(
                           'Đang tải thông tin gia đình…',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            color: palette.textSecondary,
+                          ),
                         ),
                       ),
                     ] else if (family == null)
@@ -124,6 +129,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
 
   Widget _header(AppState appState) {
     final family = appState.myFamily;
+    final palette = AppPalette.of(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -131,26 +137,23 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Gia đình',
                 style: TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
-                  color: AppColors.textPrimary,
+                  letterSpacing: -0.4,
+                  color: palette.textPrimary,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 family == null
-                    ? 'Tạo gia đình hoặc nhập mã mời để bắt đầu'
+                    ? 'Tạo nhà hoặc nhập mã mời để bắt đầu'
                     : 'Thành viên, việc nhà và cảnh báo của cả nhà',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textSecondary,
-                ),
+                style: TextStyle(fontSize: 14, color: palette.textSecondary),
               ),
             ],
           ),
@@ -177,6 +180,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const FamilyOrbit(icon: Icons.home_work_rounded),
+              const SizedBox(height: 16),
               SegmentedButton<int>(
                 key: const Key('family_onboarding_toggle'),
                 segments: const [
@@ -191,7 +196,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                   ButtonSegment(
                     value: 1,
                     label: Text(
-                      'Nhập mã mời 6 số',
+                      'Nhập mã mời',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -202,17 +207,22 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 onSelectionChanged: (values) =>
                     setState(() => _noFamilyTab = values.first),
                 style: SegmentedButton.styleFrom(
-                  backgroundColor: AppColors.surfaceSubtle,
-                  foregroundColor: AppColors.textSecondary,
-                  selectedBackgroundColor: AppColors.accentBlue,
-                  selectedForegroundColor: Colors.white,
-                  side: const BorderSide(color: AppColors.borderLight),
+                  backgroundColor: AppPalette.of(context).surfaceSubtle,
+                  foregroundColor: AppPalette.of(context).textSecondary,
+                  selectedBackgroundColor: AppPalette.of(context).isDark
+                      ? AppPalette.of(context).accent
+                      : AppColors.accentBlue,
+                  selectedForegroundColor: AppPalette.of(context).isDark
+                      ? AppColors.nightBlue
+                      : Colors.white,
+                  side: BorderSide(color: AppPalette.of(context).border),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
                   textStyle: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
+                    fontFamily: 'AppSans',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
@@ -250,32 +260,38 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
   }
 
   Widget _createFamilyForm(AppState appState) {
+    final palette = AppPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Row(
+        Row(
           children: [
-            Icon(Icons.family_restroom_rounded, color: AppColors.accentBlue),
-            SizedBox(width: 10),
+            Icon(
+              Icons.family_restroom_rounded,
+              color: palette.isDark
+                  ? AppColors.lanternGold
+                  : AppColors.nightBlue,
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 'Tạo gia đình của bạn',
                 style: TextStyle(
-                  fontSize: 17,
+                  fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
+                  color: palette.textPrimary,
                 ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Người tạo gia đình là Phụ huynh. Sau đó bạn tạo mã mời để thêm con hoặc phụ huynh khác.',
           style: TextStyle(
-            fontSize: 13,
-            height: 1.4,
-            color: AppColors.textSecondary,
+            fontSize: 14.5,
+            height: 1.45,
+            color: palette.textSecondary,
           ),
         ),
         const SizedBox(height: 16),
@@ -289,29 +305,29 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
             icon: Icons.home_rounded,
           ),
         ),
-        const SizedBox(height: 12),
-        Row(
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text(
+            Text(
               'Bạn là:',
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 14.5,
                 fontWeight: FontWeight.w700,
-                color: AppColors.textSecondary,
+                color: palette.textSecondary,
               ),
             ),
-            const SizedBox(width: 10),
-            for (final rel in const ['Bố', 'Mẹ']) ...[
+            for (final rel in const ['Bố', 'Mẹ'])
               ChoiceChip(
-                label: Text(rel),
+                label: Text(rel, style: const TextStyle(fontSize: 14.5)),
                 selected: _creatorRelation == rel,
                 onSelected: (_) => setState(() => _creatorRelation = rel),
               ),
-              const SizedBox(width: 8),
-            ],
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         FilledButton.icon(
           key: const Key('create_family_btn'),
           onPressed: _busy
@@ -323,19 +339,19 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                     return;
                   }
                   _run(
-                    () => appState.createFamily(
-                      name,
-                      relation: _creatorRelation,
-                    ),
+                    () =>
+                        appState.createFamily(name, relation: _creatorRelation),
                     'Đã tạo gia đình “$name”',
                   );
                 },
           icon: const Icon(Icons.add_home_rounded),
           label: const Text('Tạo gia đình'),
           style: FilledButton.styleFrom(
+            backgroundColor: AppColors.accentBlue,
+            foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 15),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
             ),
           ),
         ),
@@ -344,32 +360,33 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
   }
 
   Widget _joinFamilyForm(AppState appState) {
+    final palette = AppPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Row(
+        Row(
           children: [
-            Icon(Icons.key_rounded, color: Color(0xFF059669)),
-            SizedBox(width: 10),
+            Icon(Icons.key_rounded, color: palette.safe),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 'Tham gia bằng mã mời',
                 style: TextStyle(
-                  fontSize: 17,
+                  fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
+                  color: palette.textPrimary,
                 ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Nhập mã mời 6 số do phụ huynh trong gia đình cấp. Vai trò Phụ huynh/Con đi theo mã mời.',
           style: TextStyle(
-            fontSize: 13,
-            height: 1.4,
-            color: AppColors.textSecondary,
+            fontSize: 14.5,
+            height: 1.45,
+            color: palette.textSecondary,
           ),
         ),
         const SizedBox(height: 16),
@@ -379,10 +396,11 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           keyboardType: TextInputType.number,
           maxLength: 6,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          style: const TextStyle(
-            fontSize: 18,
+          style: TextStyle(
+            fontSize: 20,
             fontWeight: FontWeight.w800,
             letterSpacing: 4,
+            color: palette.textPrimary,
           ),
           decoration: _fieldDecoration(
             label: 'Mã mời 6 số',
@@ -391,8 +409,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
             counterText: '',
           ),
         ),
-        const SizedBox(height: 14),
-        OutlinedButton.icon(
+        const SizedBox(height: 16),
+        FilledButton.icon(
           key: const Key('join_family_btn'),
           onPressed: _busy
               ? null
@@ -409,10 +427,12 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 },
           icon: const Icon(Icons.group_add_rounded),
           label: const Text('Tham gia gia đình'),
-          style: OutlinedButton.styleFrom(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.accentBlue,
+            foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 15),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
             ),
           ),
         ),
@@ -426,22 +446,23 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     required IconData icon,
     String? counterText,
   }) {
+    final palette = AppPalette.of(context);
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(14),
-      borderSide: const BorderSide(color: AppColors.borderLight),
+      borderSide: BorderSide(color: palette.border),
     );
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      prefixIcon: Icon(icon),
+      prefixIcon: Icon(icon, color: palette.textSecondary),
       filled: true,
-      fillColor: AppColors.surfaceSubtle,
+      fillColor: palette.surfaceSubtle,
       counterText: counterText,
       border: border,
       enabledBorder: border,
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: AppColors.accentBlue, width: 1.4),
+        borderSide: const BorderSide(color: AppColors.lanternGold, width: 1.6),
       ),
     );
   }
@@ -449,12 +470,18 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
   List<Widget> _hasFamily(AppState appState, Family family) {
     final isParent = family.iAmParent;
     final parents = family.parents;
-    // Mục "Con / thành viên khác" gồm cả thành viên backend chưa trả vai
-    // trò (role null) để không ai bị ẩn khỏi danh sách.
-    final others = family.members
-        .where((member) => !member.isParent)
+    final children = family.children;
+    // Thành viên còn lại (Ông/Bà hoặc backend chưa trả vai trò) xếp sau
+    // phụ huynh và con để không ai bị ẩn khỏi danh sách.
+    final remainingMembers = family.members
+        .where((member) => !member.isParent && !member.isChild)
         .toList(growable: false);
-    final todayTaskCount = appState.todayFamilyTasks.length;
+    final orderedMembers = <FamilyMember>[
+      ...parents,
+      ...children,
+      ...remainingMembers,
+    ];
+    final pendingTaskCount = appState.pendingHouseholdTaskCount;
     final unreadCount = appState.unreadFamilyAlertCount;
 
     void open(Widget screen) =>
@@ -463,97 +490,105 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     return [
       const SizedBox(height: 16),
       Container(
-        padding: const EdgeInsets.all(16),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           gradient: AppColors.heroGradient,
           borderRadius: BorderRadius.circular(26),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(
-                    Icons.family_restroom_rounded,
-                    color: Colors.white,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
+            const Positioned.fill(child: CustomPaint(painter: PulseContours())),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        family.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(
+                          Icons.family_restroom_rounded,
                           color: Colors.white,
+                          size: 24,
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Bạn là ${family.myRoleLabel} · '
-                        '${parents.length} phụ huynh · '
-                        '${family.children.length} con',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.white70,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              family.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Bạn là ${family.myRoleLabel} · '
+                              '${parents.length} phụ huynh · '
+                              '${family.children.length} con',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FamilyRoleChip(role: family.myRole),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _statTile(
+                          key: const Key('family_stat_members'),
+                          icon: Icons.groups_rounded,
+                          value: '${family.members.length}',
+                          label: 'Thành viên',
+                          onTap: () => open(const FamilyGroupScreen()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _statTile(
+                          key: const Key('family_stat_tasks_today'),
+                          icon: Icons.checklist_rounded,
+                          value: '$pendingTaskCount',
+                          label: 'Việc cần làm',
+                          onTap: () => open(const FamilyTasksScreen()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _statTile(
+                          key: const Key('family_stat_unread_alerts'),
+                          icon: Icons.notifications_active_rounded,
+                          value: '$unreadCount',
+                          label: 'Thông báo chưa đọc',
+                          onTap: () => open(const FamilyAlertsScreen()),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                FamilyRoleChip(role: family.myRole),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _statTile(
-                    key: const Key('family_stat_members'),
-                    icon: Icons.groups_rounded,
-                    value: '${family.members.length}',
-                    label: 'Thành viên',
-                    onTap: () => open(const FamilyGroupScreen()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _statTile(
-                    key: const Key('family_stat_tasks_today'),
-                    icon: Icons.checklist_rounded,
-                    value: '$todayTaskCount',
-                    label: 'Việc hôm nay',
-                    onTap: () => open(const FamilyTasksScreen()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _statTile(
-                    key: const Key('family_stat_unread_alerts'),
-                    icon: Icons.notifications_active_rounded,
-                    value: '$unreadCount',
-                    label: 'Thông báo chưa đọc',
-                    onTap: () => open(const FamilyAlertsScreen()),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -594,7 +629,9 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
               key: const Key('family_tasks_entry'),
               icon: Icons.checklist_rounded,
               label: 'Việc nhà',
-              color: const Color(0xFF059669),
+              color: AppColors.safeGreen,
+              badge: pendingTaskCount,
+              badgeColor: AppPalette.of(context).safe,
               onTap: () => open(const FamilyTasksScreen()),
             ),
           ),
@@ -611,184 +648,16 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           ),
         ],
       ),
-      if (family.members.isEmpty) ...[
-        FamilySectionTitle('THÀNH VIÊN GIA ĐÌNH (0)'),
+      _membersSectionHeading(orderedMembers.length),
+      if (orderedMembers.isEmpty)
         _notice(
           icon: Icons.group_off_rounded,
           color: AppColors.textSecondary,
           text: 'Chưa có thành viên nào trong gia đình.',
-        ),
-      ] else ...[
-        FamilySectionTitle('PHỤ HUYNH (${parents.length})'),
-        if (parents.isEmpty)
-          _notice(
-            icon: Icons.group_off_rounded,
-            color: AppColors.textSecondary,
-            text: 'Chưa có phụ huynh nào trong gia đình.',
-          )
-        else
-          for (final member in parents) ...[
-            _memberTile(appState, family, member),
-            const SizedBox(height: 10),
-          ],
-        FamilySectionTitle('CON / THÀNH VIÊN KHÁC (${others.length})'),
-        if (others.isEmpty)
-          _notice(
-            icon: Icons.child_care_rounded,
-            color: AppColors.textSecondary,
-            text: 'Chưa có con hoặc thành viên khác trong gia đình.',
-          )
-        else
-          for (final member in others) ...[
-            _memberTile(appState, family, member),
-            const SizedBox(height: 10),
-          ],
-      ],
+        )
+      else
+        _membersGroupContainer(appState, family, orderedMembers),
       ..._safeZonesSection(appState, family, isParent),
-      const SizedBox(height: 12),
-      Material(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          key: const Key('family_trust_circle_tile'),
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => open(const TrustCircleScreen()),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.borderLight),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: const Icon(
-                    Icons.handshake_rounded,
-                    color: Color(0xFF059669),
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Vòng tin cậy (SOS khẩn cấp)',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        '${appState.ownedTrustContacts.length} liên hệ ngoài gia đình • Chỉ mở khi có SOS',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (appState.activeTrustSosGrants.isNotEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    margin: const EdgeInsets.only(right: 6),
-                    decoration: BoxDecoration(
-                      color: AppColors.danger,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '${appState.activeTrustSosGrants.length} SOS',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textSecondary,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      const SizedBox(height: 10),
-      Material(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          key: const Key('family_sos_drill_tile'),
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => open(const SosDrillScreen()),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.borderLight),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: const Icon(
-                    Icons.campaign_rounded,
-                    color: Color(0xFFB45309),
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Diễn tập SOS hằng tháng',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        appState.sosDrillCadence.isDue
-                            ? 'Đến kỳ kiểm tra định kỳ • Không tạo SOS thật'
-                            : 'Đã diễn tập tháng này • Xem báo cáo nhận tin',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.textSecondary,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
       if (isParent && appState.outgoingFamilyInvitations.isNotEmpty) ...[
         FamilySectionTitle(
           'LỜI MỜI ĐANG CHỜ (${appState.outgoingFamilyInvitations.length})',
@@ -799,7 +668,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
         ],
       ],
       if (family.iAmChild) ...[
-        const SizedBox(height: 4),
+        const SizedBox(height: 12),
         Container(
           key: const Key('child_cannot_leave_notice'),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -896,6 +765,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     required Color color,
     required VoidCallback? onTap,
     int badge = 0,
+    Color? badgeColor,
   }) => Material(
     color: AppColors.surface,
     borderRadius: BorderRadius.circular(18),
@@ -933,7 +803,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                         vertical: 1,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.danger,
+                        color: badgeColor ?? AppColors.danger,
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
@@ -970,28 +840,406 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     ),
   );
 
-  Widget _memberTile(AppState appState, Family family, FamilyMember member) {
-    final isMe = member.uid == appState.currentUserUid;
-    final canManage = family.iAmParent && !isMe;
+  Widget _membersSectionHeading(int count) {
+    final palette = AppPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
+      child: Text(
+        'Thành viên gia đình ($count)',
+        key: const Key('family_members_section_title'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.1,
+          color: palette.textPrimary,
+        ),
+      ),
+    );
+  }
 
-    // Pin/trạng thái kết nối lấy từ dữ liệu vị trí đã giải mã trong
-    // AppState (khớp theo uid); thành viên chưa chia sẻ vị trí thì
-    // không có bản ghi và hiển thị "Pin —" thay vì số liệu giả.
-    FamilyMemberItem? presence;
+  Widget _membersGroupContainer(
+    AppState appState,
+    Family family,
+    List<FamilyMember> orderedMembers,
+  ) {
+    final palette = AppPalette.of(context);
+    return Container(
+      key: const Key('family_members_container'),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: palette.border, width: 1.0),
+        boxShadow: [
+          BoxShadow(
+            color: palette.isDark
+                ? const Color(0x24050C14)
+                : const Color(0x0A212142),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < orderedMembers.length; i++) ...[
+              _memberTile(appState, family, orderedMembers[i]),
+              if (i < orderedMembers.length - 1)
+                Divider(
+                  height: 1,
+                  thickness: 0.8,
+                  indent: 69,
+                  endIndent: 14,
+                  color: palette.divider,
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  FamilyMemberItem? _presenceForMember(AppState appState, String uid) {
     for (final item in appState.familyMembers) {
-      if (item.id == member.uid) {
-        presence = item;
-        break;
+      if (item.id == uid) return item;
+    }
+    return null;
+  }
+
+  String _memberRelationOrRole(FamilyMember member) {
+    final rel = member.relation?.trim();
+    if (rel != null && rel.isNotEmpty) return rel;
+    return member.roleLabel;
+  }
+
+  /// Nhãn thời điểm cập nhật dùng cho dòng phụ danh sách (ví dụ "Cập nhật 18:39"),
+  /// bỏ qua các chuỗi trạng thái chung để tránh lặp thông tin kết nối.
+  String? _extractListUpdateLabel(FamilyMemberItem? presence) {
+    final raw = presence?.lastUpdated?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    if (raw.startsWith('Đã kết nối') ||
+        raw == 'Đang ẩn vị trí' ||
+        raw == 'Đã tạm dừng chia sẻ') {
+      return null;
+    }
+    return raw;
+  }
+
+  /// Thời điểm cập nhật hiển thị trong Bottom Sheet chi tiết (nếu có dữ liệu thật).
+  String? _extractDetailUpdateTime(FamilyMemberItem? presence) {
+    final label = _extractListUpdateLabel(presence);
+    if (label == null) return null;
+    if (label.startsWith('Cập nhật ')) {
+      final stripped = label.substring('Cập nhật '.length).trim();
+      if (stripped.isNotEmpty) return stripped;
+    }
+    return label;
+  }
+
+  Color _lowBatteryColor(AppPalette palette) =>
+      palette.isDark ? AppColors.lanternGold : const Color(0xFFD97706);
+
+  IconData _batteryIconFor(int? battery) {
+    if (battery == null) return Icons.battery_unknown_rounded;
+    final pct = battery.clamp(0, 100);
+    if (pct <= 20) return Icons.battery_alert_rounded;
+    if (pct >= 85) return Icons.battery_full_rounded;
+    if (pct >= 50) return Icons.battery_5_bar_rounded;
+    return Icons.battery_3_bar_rounded;
+  }
+
+  Color _batteryIconColor(int? battery, AppPalette palette) {
+    if (battery == null) return palette.iconInactive;
+    if (battery <= 20) return _lowBatteryColor(palette);
+    return palette.safe;
+  }
+
+  Color _batteryTextColor(int? battery, AppPalette palette) {
+    if (battery == null) return palette.textSecondary;
+    if (battery <= 20) return _lowBatteryColor(palette);
+    return palette.textSecondary;
+  }
+
+  String _vietnameseProtectionIssue(String rawCode) {
+    final trimmed = rawCode.trim();
+    if (trimmed.isEmpty) {
+      return 'Cần kiểm tra cài đặt quyền và pin trên thiết bị.';
+    }
+    return switch (trimmed) {
+      ProtectionIssueCode.batteryOptimizationActive =>
+        'Chế độ tiết kiệm pin có thể làm gián đoạn cập nhật vị trí.',
+      ProtectionIssueCode.backgroundLocationMissing =>
+        'Chưa cho phép ứng dụng truy cập vị trí khi chạy nền.',
+      ProtectionIssueCode.gpsDisabled =>
+        'Thiết bị đang tắt dịch vụ định vị vị trí.',
+      ProtectionIssueCode.locationPermissionDenied =>
+        'Ứng dụng chưa được cấp quyền truy cập vị trí.',
+      ProtectionIssueCode.notificationsDisabled =>
+        'Thông báo khẩn cấp đang bị tắt trên thiết bị.',
+      ProtectionIssueCode.backgroundServiceStopped =>
+        'Chức năng cập nhật vị trí chạy nền đang tạm dừng.',
+      _ => _sanitizeCustomProtectionIssue(trimmed),
+    };
+  }
+
+  String _sanitizeCustomProtectionIssue(String raw) {
+    final lower = raw.toLowerCase();
+    final looksLikeInternalCode =
+        RegExp(r'^[a-zA-Z0-9_.:-]+$').hasMatch(raw) ||
+        lower.contains('kill') ||
+        lower.contains('background_') ||
+        lower.contains('battery_optimization') ||
+        lower.contains('exception') ||
+        lower.contains('daemon');
+    if (looksLikeInternalCode) {
+      return 'Cần kiểm tra cài đặt quyền và pin trên thiết bị.';
+    }
+    return raw;
+  }
+
+  List<String> _vietnameseProtectionIssues(List<String> issues) {
+    if (issues.isEmpty) {
+      return const <String>[
+        'Cần kiểm tra cài đặt quyền và pin trên thiết bị.',
+      ];
+    }
+    final seen = <String>{};
+    final result = <String>[];
+    for (final issue in issues) {
+      final sentence = _vietnameseProtectionIssue(issue);
+      if (seen.add(sentence)) {
+        result.add(sentence);
       }
     }
+    return result;
+  }
+
+  void _focusMemberOnMap(
+    AppState appState,
+    FamilyMember member,
+    FamilyMemberItem? presence,
+  ) {
+    final exitAlert = appState.activeExitAlertFor(member.uid);
+    appState.setSelectedNavIndex(2);
+    if (presence?.location != null) {
+      appState.focusLocation(presence!.location!, memberId: member.uid);
+    } else if (exitAlert != null &&
+        (exitAlert.lat != 0 || exitAlert.lng != 0)) {
+      appState.focusLocation(
+        LatLng(exitAlert.lat, exitAlert.lng),
+        memberId: member.uid,
+      );
+    }
+  }
+
+  bool? _resolveDeviceOnlineState(AppState appState) {
+    final err = (appState.familyError ?? '').toLowerCase();
+    if (err.contains('kết nối') ||
+        err.contains('mạng') ||
+        err.contains('máy chủ')) {
+      return false;
+    }
+    return appState.realtimeService?.isConnected;
+  }
+
+  /// Trạng thái kết nối thực tế dùng cho chấm avatar, dòng phụ và chi tiết.
+  /// Phân biệt rõ mất kết nối mạng Internet (chấm xám) với cảnh báo mất tín
+  /// hiệu định vị của thành viên từ watchdog (chấm đỏ).
+  ({
+    String detailLabel,
+    String listStatusLabel,
+    Color dotColor,
+    Color detailColor,
+    IconData detailIcon,
+    bool isSignalLost,
+    bool isGhost,
+    bool isConnected,
+    bool isOffline,
+  })
+  _connectionStatus({
+    required AppState appState,
+    required FamilyMember member,
+    required FamilyMemberItem? presence,
+    required bool isMe,
+    required AppPalette palette,
+  }) {
+    final deviceOnline = _resolveDeviceOnlineState(appState);
+    if(member.locationPaused || member.emergencyOnlySharing || !member.canViewLocation && !member.guardianLocked) {
+      final text=member.pauseUntil==null?'Đã dừng chia sẻ':'Tạm dừng đến ${familyDateTimeLabel(member.pauseUntil)}';
+      return (detailLabel:text,listStatusLabel:text,dotColor:palette.iconInactive,
+        detailColor:palette.textSecondary,detailIcon:Icons.location_off_outlined,
+        isSignalLost:false,isGhost:false,isConnected:false,isOffline:false);
+    }
+    final actualSignalLost = !isMe && member.signalLostSince != null;
+    if (actualSignalLost) {
+      return (
+        detailLabel: 'Mất tín hiệu định vị',
+        listStatusLabel: 'Mất tín hiệu',
+        dotColor: AppColors.danger,
+        detailColor: AppColors.danger,
+        detailIcon: Icons.signal_cellular_off_rounded,
+        isSignalLost: true,
+        isGhost: false,
+        isConnected: false,
+        isOffline: false,
+      );
+    }
+    final ghost =
+        (isMe && appState.isGhostMode) ||
+        member.isGhost ||
+        (presence?.isGhost ?? false);
+    if (ghost) {
+      return (
+        detailLabel: 'Đang ẩn vị trí',
+        listStatusLabel: 'Đang ẩn vị trí',
+        dotColor: palette.iconInactive,
+        detailColor: palette.textSecondary,
+        detailIcon: Icons.visibility_off_rounded,
+        isSignalLost: false,
+        isGhost: true,
+        isConnected: false,
+        isOffline: false,
+      );
+    }
+    if (isMe) {
+      if (deviceOnline == true) {
+        return (
+          detailLabel: 'Đang kết nối',
+          listStatusLabel: 'Đang kết nối',
+          dotColor: palette.safe,
+          detailColor: palette.safe,
+          detailIcon: Icons.wifi_rounded,
+          isSignalLost: false,
+          isGhost: false,
+          isConnected: true,
+          isOffline: false,
+        );
+      }
+      if (deviceOnline == false) {
+        return (
+          detailLabel: 'Mất kết nối mạng',
+          listStatusLabel: 'Mất kết nối',
+          dotColor: palette.iconInactive,
+          detailColor: palette.textSecondary,
+          detailIcon: Icons.wifi_off_rounded,
+          isSignalLost: false,
+          isGhost: false,
+          isConnected: false,
+          isOffline: true,
+        );
+      }
+      return (
+        detailLabel: 'Chưa xác định kết nối',
+        listStatusLabel: 'Chưa xác định',
+        dotColor: palette.iconInactive,
+        detailColor: palette.textSecondary,
+        detailIcon: Icons.sync_rounded,
+        isSignalLost: false,
+        isGhost: false,
+        isConnected: false,
+        isOffline: false,
+      );
+    }
+    if (deviceOnline == false) {
+      return (
+        detailLabel: 'Mất kết nối mạng',
+        listStatusLabel: 'Mất kết nối',
+        dotColor: palette.iconInactive,
+        detailColor: palette.textSecondary,
+        detailIcon: Icons.wifi_off_rounded,
+        isSignalLost: false,
+        isGhost: false,
+        isConnected: false,
+        isOffline: true,
+      );
+    }
+    if (presence == null) {
+      return (
+        detailLabel: 'Chưa có dữ liệu',
+        listStatusLabel: 'Chưa có dữ liệu',
+        dotColor: palette.iconInactive,
+        detailColor: palette.textSecondary,
+        detailIcon: Icons.cloud_off_rounded,
+        isSignalLost: false,
+        isGhost: false,
+        isConnected: false,
+        isOffline: false,
+      );
+    }
+    if (presence.isPending) {
+      return (
+        detailLabel: 'Đang chờ kết nối',
+        listStatusLabel: 'Đang chờ kết nối',
+        dotColor: palette.iconInactive,
+        detailColor: _lowBatteryColor(palette),
+        detailIcon: Icons.hourglass_top_rounded,
+        isSignalLost: false,
+        isGhost: false,
+        isConnected: false,
+        isOffline: false,
+      );
+    }
+    if (presence.isSharing || presence.location != null) {
+      final hasVerifiedLiveData =
+          deviceOnline == true ||
+          presence.location != null ||
+          _extractListUpdateLabel(presence) != null;
+      if (hasVerifiedLiveData) {
+        return (
+          detailLabel: 'Đang kết nối',
+          listStatusLabel: 'Đang kết nối',
+          dotColor: palette.safe,
+          detailColor: palette.safe,
+          detailIcon: Icons.wifi_rounded,
+          isSignalLost: false,
+          isGhost: false,
+          isConnected: true,
+          isOffline: false,
+        );
+      }
+      return (
+        detailLabel: 'Chưa xác định kết nối',
+        listStatusLabel: 'Chưa xác định',
+        dotColor: palette.iconInactive,
+        detailColor: palette.textSecondary,
+        detailIcon: Icons.sync_rounded,
+        isSignalLost: false,
+        isGhost: false,
+        isConnected: false,
+        isOffline: false,
+      );
+    }
+    return (
+      detailLabel: 'Chưa chia sẻ vị trí',
+      listStatusLabel: 'Chưa chia sẻ vị trí',
+      dotColor: palette.iconInactive,
+      detailColor: palette.textSecondary,
+      detailIcon: Icons.location_off_rounded,
+      isSignalLost: false,
+      isGhost: false,
+      isConnected: false,
+      isOffline: false,
+    );
+  }
+
+  Widget _memberTile(AppState appState, Family family, FamilyMember member) {
+    final palette = AppPalette.of(context);
+    final isMe = member.uid == appState.currentUserUid;
+    final presence = _presenceForMember(appState, member.uid);
     final battery = presence?.battery ?? (isMe ? appState.batteryLevel : null);
-    final (statusLabel, statusColor, statusIcon) = _connectionStatus(
+    final conn = _connectionStatus(
+      appState: appState,
       member: member,
       presence: presence,
       isMe: isMe,
+      palette: palette,
     );
-    final threshold = member.signalThresholdMinutes;
-    final isSignalLost = member.signalLostSince != null && !isMe;
+    final isSignalLost = conn.isSignalLost;
     final isOutsideSafeZone =
         member.isChild &&
         family.iAmParent &&
@@ -1001,423 +1249,1122 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
         ? appState.activeExitAlertFor(member.uid)
         : null;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 260),
-      key: isUrgentAlert ? Key('member_tile_alert_${member.uid}') : null,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: isUrgentAlert ? const Color(0xFFFEF2F2) : AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
+    final canViewProtection = family.iAmParent || isMe;
+    final health = canViewProtection
+        ? appState.protectionHealthService.healthForMember(member.uid)
+        : null;
+    final showHealthWarning =
+        health != null && (health.isCritical || health.isDegraded);
+
+    final relationText = _memberRelationOrRole(member);
+    final updateLabel = _extractListUpdateLabel(presence);
+    final dotColor = (isSignalLost || isOutsideSafeZone)
+        ? AppColors.danger
+        : conn.dotColor;
+
+    final safeZoneAlertText = exitAlert != null
+        ? 'Ngoài vùng "${exitAlert.fenceName}"${exitAlert.distanceKm != null ? ' · Cách ${exitAlert.distanceKm!.toStringAsFixed(1)} km' : ''}'
+        : 'Đang ở ngoài vùng an toàn';
+
+    final canFocusAlertLocation =
+        presence?.location != null ||
+        (exitAlert != null && (exitAlert.lat != 0 || exitAlert.lng != 0));
+
+    return InkWell(
+      key: Key('family_member_row_${member.uid}'),
+      onTap: () => _showMemberDetailSheet(appState, family, member),
+      child: ConstrainedBox(
+        key: isUrgentAlert ? Key('member_tile_alert_${member.uid}') : null,
+        constraints: const BoxConstraints(minHeight: 76),
+        child: Container(
           color: isUrgentAlert
-              ? const Color(0xFFDC2626)
-              : AppColors.borderLight,
-          width: isUrgentAlert ? 2.0 : 1.0,
-        ),
-        boxShadow: isUrgentAlert
-            ? [
-                BoxShadow(
-                  color: const Color(0xFFDC2626).withValues(alpha: 0.22),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : AppColors.softShadow,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (isUrgentAlert) ...[
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFFB91C1C), Color(0xFFDC2626)],
-                ),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    isSignalLost
-                        ? Icons.signal_cellular_off_rounded
-                        : Icons.warning_amber_rounded,
-                    color: Colors.white,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      isSignalLost
-                          ? 'MẤT TÍN HIỆU ĐỊNH VỊ'
-                          : (exitAlert != null
-                                ? 'ĐÃ RỜI "${exitAlert.fenceName}"${exitAlert.distanceKm != null ? ' · Cách ${exitAlert.distanceKm!.toStringAsFixed(1)} km' : ''}'
-                                : 'CON ĐANG Ở NGOÀI VÙNG AN TOÀN'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                      ),
+              ? AppColors.danger.withValues(alpha: palette.isDark ? 0.12 : 0.04)
+              : null,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    FamilyAvatar(
+                      name: member.displayName,
+                      photoUrl: member.photoUrl,
+                      size: 44,
+                      isChild: member.isChild,
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    onTap: () {
-                      appState.setSelectedNavIndex(2);
-                      if (presence?.location != null) {
-                        appState.focusLocation(
-                          presence!.location!,
-                          memberId: member.uid,
-                        );
-                      } else if (exitAlert != null &&
-                          (exitAlert.lat != 0 || exitAlert.lng != 0)) {
-                        appState.focusLocation(
-                          LatLng(exitAlert.lat, exitAlert.lng),
-                          memberId: member.uid,
-                        );
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        isSignalLost ? 'Vị trí cuối' : 'Xem ngay',
-                        style: const TextStyle(
-                          color: Color(0xFFB91C1C),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: Container(
+                        key: Key('member_status_dot_${member.uid}'),
+                        width: 13,
+                        height: 13,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: palette.surface, width: 2),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-          Row(
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  FamilyAvatar(
-                    name: member.displayName,
-                    photoUrl: member.photoUrl,
-                    size: 44,
-                    isChild: member.isChild,
-                  ),
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: Container(
-                      width: 13,
-                      height: 13,
-                      decoration: BoxDecoration(
-                        color: isOutsideSafeZone
-                            ? const Color(0xFFDC2626)
-                            : statusColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isMe ? '${member.displayName} (Bạn)' : member.displayName,
-                      maxLines: 1,
+                      member.displayName,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
+                      style: TextStyle(
+                        fontSize: 16,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                        color: palette.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      [
-                        member.subtitle,
-                        if (member.email != null && member.email!.isNotEmpty)
-                          member.email!,
-                      ].join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textSecondary,
-                      ),
+                    _buildMemberSubtitle(
+                      memberUid: member.uid,
+                      relationText: relationText,
+                      updateLabel: updateLabel,
+                      isMe: isMe,
+                      conn: conn,
+                      healthWarning: showHealthWarning ? health : null,
+                      palette: palette,
                     ),
-                  ],
-                ),
-              ),
-              if (canManage || (family.iAmParent && isMe))
-                PopupMenuButton<String>(
-                  key: Key('family_member_menu_${member.uid}'),
-                  tooltip: 'Quản lý thành viên',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 36,
-                  ),
-                  onSelected: (value) {
-                    switch (value) {
-                      case 'role':
-                        _showRoleDialog(appState, member);
-                      case 'signal':
-                        _showSignalDialog(appState, member);
-                      case 'remove':
-                        _confirmRemove(appState, member);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'role',
-                      child: Text(
-                        isMe
-                            ? 'Đổi xưng hô (Bố / Mẹ)'
-                            : 'Đổi vai trò Phụ huynh/Con',
+                    if (isOutsideSafeZone) ...[
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                size: 14,
+                                color: AppColors.danger,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  safeZoneAlertText,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.danger,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          GestureDetector(
+                            key: Key('member_safe_zone_locate_${member.uid}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _focusMemberOnMap(
+                              appState,
+                              member,
+                              presence,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Text(
+                                'Xem ngay',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: palette.isDark
+                                      ? AppColors.lanternGold
+                                      : AppColors.accentBlue,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    if (canManage && member.isMonitoredRole)
-                      const PopupMenuItem(
-                        value: 'signal',
-                        child: Text('Cài ngưỡng mất tín hiệu'),
-                      ),
-                    if (canManage)
-                      const PopupMenuItem(
-                        value: 'remove',
-                        child: Text('Xóa khỏi gia đình'),
-                      ),
-                  ],
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FamilyRoleChip(role: member.role),
-              _infoChip(
-                icon: statusIcon,
-                label: statusLabel,
-                color: statusColor,
-              ),
-              _infoChip(
-                icon: battery == null
-                    ? Icons.battery_unknown_rounded
-                    : battery <= 20
-                    ? Icons.battery_alert_rounded
-                    : Icons.battery_full_rounded,
-                label: battery == null
-                    ? 'Pin —'
-                    : 'Pin ${battery.clamp(0, 100)}%',
-                color: battery == null
-                    ? AppColors.textSecondary
-                    : battery <= 20
-                    ? AppColors.danger
-                    : const Color(0xFF059669),
-              ),
-              if (member.isMonitoredRole && threshold != null)
-                _infoChip(
-                  icon: threshold == 0
-                      ? Icons.notifications_off_rounded
-                      : Icons.timer_rounded,
-                  label: threshold == 0
-                      ? 'Tắt cảnh báo mất tín hiệu'
-                      : 'Mất tín hiệu >$threshold phút',
-                  color: const Color(0xFFD97706),
-                ),
-              if (member.guardianLocked)
-                _infoChip(
-                  icon: Icons.lock_rounded,
-                  label: 'Giám hộ',
-                  color: AppColors.accentBlue,
-                ),
-              if (family.iAmParent || isMe)
-                Builder(
-                  builder: (context) {
-                    final health = appState.protectionHealthService
-                        .healthForMember(member.uid);
-                    if (health == null) return const SizedBox.shrink();
-                    final chipColor = health.isCritical
-                        ? AppColors.danger
-                        : (health.isDegraded
-                              ? AppColors.warningAmber
-                              : AppColors.safeGreen);
-                    final chipLabel = health.isCritical
-                        ? 'Bảo vệ nghiêm trọng'
-                        : (health.isDegraded
-                              ? 'Cảnh báo bảo vệ'
-                              : 'Bảo vệ ổn');
-                    return InkWell(
-                      key: Key('member_health_badge_${member.uid}'),
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              ProtectionHealthScreen(familyId: family.id),
+                    ] else if (isSignalLost && canFocusAlertLocation) ...[
+                      const SizedBox(height: 4),
+                      GestureDetector(
+                        key: Key('member_signal_lost_locate_${member.uid}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _focusMemberOnMap(
+                          appState,
+                          member,
+                          presence,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(
+                            'Xem vị trí cuối',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: palette.isDark
+                                  ? AppColors.lanternGold
+                                  : AppColors.accentBlue,
+                            ),
+                          ),
                         ),
                       ),
-                      child: _infoChip(
-                        icon: health.isHealthy
-                            ? Icons.verified_user_rounded
-                            : Icons.health_and_safety_rounded,
-                        label: chipLabel,
-                        color: chipColor,
-                      ),
-                    );
-                  },
+                    ],
+                  ],
                 ),
+              ),
+              const SizedBox(width: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _batteryIconFor(battery),
+                    size: 18,
+                    color: _batteryIconColor(battery, palette),
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    battery == null ? '—' : '${battery.clamp(0, 100)}%',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: battery != null && battery <= 20
+                          ? FontWeight.w700
+                          : FontWeight.w600,
+                      color: _batteryTextColor(battery, palette),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 19,
+                    color: palette.iconInactive,
+                  ),
+                ],
+              ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  /// Trạng thái kết nối hiển thị trên thẻ thành viên, suy từ dữ liệu
-  /// thật: mất tín hiệu/ghost từ API gia đình, còn lại từ bản ghi vị
-  /// trí trong AppState.
-  (String, Color, IconData) _connectionStatus({
-    required FamilyMember member,
-    required FamilyMemberItem? presence,
+  Widget _buildMemberSubtitle({
+    required String memberUid,
+    required String relationText,
+    required String? updateLabel,
     required bool isMe,
+    required ({
+      String detailLabel,
+      String listStatusLabel,
+      Color dotColor,
+      Color detailColor,
+      IconData detailIcon,
+      bool isSignalLost,
+      bool isGhost,
+      bool isConnected,
+      bool isOffline,
+    })
+    conn,
+    required FamilyMemberProtectionHealth? healthWarning,
+    required AppPalette palette,
   }) {
-    if (member.signalLostSince != null) {
-      return (
-        'Mất tín hiệu',
-        AppColors.danger,
-        Icons.signal_cellular_off_rounded,
+    final baseStyle = TextStyle(
+      fontSize: 13,
+      height: 1.3,
+      color: palette.textSecondary,
+    );
+
+    final shieldWidget = healthWarning == null
+        ? null
+        : Tooltip(
+            message: healthWarning.isCritical
+                ? 'Bảo vệ thiết bị cần khắc phục'
+                : 'Cần chú ý thiết lập bảo vệ thiết bị',
+            child: Icon(
+              healthWarning.isCritical
+                  ? Icons.gpp_bad_rounded
+                  : Icons.gpp_maybe_rounded,
+              key: Key('member_health_warning_$memberUid'),
+              size: 15,
+              color: healthWarning.isCritical
+                  ? AppColors.danger
+                  : _lowBatteryColor(palette),
+            ),
+          );
+
+    if (conn.isSignalLost) {
+      return Wrap(
+        spacing: 5,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  '$relationText · ',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: baseStyle,
+                ),
+              ),
+              const Text(
+                'Mất tín hiệu',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.3,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.danger,
+                ),
+              ),
+            ],
+          ),
+          ?shieldWidget,
+        ],
       );
     }
-    if (member.isGhost || (presence?.isGhost ?? false)) {
-      return (
-        'Đang ẩn vị trí',
-        AppColors.textSecondary,
-        Icons.visibility_off_rounded,
+
+    if (conn.isGhost) {
+      final prefix = isMe ? '$relationText · Bạn · ' : '$relationText · ';
+      return Wrap(
+        spacing: 5,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text.rich(
+            TextSpan(
+              style: baseStyle,
+              children: [
+                TextSpan(text: prefix),
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 3),
+                    child: Icon(
+                      Icons.visibility_off_rounded,
+                      size: 13.5,
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                ),
+                const TextSpan(text: 'Đang ẩn vị trí'),
+              ],
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          ?shieldWidget,
+        ],
       );
     }
+
+    final String subtitleText;
     if (isMe) {
-      return ('Đang kết nối', AppColors.safeGreen, Icons.wifi_rounded);
+      subtitleText = conn.isOffline
+          ? '$relationText · Bạn · Mất kết nối'
+          : '$relationText · Bạn';
+    } else if (conn.isConnected) {
+      subtitleText = updateLabel != null
+          ? '$relationText · $updateLabel'
+          : relationText;
+    } else if (conn.isOffline) {
+      subtitleText = updateLabel != null
+          ? '$relationText · $updateLabel'
+          : '$relationText · Mất kết nối';
+    } else if (updateLabel != null) {
+      subtitleText = '$relationText · $updateLabel';
+    } else if (conn.listStatusLabel == 'Chưa xác định') {
+      subtitleText = relationText;
+    } else {
+      subtitleText = '$relationText · ${conn.listStatusLabel}';
     }
-    if (presence == null) {
-      return (
-        'Chưa có tín hiệu',
-        AppColors.textSecondary,
-        Icons.cloud_off_rounded,
+
+    if (shieldWidget == null) {
+      return Text(
+        subtitleText,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: baseStyle,
       );
     }
-    if (presence.isPending) {
-      return (
-        'Đang chờ kết nối',
-        const Color(0xFFD97706),
-        Icons.hourglass_top_rounded,
-      );
-    }
-    if (presence.isSharing || presence.location != null) {
-      final updated = presence.lastUpdated?.trim();
-      return (
-        updated != null && updated.isNotEmpty
-            ? 'Đang kết nối · $updated'
-            : 'Đang kết nối',
-        AppColors.safeGreen,
-        Icons.wifi_rounded,
-      );
-    }
-    return (
-      'Chưa chia sẻ vị trí',
-      const Color(0xFFD97706),
-      Icons.location_off_rounded,
+
+    return Wrap(
+      spacing: 5,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          subtitleText,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: baseStyle,
+        ),
+        shieldWidget,
+      ],
     );
   }
 
-  Widget _infoChip({
-    required IconData icon,
-    required String label,
-    required Color color,
-  }) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.1),
-      borderRadius: BorderRadius.circular(999),
-      border: Border.all(color: color.withValues(alpha: 0.22)),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 13, color: color),
-        const SizedBox(width: 4),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: color,
+  Future<void> _showMemberDetailSheet(
+    AppState appState,
+    Family initialFamily,
+    FamilyMember initialMember,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => AnimatedBuilder(
+        animation: appState,
+        builder: (sheetContext, _) {
+          final palette = AppPalette.of(sheetContext);
+          final family = appState.myFamily ?? initialFamily;
+          final member =
+              family.memberByUid(initialMember.uid) ?? initialMember;
+          final isMe = member.uid == appState.currentUserUid;
+          final canManageOther = family.iAmParent && !isMe;
+          final canEditOwnParentRelation = family.iAmParent && isMe;
+          final canViewProtection = family.iAmParent || isMe;
+
+          final presence = _presenceForMember(appState, member.uid);
+          final battery =
+              presence?.battery ?? (isMe ? appState.batteryLevel : null);
+          final conn = _connectionStatus(
+            appState: appState,
+            member: member,
+            presence: presence,
+            isMe: isMe,
+            palette: palette,
+          );
+          final isSignalLost = conn.isSignalLost;
+          final isOutsideSafeZone =
+              member.isChild &&
+              family.iAmParent &&
+              appState.isMemberOutsideSafeZone(member.uid);
+          final exitAlert = isOutsideSafeZone
+              ? appState.activeExitAlertFor(member.uid)
+              : null;
+          final dotColor = (isSignalLost || isOutsideSafeZone)
+              ? AppColors.danger
+              : conn.dotColor;
+
+          final lastUpdatedTime = _extractDetailUpdateTime(presence);
+          final emailValue =
+              (member.email != null && member.email!.trim().isNotEmpty)
+              ? member.email!.trim()
+              : 'Chưa cập nhật';
+
+          // Nhóm BẢO VỆ: chỉ hiển thị trong phạm vi quyền hiện có
+          // (phụ huynh hoặc chính người dùng đang xem hồ sơ của mình).
+          final protectionRows = <Widget>[];
+          if (canViewProtection) {
+            if (isOutsideSafeZone) {
+              final alertDesc = exitAlert != null
+                  ? 'Đã rời "${exitAlert.fenceName}"${exitAlert.distanceKm != null ? ' · Cách ${exitAlert.distanceKm!.toStringAsFixed(1)} km' : ''}'
+                  : 'Đang ở ngoài vùng an toàn';
+              protectionRows.add(
+                _detailInfoItem(
+                  palette: palette,
+                  icon: Icons.warning_amber_rounded,
+                  iconColor: AppColors.danger,
+                  label: 'Cảnh báo vùng an toàn',
+                  value: alertDesc,
+                  valueColor: AppColors.danger,
+                  trailing: TextButton(
+                    key: Key('sheet_safe_zone_action_${member.uid}'),
+                    onPressed: () {
+                      Navigator.of(sheetContext).pop();
+                      _focusMemberOnMap(appState, member, presence);
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 34),
+                    ),
+                    child: const Text(
+                      'Xem vị trí',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            if (isSignalLost) {
+              final lostSinceText = member.signalLostSince != null
+                  ? 'Mất tín hiệu định vị (${familyDateTimeLabel(member.signalLostSince)})'
+                  : 'Đang mất tín hiệu định vị';
+              protectionRows.add(
+                _detailInfoItem(
+                  palette: palette,
+                  icon: Icons.signal_cellular_off_rounded,
+                  iconColor: AppColors.danger,
+                  label: 'Cảnh báo tín hiệu',
+                  value: lostSinceText,
+                  valueColor: AppColors.danger,
+                  trailing: TextButton(
+                    key: Key('sheet_signal_lost_alerts_${member.uid}'),
+                    onPressed: () {
+                      Navigator.of(sheetContext).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const FamilyAlertsScreen(),
+                        ),
+                      );
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 34),
+                    ),
+                    child: const Text(
+                      'Chi tiết',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            final showSignalThresholdConfig =
+                (family.iAmParent && member.isMonitoredRole) ||
+                (isMe &&
+                    member.isMonitoredRole &&
+                    member.signalThresholdMinutes != null);
+            if (showSignalThresholdConfig) {
+              final threshold = member.signalThresholdMinutes ?? 30;
+              final thresholdText = threshold == 0
+                  ? 'Báo khi mất tín hiệu: Đã tắt'
+                  : 'Báo khi mất tín hiệu: Sau $threshold phút';
+              protectionRows.add(
+                _detailInfoItem(
+                  palette: palette,
+                  icon: threshold == 0
+                      ? Icons.notifications_off_outlined
+                      : Icons.timer_outlined,
+                  iconColor: threshold == 0
+                      ? palette.textSecondary
+                      : palette.accent,
+                  label: 'Cấu hình mất tín hiệu',
+                  value: thresholdText,
+                ),
+              );
+            }
+
+            final health = appState.protectionHealthService.healthForMember(
+              member.uid,
+            );
+            protectionRows.add(
+              _detailProtectionHealthItem(
+                key: Key('sheet_protection_health_${member.uid}'),
+                palette: palette,
+                health: health,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          ProtectionHealthScreen(familyId: family.id),
+                    ),
+                  );
+                },
+              ),
+            );
+
+            if (member.guardianLocked) {
+              protectionRows.add(
+                _detailInfoItem(
+                  palette: palette,
+                  icon: Icons.lock_outline_rounded,
+                  iconColor: palette.accent,
+                  label: 'Trạng thái giám hộ',
+                  value: isMe
+                      ? 'Đang được phụ huynh giám hộ vị trí'
+                      : 'Đang khóa giám hộ vị trí',
+                ),
+              );
+            }
+          }
+
+          // Nhóm QUẢN LÝ: chỉ hiển thị các hành động hợp lệ theo đúng phân quyền hiện tại.
+          final managementRows = <Widget>[];
+          if (canManageOther || canEditOwnParentRelation) {
+            managementRows.add(
+              _detailActionItem(
+                key: Key('member_action_role_${member.uid}'),
+                palette: palette,
+                icon: Icons.manage_accounts_outlined,
+                label: isMe
+                    ? 'Đổi xưng hô (Bố / Mẹ)'
+                    : 'Đổi vai trò Phụ huynh/Con',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _showRoleDialog(appState, member);
+                },
+              ),
+            );
+          }
+          if (canManageOther && member.isMonitoredRole) {
+            managementRows.add(
+              _detailActionItem(
+                key: Key('member_action_signal_${member.uid}'),
+                palette: palette,
+                icon: Icons.timer_outlined,
+                label: 'Cài ngưỡng mất tín hiệu',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _showSignalDialog(appState, member);
+                },
+              ),
+            );
+          }
+          if (canManageOther) {
+            managementRows.add(
+              _detailActionItem(
+                key: Key('member_action_remove_${member.uid}'),
+                palette: palette,
+                icon: Icons.person_remove_outlined,
+                label: 'Xóa khỏi gia đình',
+                destructive: true,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _confirmRemove(appState, member);
+                },
+              ),
+            );
+          }
+
+          final infoRows = <Widget>[
+            if(isMe || family.iAmParent && member.isChild)
+              _detailInfoItem(palette:palette,icon:Icons.privacy_tip_outlined,iconColor:palette.accent,
+                label:'Quyền riêng tư & Giám hộ',value:ageLabel(member),
+                trailing:const Icon(Icons.chevron_right),
+                onTap:(){
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const GuardianPrivacyScreen()));
+                }),
+            _detailInfoItem(
+              palette: palette,
+              icon: Icons.mail_outline_rounded,
+              iconColor: palette.textSecondary,
+              label: 'Email',
+              value: emailValue,
             ),
-          ),
-        ),
-      ],
+            _detailInfoItem(
+              palette: palette,
+              icon: member.isChild
+                  ? Icons.child_care_rounded
+                  : (member.isElder
+                        ? Icons.elderly_rounded
+                        : Icons.family_restroom_rounded),
+              iconColor: palette.accent,
+              label: 'Vai trò',
+              value: member.roleLabel,
+            ),
+            _detailInfoItem(
+              palette: palette,
+              icon: conn.detailIcon,
+              iconColor: conn.detailColor,
+              label: 'Trạng thái kết nối',
+              value: conn.detailLabel,
+              valueColor: conn.isSignalLost
+                  ? AppColors.danger
+                  : palette.textPrimary,
+            ),
+            _detailInfoItem(
+              palette: palette,
+              icon: _batteryIconFor(battery),
+              iconColor: _batteryIconColor(battery, palette),
+              label: 'Pin thiết bị',
+              value: battery == null ? '—' : '${battery.clamp(0, 100)}%',
+              valueColor: battery != null && battery <= 20
+                  ? _lowBatteryColor(palette)
+                  : palette.textPrimary,
+            ),
+            if (lastUpdatedTime != null)
+              _detailInfoItem(
+                palette: palette,
+                icon: Icons.schedule_rounded,
+                iconColor: palette.textSecondary,
+                label: 'Cập nhật gần nhất',
+                value: lastUpdatedTime,
+              ),
+          ];
+
+          return ConstrainedBox(
+            key: Key('member_detail_sheet_${member.uid}'),
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.88,
+            ),
+            child: Container(
+              decoration: BoxDecoration(
+                color: palette.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24),
+                ),
+                border: Border(
+                  top: BorderSide(color: palette.border, width: 0.8),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.border,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        16,
+                        20,
+                        MediaQuery.paddingOf(sheetContext).bottom + 24,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: SizedBox(
+                              width: 64,
+                              height: 64,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  FamilyAvatar(
+                                    name: member.displayName,
+                                    photoUrl: member.photoUrl,
+                                    size: 64,
+                                    isChild: member.isChild,
+                                  ),
+                                  Positioned(
+                                    right: 0,
+                                    bottom: 0,
+                                    child: Container(
+                                      width: 16,
+                                      height: 16,
+                                      decoration: BoxDecoration(
+                                        color: dotColor,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: palette.surface,
+                                          width: 2.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            member.displayName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 19,
+                              height: 1.25,
+                              fontWeight: FontWeight.w800,
+                              color: palette.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            isMe
+                                ? '${_memberRelationOrRole(member)} · Bạn'
+                                : _memberRelationOrRole(member),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          _detailGroupTitle('THÔNG TIN', palette),
+                          _detailGroupCard(palette, infoRows),
+                          if (protectionRows.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            _detailGroupTitle('BẢO VỆ', palette),
+                            _detailGroupCard(palette, protectionRows),
+                          ],
+                          if (managementRows.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            _detailGroupTitle('QUẢN LÝ', palette),
+                            _detailGroupCard(palette, managementRows),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _detailGroupTitle(String title, AppPalette palette) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+    child: Text(
+      title,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.5,
+        color: palette.textSecondary,
+      ),
     ),
   );
 
-  Widget _card({required Widget child}) => Container(
-    padding: const EdgeInsets.all(18),
+  Widget _detailGroupCard(AppPalette palette, List<Widget> rows) => Container(
+    clipBehavior: Clip.antiAlias,
     decoration: BoxDecoration(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: AppColors.borderLight),
-      boxShadow: AppColors.softShadow,
+      color: palette.isDark ? palette.surfaceSubtle : palette.background,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: palette.border),
     ),
-    child: child,
+    child: Material(
+      color: Colors.transparent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            rows[i],
+            if (i < rows.length - 1)
+              Divider(
+                height: 1,
+                thickness: 0.8,
+                indent: 56,
+                endIndent: 14,
+                color: palette.divider,
+              ),
+          ],
+        ],
+      ),
+    ),
   );
+
+  Widget _detailProtectionHealthItem({
+    Key? key,
+    required AppPalette palette,
+    required FamilyMemberProtectionHealth? health,
+    required VoidCallback onTap,
+  }) {
+    final (icon, iconColor, headline) = switch (health) {
+      null => (
+        Icons.shield_outlined,
+        palette.textSecondary,
+        'Chưa có dữ liệu kiểm tra',
+      ),
+      _ when health.isCritical => (
+        Icons.gpp_bad_rounded,
+        AppColors.danger,
+        'Cần khắc phục sớm',
+      ),
+      _ when health.isDegraded => (
+        Icons.gpp_maybe_rounded,
+        _lowBatteryColor(palette),
+        'Cần chú ý',
+      ),
+      _ => (Icons.verified_user_outlined, palette.safe, 'Đang bảo vệ ổn định'),
+    };
+    final hasIssues =
+        health != null && (health.isCritical || health.isDegraded);
+    final issueSentences = hasIssues
+        ? _vietnameseProtectionIssues(health.issues)
+        : const <String>[];
+    final headlineColor = (health != null && health.isCritical)
+        ? AppColors.danger
+        : (health != null && health.isDegraded
+              ? _lowBatteryColor(palette)
+              : palette.textPrimary);
+
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          crossAxisAlignment: hasIssues
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              margin: EdgeInsets.only(top: hasIssues ? 2 : 0),
+              decoration: BoxDecoration(
+                color: iconColor.withValues(
+                  alpha: palette.isDark ? 0.18 : 0.10,
+                ),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, size: 17, color: iconColor),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Tình trạng bảo vệ',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    headline,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: headlineColor,
+                    ),
+                  ),
+                  if (issueSentences.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    for (var i = 0; i < issueSentences.length; i++)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          bottom: i < issueSentences.length - 1 ? 5 : 0,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6, right: 7),
+                              child: Container(
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: iconColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                issueSentences[i],
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.38,
+                                  fontWeight: FontWeight.w500,
+                                  color: palette.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Padding(
+              padding: EdgeInsets.only(top: hasIssues ? 4 : 0),
+              child: Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: palette.iconInactive,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _detailInfoItem({
+    Key? key,
+    required AppPalette palette,
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required String value,
+    Color? valueColor,
+    VoidCallback? onTap,
+    Widget? trailing,
+  }) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: palette.isDark ? 0.18 : 0.10),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, size: 17, color: iconColor),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: valueColor ?? palette.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing],
+        ],
+      ),
+    );
+    if (onTap == null) {
+      return KeyedSubtree(key: key, child: content);
+    }
+    return InkWell(key: key, onTap: onTap, child: content);
+  }
+
+  Widget _detailActionItem({
+    Key? key,
+    required AppPalette palette,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool destructive = false,
+  }) {
+    final fg = destructive ? AppColors.danger : palette.textPrimary;
+    final iconColor = destructive ? AppColors.danger : palette.accent;
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: iconColor.withValues(
+                  alpha: palette.isDark ? 0.18 : 0.10,
+                ),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, size: 17, color: iconColor),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: destructive
+                  ? AppColors.danger.withValues(alpha: 0.7)
+                  : palette.iconInactive,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _card({required Widget child}) {
+    final palette = AppPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: palette.border),
+        boxShadow: palette.cardShadow,
+      ),
+      child: child,
+    );
+  }
 
   Widget _notice({
     required IconData icon,
     required Color color,
     required String text,
-  }) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: color.withValues(alpha: 0.25)),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, color: color, size: 20),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontSize: 13,
-              height: 1.4,
-              color: AppColors.textPrimary,
+  }) {
+    final palette = AppPalette.of(context);
+    final resolvedColor = palette.isDark && color == AppColors.accentBlue
+        ? AppColors.lanternGold
+        : color;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: resolvedColor.withValues(alpha: palette.isDark ? 0.16 : 0.08),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: resolvedColor.withValues(alpha: 0.30)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: resolvedColor, size: 21),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.45,
+                color: palette.textPrimary,
+              ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   Widget _incomingInvitationsSection(AppState appState) {
     final invites = appState.incomingFamilyInvitations;
@@ -1429,7 +2376,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
             key: Key('incoming_invite_${inv.id}'),
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
+              color: AppColors.accentBlueBg,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
                 color: AppColors.accentBlue.withValues(alpha: 0.4),
@@ -1530,7 +2477,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                         icon: const Icon(Icons.check_rounded, size: 18),
                         label: const Text('Chấp nhận'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF059669),
+                          backgroundColor: AppColors.safeGreen,
                           padding: const EdgeInsets.symmetric(vertical: 11),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -1685,18 +2632,19 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     children: [
-                      for (final rel in role == FamilyRole.parent
-                          ? const ['Mẹ', 'Bố', 'Vợ', 'Chồng']
-                          : role == FamilyRole.elder
-                          ? const ['Ông', 'Bà', 'Người cao tuổi']
-                          : const [
-                              'Chị gái',
-                              'Anh trai',
-                              'Em gái',
-                              'Em trai',
-                              'Con gái',
-                              'Con trai',
-                            ])
+                      for (final rel
+                          in role == FamilyRole.parent
+                              ? const ['Mẹ', 'Bố', 'Vợ', 'Chồng']
+                              : role == FamilyRole.elder
+                              ? const ['Ông', 'Bà', 'Người cao tuổi']
+                              : const [
+                                  'Chị gái',
+                                  'Anh trai',
+                                  'Em gái',
+                                  'Em trai',
+                                  'Con gái',
+                                  'Con trai',
+                                ])
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ChoiceChip(
@@ -1888,10 +2836,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
               SegmentedButton<String>(
                 segments: const [
                   ButtonSegment(value: FamilyRole.child, label: Text('Con')),
-                  ButtonSegment(
-                    value: FamilyRole.elder,
-                    label: Text('Ông/Bà'),
-                  ),
+                  ButtonSegment(value: FamilyRole.elder, label: Text('Ông/Bà')),
                   ButtonSegment(
                     value: FamilyRole.parent,
                     label: Text('Phụ huynh'),
@@ -1901,14 +2846,19 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 onSelectionChanged: (values) => setDialogState(() {
                   role = values.first;
                   if (role == FamilyRole.parent &&
-                      !const ['Bố', 'Mẹ', 'Vợ', 'Chồng'].contains(
-                        relationCtrl.text.trim(),
-                      )) {
+                      !const [
+                        'Bố',
+                        'Mẹ',
+                        'Vợ',
+                        'Chồng',
+                      ].contains(relationCtrl.text.trim())) {
                     relationCtrl.text = 'Mẹ';
                   } else if (role == FamilyRole.elder &&
-                      !const ['Ông', 'Bà', 'Người cao tuổi'].contains(
-                        relationCtrl.text.trim(),
-                      )) {
+                      !const [
+                        'Ông',
+                        'Bà',
+                        'Người cao tuổi',
+                      ].contains(relationCtrl.text.trim())) {
                     relationCtrl.text = 'Ông';
                   } else if (role == FamilyRole.child &&
                       const [
@@ -1929,18 +2879,19 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final rel in role == FamilyRole.parent
-                      ? const ['Bố', 'Mẹ', 'Vợ', 'Chồng']
-                      : role == FamilyRole.elder
-                      ? const ['Ông', 'Bà', 'Người cao tuổi']
-                      : const [
-                          'Chị gái',
-                          'Anh trai',
-                          'Em gái',
-                          'Em trai',
-                          'Con gái',
-                          'Con trai',
-                        ])
+                  for (final rel
+                      in role == FamilyRole.parent
+                          ? const ['Bố', 'Mẹ', 'Vợ', 'Chồng']
+                          : role == FamilyRole.elder
+                          ? const ['Ông', 'Bà', 'Người cao tuổi']
+                          : const [
+                              'Chị gái',
+                              'Anh trai',
+                              'Em gái',
+                              'Em trai',
+                              'Con gái',
+                              'Con trai',
+                            ])
                     ChoiceChip(
                       visualDensity: VisualDensity.compact,
                       label: Text(rel),
@@ -2107,7 +3058,9 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
       Row(
         children: [
           Expanded(
-            child: FamilySectionTitle('VÙNG AN TOÀN GIA ĐÌNH (${zones.length})'),
+            child: FamilySectionTitle(
+              'VÙNG AN TOÀN GIA ĐÌNH (${zones.length})',
+            ),
           ),
           if (isParent)
             TextButton.icon(
@@ -2127,7 +3080,10 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
               ),
               style: TextButton.styleFrom(
                 foregroundColor: AppColors.accentBlue,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
               ),
             ),
         ],
@@ -2174,9 +3130,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     final accent = isBreached
         ? const Color(0xFFDC2626)
         : (zone.isEnabled
-              ? (zone.isInside
-                    ? const Color(0xFF059669)
-                    : const Color(0xFFD97706))
+              ? (zone.isInside ? AppColors.safeGreen : const Color(0xFFD97706))
               : AppColors.textSecondary);
 
     return Container(
@@ -2283,7 +3237,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           if (isParent) ...[
             Switch.adaptive(
               value: zone.isEnabled,
-              activeTrackColor: const Color(0xFF059669),
+              activeTrackColor: AppColors.safeGreen,
               onChanged: _busy
                   ? null
                   : (val) => _toggleSafeZone(appState, zone, val),
@@ -2385,7 +3339,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
 
     final result = await showSafeZonePickerSheet(
       context: context,
-      targetName: initialTargetMember?.displayName ?? children.first.displayName,
+      targetName:
+          initialTargetMember?.displayName ?? children.first.displayName,
       initialTargetUid: initialTargetUid,
       targetOptions: existingZone == null ? options : null,
       initialCenter: existingZone?.center,

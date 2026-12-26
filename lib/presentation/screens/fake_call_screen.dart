@@ -124,7 +124,7 @@ class _FakeCallScreenState extends State<FakeCallScreen> {
         : 'M';
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: const Color(0xFF171730),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(28, 44, 28, 36),
@@ -307,7 +307,7 @@ class _CallToggleControl extends StatelessWidget {
               height: 56,
               child: Icon(
                 icon,
-                color: active ? const Color(0xFF0F172A) : Colors.white,
+                color: active ? const Color(0xFF171730) : Colors.white,
                 size: 24,
               ),
             ),

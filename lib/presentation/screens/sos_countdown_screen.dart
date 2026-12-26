@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sos_safe_family/core/theme/app_colors.dart';
 
 /// Màn hình đếm ngược trước khi kích hoạt SOS.
 ///
@@ -95,15 +96,19 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
         }
       },
       child: Dialog(
-      backgroundColor: const Color(0xFF18191F),
+      backgroundColor: AppColors.nightBlue,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.warning_amber_rounded, color: Colors.redAccent, size: 44),
+            const Icon(
+              Icons.crisis_alert_rounded,
+              color: AppColors.danger,
+              size: 46,
+            ),
             const SizedBox(height: 12),
             const Text(
               'CHẾ ĐỘ KHẨN CẤP SẮP KÍCH HOẠT',
@@ -111,15 +116,19 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
               style: TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w800,
-                fontSize: 17,
-                letterSpacing: 0.4,
+                fontSize: 18,
+                letterSpacing: 0.3,
               ),
             ),
             const SizedBox(height: 8),
             const Text(
               'Toạ độ của bạn sẽ được gửi tới các thành viên gia đình.\nNhấn HỦY nếu bạn ấn nhầm.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+              style: TextStyle(
+                color: Color(0xFFD9E4EE),
+                fontSize: 14.5,
+                height: 1.45,
+              ),
             ),
             const SizedBox(height: 22),
             AnimatedBuilder(
@@ -136,9 +145,12 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
                     height: 150,
                     child: CircularProgressIndicator(
                       value: progress <= 0 ? 1 : progress,
-                      strokeWidth: 8,
+                      strokeWidth: 10,
+                      strokeCap: StrokeCap.round,
                       backgroundColor: Colors.white12,
-                      valueColor: const AlwaysStoppedAnimation<Color>(Colors.redAccent),
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                        AppColors.danger,
+                      ),
                     ),
                   ),
                   Text(
@@ -161,14 +173,22 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
                 icon: const Icon(Icons.close_rounded),
                 label: const Text(
                   'HỦY',
-                  style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.2,
+                  ),
                 ),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.white38, width: 1.6),
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppColors.nightBlue,
+                  side: const BorderSide(
+                    color: AppColors.lanternGold,
+                    width: 1.6,
+                  ),
                   padding: const EdgeInsets.symmetric(vertical: 15),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
                   ),
                 ),
               ),

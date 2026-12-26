@@ -10,42 +10,47 @@ import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Design System — AppColors & AppTheme (Aura Safety V2)', () {
-    test('màu khẩn cấp SOS & Danger đúng đặc tả Aura Safety V2', () {
-      expect(AppColors.danger, const Color(0xFFEF4444));
-      expect(AppColors.sosRed, const Color(0xFFEF4444));
-      expect(AppColors.dangerBg, const Color(0xFFFEF2F2));
+  group('Design System — AppColors & AppTheme (Family Pulse)', () {
+    test('màu khẩn cấp SOS & Danger đúng đặc tả Family Pulse (#E5383B)', () {
+      expect(AppColors.danger, const Color(0xFFE5383B));
+      expect(AppColors.sosRed, const Color(0xFFE5383B));
+      expect(AppColors.dangerBg, const Color(0xFFFDECEC));
     });
 
-    test('màu bảo vệ / an toàn & accent đúng đặc tả V2', () {
-      expect(AppColors.safeGreen, const Color(0xFF10B981));
-      expect(AppColors.emeraldGreen, const Color(0xFF10B981));
-      expect(AppColors.safeBg, const Color(0xFFECFDF5));
-      expect(AppColors.accentBlue, const Color(0xFF2563EB));
+    test('màu an toàn (#087B61) & vàng đèn (#FFBF79) đúng đặc tả Family Pulse', () {
+      expect(AppColors.safeGreen, const Color(0xFF087B61));
+      expect(AppColors.emeraldGreen, const Color(0xFF087B61));
+      expect(AppColors.safeBg, const Color(0xFFE1F7EF));
+      expect(AppColors.lanternGold, const Color(0xFFFFBF79));
     });
 
-    test('màu nền, bề mặt, chữ & viền đúng đặc tả V2', () {
-      expect(AppColors.backgroundLight, const Color(0xFFF2F4F8));
+    test('màu nền trắng sương (#F6F6FC) & chữ xanh đêm (#212142) đúng đặc tả', () {
+      expect(AppColors.backgroundLight, const Color(0xFFF6F6FC));
+      expect(AppColors.mistWhite, const Color(0xFFF6F6FC));
       expect(AppColors.surface, const Color(0xFFFFFFFF));
-      expect(AppColors.primary, const Color(0xFF0F172A));
-      expect(AppColors.textPrimary, const Color(0xFF0F172A));
-      expect(AppColors.textSecondary, const Color(0xFF64748B));
-      expect(AppColors.iconInactive, const Color(0xFF94A3B8));
-      expect(AppColors.borderLight, const Color(0xFFE2E8F0));
-      expect(AppColors.divider, const Color(0xFFF1F5F9));
+      expect(AppColors.nightBlue, const Color(0xFF212142));
+      expect(AppColors.primary, const Color(0xFF212142));
+      expect(AppColors.textPrimary, const Color(0xFF212142));
+      expect(AppColors.borderLight, const Color(0xFFDFDFF0));
+      expect(AppColors.divider, const Color(0xFFEBEAF5));
     });
 
-    test('AppTheme dùng Deep Indigo-Blue làm primary, font AppSans và triệt tiêu tonal tint hồng', () {
-      final theme = AppTheme.lightTheme;
-      expect(theme.scaffoldBackgroundColor, const Color(0xFFF2F4F8));
-      expect(theme.colorScheme.primary, const Color(0xFF2563EB));
-      expect(theme.colorScheme.surface, const Color(0xFFFFFFFF));
-      expect(theme.colorScheme.surfaceTint, Colors.transparent);
-      expect(theme.colorScheme.error, const Color(0xFFEF4444));
-      expect(theme.dialogTheme.backgroundColor, const Color(0xFFFFFFFF));
-      expect(theme.dialogTheme.surfaceTintColor, Colors.transparent);
-      expect(theme.cardTheme.color, const Color(0xFFFFFFFF));
-      expect(theme.cardTheme.elevation, 0);
+    test('AppTheme hỗ trợ Light & Dark Mode với font AppSans và chữ nội dung >= 14sp', () {
+      final light = AppTheme.lightTheme;
+      expect(light.scaffoldBackgroundColor, const Color(0xFFF6F6FC));
+      expect(light.colorScheme.primary, const Color(0xFF212142));
+      expect(light.colorScheme.secondary, const Color(0xFFFFBF79));
+      expect(light.colorScheme.tertiary, const Color(0xFF087B61));
+      expect(light.colorScheme.error, const Color(0xFFE5383B));
+      expect(light.colorScheme.surfaceTint, Colors.transparent);
+      expect(light.textTheme.bodyMedium!.fontSize!, greaterThanOrEqualTo(14));
+      expect(light.textTheme.bodyLarge!.fontSize!, greaterThanOrEqualTo(14));
+
+      final dark = AppTheme.darkTheme;
+      expect(dark.brightness, Brightness.dark);
+      expect(dark.scaffoldBackgroundColor, AppColors.darkBackground);
+      expect(dark.colorScheme.primary, AppColors.lanternGold);
+      expect(dark.colorScheme.error, const Color(0xFFE5383B));
     });
   });
 
@@ -65,7 +70,7 @@ void main() {
       expect(find.text('SOS'), findsOneWidget);
     });
 
-    testWidgets('lõi tròn 56dp màu #DC2626 với viền trắng dày 4dp (tổng 64dp)',
+    testWidgets('lõi tròn 64dp màu #E5383B với viền 4dp (tổng 72dp, to nhất)',
         (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
@@ -77,10 +82,9 @@ void main() {
       await tester.pump();
 
       final size = tester.getSize(find.byKey(radarSosFabKey));
-      expect(size.width, 64);
-      expect(size.height, 64);
+      expect(size.width, 72);
+      expect(size.height, 72);
 
-      // Không còn vòng radar pulse gây cắt mép.
       expect(find.byKey(radarPulseKey), findsNothing);
     });
 
@@ -146,7 +150,7 @@ void main() {
       expect(find.byKey(radarSosFabKey), findsOneWidget);
     });
 
-    testWidgets('Floating Pill Dock nổi bo góc 34dp (kiểu Bump) có đổ bóng mềm',
+    testWidgets('Thanh điều hướng sáng bo góc 24dp có đổ bóng mềm',
         (tester) async {
       await tester.pumpWidget(const SOSFamilyApp());
       await tester.pump();
@@ -156,8 +160,8 @@ void main() {
 
       final container = tester.widget<Container>(navBarFinder);
       final decoration = container.decoration as BoxDecoration;
-      expect(decoration.color, const Color(0xFF111318).withValues(alpha: 0.92));
-      expect(decoration.borderRadius, BorderRadius.circular(34));
+      expect(decoration.color, AppColors.surface);
+      expect(decoration.borderRadius, BorderRadius.circular(24));
       expect(decoration.boxShadow, isNotEmpty);
     });
 
@@ -193,7 +197,7 @@ void main() {
     });
 
     testWidgets(
-        'FAB Trung tâm An toàn luôn sẵn sàng ở trung tâm thanh điều hướng, hiển thị icon khiên',
+        'FAB SOS tròn đỏ luôn sẵn sàng ở trung tâm thanh điều hướng, hiển thị chữ SOS',
         (tester) async {
       await tester.pumpWidget(const SOSFamilyApp());
       await tester.pump();
@@ -202,7 +206,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(radarSosFabKey),
-          matching: find.byIcon(Icons.shield_rounded),
+          matching: find.text('SOS'),
         ),
         findsOneWidget,
       );
@@ -215,7 +219,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(radarSosFabKey),
-          matching: find.byIcon(Icons.shield_rounded),
+          matching: find.text('SOS'),
         ),
         findsOneWidget,
       );

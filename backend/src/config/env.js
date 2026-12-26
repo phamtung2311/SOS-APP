@@ -79,6 +79,21 @@ export function resolveCorsOriginOption() {
   return origins;
 }
 
+/**
+ * Cấu hình bật/tắt tập trung các tính năng mở rộng ngoài phạm vi sản phẩm hiện tại.
+ * Mặc định TẮT (`false`) để tinh gọn ứng dụng tập trung vào gia đình;
+ * có thể kích hoạt lại sau này bằng biến môi trường:
+ * - `ENABLE_TRUST_CIRCLE=true`
+ * - `ENABLE_SOS_DRILL=true`
+ */
+export function isTrustCircleEnabled() {
+  return String(process.env.ENABLE_TRUST_CIRCLE ?? '').trim().toLowerCase() === 'true';
+}
+
+export function isSosDrillEnabled() {
+  return String(process.env.ENABLE_SOS_DRILL ?? '').trim().toLowerCase() === 'true';
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 3000),
@@ -86,6 +101,14 @@ export const env = {
   adminEmails: getAdminEmails(),
   get allowDemoAuth() {
     return isDemoAuthEnabled();
+  },
+  features: {
+    get trustCircle() {
+      return isTrustCircleEnabled();
+    },
+    get sosDrill() {
+      return isSosDrillEnabled();
+    },
   },
   tls: {
     keyPath: process.env.HTTPS_KEY_PATH ?? process.env.TLS_KEY_PATH ?? '',

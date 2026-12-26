@@ -301,12 +301,12 @@ class _RadarPulseIcon extends StatelessWidget {
             decoration: BoxDecoration(
               color: enabled
                   ? Colors.white.withValues(alpha: 0.22)
-                  : const Color(0xFFE2E8F0),
+                  : AppColors.borderLight,
               shape: BoxShape.circle,
             ),
             child: Icon(
               enabled ? Icons.sensors_rounded : Icons.sensors_off_rounded,
-              color: enabled ? Colors.white : const Color(0xFF64748B),
+              color: enabled ? Colors.white : const Color(0xFF656681),
               size: 22,
             ),
           ),
@@ -337,7 +337,7 @@ class InviteButtonPair extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
-                  colors: [Color(0xFF3B82F6), AppColors.accentBlue],
+                  colors: [Color(0xFF887AFF), AppColors.accentBlue],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),

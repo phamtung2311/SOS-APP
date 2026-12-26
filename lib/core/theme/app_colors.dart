@@ -1,175 +1,192 @@
 import 'package:flutter/material.dart';
 
-/// Design System V2 — "AURA SAFETY V2".
+/// Design System "Family Pulse" (Family Pulse) cho SOS Safe Family.
 ///
-/// Lấy cảm hứng từ Apple Find My, Life360 & Apple Wallet:
-/// - Nền canvas xám-lam lạnh `#F2F4F8` giúp thẻ trắng `#FFFFFF` nổi khối bằng đổ bóng mềm 2 tầng.
-/// - Màu thương hiệu Deep Indigo-Blue `#2563EB -> #1D4ED8` kết hợp bề mặt Hero Midnight Slate `#0B132B -> #1C2541`.
-/// - Màu đỏ san hô `#EF4444 -> #B91C1C` dành riêng cho SOS / Khẩn cấp / Thẻ y tế.
+/// Ấm áp, thoáng đãng, tương phản rõ ràng, dễ dùng cho cả trẻ em và ông bà:
+/// - Xanh đêm `#212142`: chữ chính, thanh điều hướng, điểm tựa thị giác.
+/// - Trắng sương `#F6F6FC`: nền sáng dịu mắt.
+/// - Vàng đèn `#FFBF79`: điểm nhấn ấm áp như ánh đèn nhà.
+/// - Xanh lá `#087B61`: trạng thái an toàn.
+/// - Đỏ `#E5383B`: CHỈ dùng cho SOS và nguy hiểm.
 class AppColors {
   const AppColors._();
 
-  // ---- Nền & Bề mặt (Background & Surface) ----
+  // ---- Bảng màu cốt lõi "Family Pulse" ----
 
-  /// Nền ứng dụng kiểu iOS 18 — xám-lam lạnh nhẹ giúp thẻ trắng bật khối.
-  static const Color backgroundLight = Color(0xFFF2F4F8);
+  /// Xanh đêm — chữ chính, thanh điều hướng, nút hành động chính.
+  static const Color nightBlue = Color(0xFF212142);
 
-  /// Bề mặt thẻ / sheet / dock / dialog — trắng thuần.
-  static const Color surface = Color(0xFFFFFFFF);
+  /// Trắng sương — nền ứng dụng sáng dịu mắt.
+  static const Color mistWhite = Color(0xFFF6F6FC);
 
-  /// Nền phụ cho input, icon box, segmented track.
-  static const Color surfaceSubtle = Color(0xFFF1F5F9);
+  /// Vàng đèn — điểm nhấn ấm áp.
+  static const Color lanternGold = Color(0xFFFFBF79);
 
-  // ---- Màu chủ đạo & Chữ (Primary & Typography) ----
+  /// Vàng hổ phách đậm — dùng cho chữ/icon điểm nhấn trên nền sáng (tương phản >= 4.5:1).
+  static const Color lanternGoldText = Color(0xFF924707);
 
-  /// Slate 900 — tiêu đề sắc nét, độ tương phản cao.
-  static const Color primary = Color(0xFF0F172A);
+  /// Nền vàng đèn dịu.
+  static const Color lanternGoldBg = Color(0xFFFFF0DF);
 
-  /// Midnight Slate Hero — đầu/cuối gradient cho thẻ tổng quan bảo mật & profile.
-  static const Color heroStart = Color(0xFF0B132B);
-  static const Color heroEnd = Color(0xFF1C2541);
-  static const Color heroMid = Color(0xFF1E3A5F);
-
-  /// Màu chữ chính.
-  static const Color textPrimary = primary;
-
-  /// Màu chữ phụ.
-  static const Color textSecondary = Color(0xFF64748B);
-
-  /// Màu icon / nhãn chưa chọn (dock inactive).
-  static const Color iconInactive = Color(0xFF94A3B8);
-
-  /// Màu icon đơn sắc trung tính.
-  static const Color iconNeutral = Color(0xFF334155);
-
-  // ---- Viền & Đường kẻ (Borders & Dividers) ----
-
-  /// Viền mảnh tinh tế (dùng cho dock nổi, input focus, chip đặc biệt).
-  static const Color borderLight = Color(0xFFE2E8F0);
-
-  /// Đường phân cách siêu mảnh trong thẻ nhóm.
-  static const Color divider = Color(0xFFF1F5F9);
-
-  // ---- Màu thương hiệu & Trạng thái (Brand Accent & Semantic) ----
-
-  /// Deep Indigo-Blue — màu nhấn thương hiệu chính.
-  static const Color accentBlue = Color(0xFF2563EB);
-  static const Color accentBlueDark = Color(0xFF1D4ED8);
-
-  /// Nền mềm cho tab active / badge info.
-  static const Color accentBlueBg = Color(0xFFEFF6FF);
-
-  /// Safe / Online — xanh ngọc lục bảo tươi sáng.
-  static const Color safeGreen = Color(0xFF10B981);
+  /// Xanh lá — trạng thái an toàn.
+  static const Color safeGreen = Color(0xFF087B61);
 
   /// Alias tương thích ngược.
   static const Color emeraldGreen = safeGreen;
 
-  /// Nền mềm Safe / Online.
-  static const Color safeBg = Color(0xFFECFDF5);
+  /// Nền xanh lá dịu (an toàn).
+  static const Color safeBg = Color(0xFFE1F7EF);
 
-  /// Warning / Cảnh báo.
-  static const Color warningAmber = Color(0xFFF59E0B);
-  static const Color warningBg = Color(0xFFFFFBEB);
-
-  // ---- Màu khẩn cấp (Danger / SOS) ----
-
-  /// Danger / SOS đỏ san hô sâu.
-  static const Color danger = Color(0xFFEF4444);
+  /// Đỏ — CHỈ dùng cho SOS và nguy hiểm.
+  static const Color danger = Color(0xFFE5383B);
 
   /// Alias cho [danger].
   static const Color sosRed = danger;
 
-  /// Nền nhẹ cho hành động nguy hiểm / banner cảnh báo.
-  static const Color dangerBg = Color(0xFFFEF2F2);
-
   /// Đỏ đậm cho chân gradient SOS / trạng thái nhấn giữ.
-  static const Color sosDark = Color(0xFFB91C1C);
+  static const Color sosDark = Color(0xFFB82427);
+
+  /// Nền nhẹ cho cảnh báo nguy hiểm / SOS.
+  static const Color dangerBg = Color(0xFFFDECEC);
+
+  // ---- Nền & Bề mặt Sáng (Light Mode) ----
+
+  static const Color backgroundLight = mistWhite;
+  static const Color surface = Color(0xFFFFFFFF);
+  static const Color surfaceSubtle = Color(0xFFEFEEFA);
+
+  // ---- Chữ & Icon Sáng ----
+
+  static const Color primary = nightBlue;
+  static const Color textPrimary = nightBlue;
+
+  /// Xanh đêm nhạt — độ tương phản > 5.5:1 trên nền trắng & trắng sương.
+  static const Color textSecondary = Color(0xFF595B78);
+  static const Color iconInactive = Color(0xFF727493);
+  static const Color iconNeutral = Color(0xFF424368);
+
+  // ---- Viền & Đường kẻ Sáng ----
+
+  static const Color borderLight = Color(0xFFDFDFF0);
+  static const Color divider = Color(0xFFEBEAF5);
+
+  // ---- Hero & Thương hiệu ----
+
+  static const Color heroStart = Color(0xFF25234F);
+  static const Color heroMid = Color(0xFF4841A8);
+  static const Color heroEnd = Color(0xFF362E93);
+
+  /// Màu tương tác chính (xanh đêm hài hòa bảng màu Family Pulse).
+  static const Color accentBlue = Color(0xFF5145CB);
+  static const Color accentBlueDark = nightBlue;
+  static const Color accentBlueBg = Color(0xFFECEAFF);
+
+  /// Cảnh báo nhẹ / điểm nhấn dùng vàng đèn.
+  static const Color warningAmber = lanternGold;
+  static const Color warningBg = lanternGoldBg;
+
+  // ---- Bảng màu Chế độ tối (Dark Mode — Đêm ấm Family Pulse) ----
+
+  static const Color darkBackground = Color(0xFF101022);
+  static const Color darkSurface = Color(0xFF1D1D35);
+  static const Color darkSurfaceSubtle = Color(0xFF292944);
+  static const Color darkNavBar = Color(0xFF1D1D35);
+  static const Color darkTextPrimary = mistWhite;
+  static const Color darkTextSecondary = Color(0xFFC3C2DD);
+  static const Color darkIconInactive = Color(0xFFAAA9C7);
+  static const Color darkBorder = Color(0xFF393957);
+  static const Color darkDivider = Color(0xFF30304B);
+  static const Color darkSafeGreen = Color(0xFF39B87E);
+  static const Color darkSafeBg = Color(0xFF15382A);
+  static const Color darkGoldBg = Color(0xFF432B20);
+  static const Color darkDangerBg = Color(0xFF3D191E);
+  static const Color darkAccentBg = Color(0xFF353161);
 
   // ---- Gradients ----
 
-  /// Gradient thương hiệu chính cho nút CTA / bong bóng chat gửi đi.
   static const LinearGradient brandGradient = LinearGradient(
-    colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+    colors: [Color(0xFF5145CB), nightBlue],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
-  /// Gradient Midnight Slate cho Hero Profile / Hero Location Sharing Card.
+  static const LinearGradient lanternGradient = LinearGradient(
+    colors: [Color(0xFFFFDC95), lanternGold],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
+
   static const LinearGradient heroGradient = LinearGradient(
-    colors: [heroStart, heroEnd],
+    colors: [heroStart, heroMid, heroEnd],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
-  /// Gradient đỏ san hô sâu cho nút SOS & đầu Thẻ Y tế khẩn cấp.
+  /// Gradient đỏ dành riêng cho nút SOS và cảnh báo khẩn cấp.
   static const LinearGradient sosGradient = LinearGradient(
-    colors: [Color(0xFFEF4444), Color(0xFFB91C1C)],
+    colors: [danger, sosDark],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
-  /// Alias tương thích cho các vùng cảnh báo SOS.
   static const LinearGradient sosGradientSoft = sosGradient;
 
-  // ---- Thông số hình học & Đổ bóng môi trường 2 tầng ----
+  // ---- Thông số hình học & Đổ bóng ----
 
-  /// Bo góc chuẩn cho Surface / Card V2 (22dp).
-  static const double cardRadius = 22.0;
-
-  /// Bo góc lớn cho Hero Card / Sheet V2 (24dp–28dp).
-  static const double heroRadius = 24.0;
-  static const double sheetRadius = 28.0;
-
-  /// Độ dày viền tối thiểu (chỉ dùng cho thành phần nổi kính mờ).
+  static const double cardRadius = 18.0;
+  static const double heroRadius = 26.0;
+  static const double sheetRadius = 24.0;
   static const double cardBorderWidth = 1.0;
 
-  /// Đổ bóng môi trường mềm 2 tầng chuẩn Aura Safety V2.
   static const List<BoxShadow> ambientShadow = [
     BoxShadow(
-      color: Color(0x0A0F172A),
-      blurRadius: 20,
-      offset: Offset(0, 8),
+      color: Color(0x0F212142),
+      blurRadius: 18,
+      offset: Offset(0, 6),
     ),
     BoxShadow(
-      color: Color(0x060F172A),
+      color: Color(0x08212142),
       blurRadius: 4,
       offset: Offset(0, 1),
     ),
   ];
 
-  /// Alias mềm cho thẻ nhỏ & nút nổi.
-  static const List<BoxShadow> softShadow = ambientShadow;
-
-  /// Đổ bóng sâu cho Floating Pill Dock & Bottom Sheet.
-  static const List<BoxShadow> dockShadow = [
+  static const List<BoxShadow> darkAmbientShadow = [
     BoxShadow(
-      color: Color(0x160F172A),
-      blurRadius: 28,
-      offset: Offset(0, 10),
-    ),
-    BoxShadow(
-      color: Color(0x080F172A),
-      blurRadius: 6,
-      offset: Offset(0, 2),
-    ),
-  ];
-
-  /// Hiệu ứng tỏa sáng đỏ san hô bán trong suốt cho nút SOS.
-  static const List<BoxShadow> sosGlowShadow = [
-    BoxShadow(
-      color: Color(0x59EF4444),
+      color: Color(0x40050C14),
       blurRadius: 18,
       offset: Offset(0, 6),
     ),
+  ];
+
+  static const List<BoxShadow> softShadow = ambientShadow;
+
+  static const List<BoxShadow> dockShadow = [
     BoxShadow(
-      color: Color(0x28B91C1C),
+      color: Color(0x2E212142),
+      blurRadius: 24,
+      offset: Offset(0, 10),
+    ),
+    BoxShadow(
+      color: Color(0x14212142),
       blurRadius: 6,
       offset: Offset(0, 2),
     ),
   ];
 
-  /// Decoration chuẩn cho Card V2: trắng thuần `#FFFFFF`, bo góc 22dp, đổ bóng mềm 2 tầng.
+  static const List<BoxShadow> sosGlowShadow = [
+    BoxShadow(
+      color: Color(0x66E5383B),
+      blurRadius: 20,
+      offset: Offset(0, 6),
+    ),
+    BoxShadow(
+      color: Color(0x33B82427),
+      blurRadius: 6,
+      offset: Offset(0, 2),
+    ),
+  ];
+
   static BoxDecoration cardDecoration({
     Color color = surface,
     Color? borderColor,
@@ -184,4 +201,136 @@ class AppColors {
             : null,
         boxShadow: shadows,
       );
+}
+
+/// Hệ khoảng cách thống nhất — thoáng, dễ chạm cho trẻ em & ông bà.
+class AppSpacing {
+  const AppSpacing._();
+
+  static const double xs = 4.0;
+  static const double sm = 8.0;
+  static const double md = 12.0;
+  static const double lg = 16.0;
+  static const double xl = 20.0;
+  static const double xxl = 24.0;
+  static const double xxxl = 32.0;
+
+  /// Vùng chạm tối thiểu chuẩn dễ tiếp cận (48×48dp).
+  static const double minTouchTarget = 48.0;
+}
+
+/// Hệ bo góc thống nhất.
+class AppRadii {
+  const AppRadii._();
+
+  static const double sm = 12.0;
+  static const double md = 16.0;
+  static const double lg = 22.0;
+  static const double xl = 28.0;
+  static const double pill = 999.0;
+}
+
+/// Bảng màu ngữ nghĩa tự động theo chế độ Sáng / Tối.
+class AppPalette {
+  const AppPalette._({
+    required this.isDark,
+    required this.background,
+    required this.surface,
+    required this.surfaceSubtle,
+    required this.navBar,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.iconInactive,
+    required this.border,
+    required this.divider,
+    required this.gold,
+    required this.goldText,
+    required this.goldBg,
+    required this.safe,
+    required this.safeBg,
+    required this.danger,
+    required this.dangerBg,
+    required this.accent,
+    required this.accentBg,
+    required this.glassBg,
+    required this.glassBorder,
+    required this.cardShadow,
+  });
+
+  final bool isDark;
+  final Color background;
+  final Color surface;
+  final Color surfaceSubtle;
+  final Color navBar;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color iconInactive;
+  final Color border;
+  final Color divider;
+  final Color gold;
+  final Color goldText;
+  final Color goldBg;
+  final Color safe;
+  final Color safeBg;
+  final Color danger;
+  final Color dangerBg;
+  final Color accent;
+  final Color accentBg;
+  final Color glassBg;
+  final Color glassBorder;
+  final List<BoxShadow> cardShadow;
+
+  static const AppPalette light = AppPalette._(
+    isDark: false,
+    background: AppColors.mistWhite,
+    surface: AppColors.surface,
+    surfaceSubtle: AppColors.surfaceSubtle,
+    navBar: AppColors.surface,
+    textPrimary: AppColors.nightBlue,
+    textSecondary: AppColors.textSecondary,
+    iconInactive: AppColors.iconInactive,
+    border: AppColors.borderLight,
+    divider: AppColors.divider,
+    gold: AppColors.lanternGold,
+    goldText: AppColors.lanternGoldText,
+    goldBg: AppColors.lanternGoldBg,
+    safe: AppColors.safeGreen,
+    safeBg: AppColors.safeBg,
+    danger: AppColors.danger,
+    dangerBg: AppColors.dangerBg,
+    accent: AppColors.accentBlue,
+    accentBg: AppColors.accentBlueBg,
+    glassBg: Color(0xF0FFFFFF),
+    glassBorder: Color(0xFFDFDFF0),
+    cardShadow: AppColors.ambientShadow,
+  );
+
+  static const AppPalette dark = AppPalette._(
+    isDark: true,
+    background: AppColors.darkBackground,
+    surface: AppColors.darkSurface,
+    surfaceSubtle: AppColors.darkSurfaceSubtle,
+    navBar: AppColors.darkNavBar,
+    textPrimary: AppColors.darkTextPrimary,
+    textSecondary: AppColors.darkTextSecondary,
+    iconInactive: AppColors.darkIconInactive,
+    border: AppColors.darkBorder,
+    divider: AppColors.darkDivider,
+    gold: AppColors.lanternGold,
+    goldText: AppColors.lanternGold,
+    goldBg: AppColors.darkGoldBg,
+    safe: AppColors.darkSafeGreen,
+    safeBg: AppColors.darkSafeBg,
+    danger: AppColors.danger,
+    dangerBg: AppColors.darkDangerBg,
+    accent: Color(0xFFBDB6FF),
+    accentBg: AppColors.darkAccentBg,
+    glassBg: Color(0xEC1D1D35),
+    glassBorder: Color(0xFF41415F),
+    cardShadow: AppColors.darkAmbientShadow,
+  );
+
+  static AppPalette of(BuildContext context) {
+    return Theme.of(context).brightness == Brightness.dark ? dark : light;
+  }
 }

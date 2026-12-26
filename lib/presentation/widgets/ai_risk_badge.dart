@@ -354,7 +354,7 @@ class _AiRiskDetailSheet extends StatelessWidget {
                   Expanded(
                     child: Text(
                       'Không phát hiện yếu tố bất thường. Thông số an toàn.',
-                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                      style: TextStyle(fontSize: 13, color: Color(0xFF656681)),
                     ),
                   ),
                 ],
@@ -393,7 +393,7 @@ class _AiRiskDetailSheet extends StatelessWidget {
             key: aiRiskRecommendationKey,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
+              color: AppColors.accentBlueBg,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0xFFBFDBFE)),
             ),

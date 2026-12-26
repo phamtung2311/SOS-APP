@@ -16,8 +16,7 @@ class FamilyGroupScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final appState = AppScope.of(context);
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
+            appBar: AppBar(
         title: const Text('Nhóm gia đình'),
         backgroundColor: AppColors.backgroundLight,
         elevation: 0,
@@ -187,7 +186,7 @@ class FamilyGroupScreen extends StatelessWidget {
                       ),
                       child: const Row(
                         children: [
-                          Icon(Icons.shield_rounded, color: Color(0xFF059669)),
+                          Icon(Icons.shield_rounded, color: AppColors.safeGreen),
                           SizedBox(width: 12),
                           Expanded(
                             child: Text(

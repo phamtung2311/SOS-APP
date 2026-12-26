@@ -434,6 +434,11 @@ void main() {
         -200,
         scrollable: mainScrollable,
       );
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const Key('pin_widget_btn'))),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('pin_widget_btn')));
       await tester.pumpAndSettle();
       expect(transport.pinWidgetCalled, isTrue);
@@ -444,6 +449,11 @@ void main() {
         200,
         scrollable: mainScrollable,
       );
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const Key('wearable_mirror_switch'))),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('wearable_mirror_switch')));
       await tester.pumpAndSettle();
       expect(appState.externalSosTriggerService.wearableMirrorEnabled, isTrue);
@@ -455,6 +465,11 @@ void main() {
         200,
         scrollable: mainScrollable,
       );
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const Key('hid_triple_press_switch'))),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('hid_triple_press_switch')));
       await tester.pumpAndSettle();
       expect(appState.externalSosTriggerService.hidTriplePressEnabled, isTrue);
@@ -478,6 +493,11 @@ void main() {
         200,
         scrollable: mainScrollable,
       );
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const Key('save_bluetooth_config_btn'))),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('save_bluetooth_config_btn')));
       await tester.pumpAndSettle();
 
@@ -494,6 +514,11 @@ void main() {
         200,
         scrollable: mainScrollable,
       );
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const Key('dry_run_trigger_btn'))),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('dry_run_trigger_btn')));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(

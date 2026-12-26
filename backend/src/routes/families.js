@@ -1,3 +1,4 @@
+import { breakDecision, publicBreak } from '../services/locationBreak.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
@@ -125,6 +126,13 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
   router.get('/me', async (req, res, next) => {
     try {
       const families = await repos.families.listForUser(req.uid);
+      for (const family of families) {
+        const member = family.members.find(m => m.uid === req.uid);
+        if (member?.locationPaused) {
+          const state = await repos.families.readLocationBreak(family.id, req.uid);
+          member.hideEmergencyPosition = state.mode === 'off';
+        }
+      }
       res.json({ families });
     } catch (err) {
       next(err);
@@ -448,8 +456,9 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       const target = family.members.find((m) => m.uid === targetUid);
       if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
 
-      // Ràng buộc bảo vệ trẻ em: tài khoản con không được phép tự rời khỏi gia đình.
-      if (isSelfLeave && target.role === 'child') {
+      // Ràng buộc bảo vệ trẻ em: tài khoản con vị thành niên / chưa xác định tuổi không tự rời gia đình;
+      // thành viên đã từ đủ 18 tuổi (independent) không bị khóa cưỡng chế theo vai trò con.
+      if (isSelfLeave && target.role === 'child' && target.ageGroup !== 'independent') {
         return next(
           httpError(
             403,
@@ -525,6 +534,195 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       res.json({
         signalSettings: { familyId: family.id, uid: targetUid, thresholdMinutes: threshold },
         member,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Chính sách giám hộ theo độ tuổi & xác nhận ngày sinh có kiểm soát (Giai đoạn 1/3) ---
+  // Only the owner and their current guardian can read a pending request.
+  router.get('/:familyId/location-break', async (req, res, next) => {
+    try {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      const requests = [];
+      let own = {};
+      for (const m of family.members) {
+        if (m.uid !== req.uid && !(me.role === 'parent' &&
+            m.guardianPolicy?.guardianUid === req.uid &&
+            m.guardianPolicy.requiresGuardianApprovalForRoutinePause)) continue;
+        const b = await repos.families.readLocationBreak(family.id, m.uid);
+        if (b.until && Date.parse(b.until) <= Date.now()) continue;
+        if (m.uid === req.uid) own = b;
+        else if (b.mode === 'request' && b.guardian === req.uid) {
+          requests.push({ uid: m.uid, id: b.id, minutes: b.minutes });
+        }
+      }
+      res.json({ own, requests });
+    } catch (err) { next(err); }
+  });
+
+  router.post('/:familyId/location-break', async (req, res, next) => {
+    try {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      const body = req.body ?? {};
+      const owner = family.members.find(m => m.uid === (body.uid ?? req.uid));
+      if (!owner) throw httpError(404, 'NOT_FOUND', 'Không tìm thấy thành viên.');
+      const previous = await repos.families.readLocationBreak(family.id, owner.uid);
+      const value = breakDecision({ actor: me, owner, previous, body });
+      if (!await repos.families.saveLocationBreak(family.id, owner.uid, previous, value)) {
+        throw httpError(409, 'STALE', 'Dữ liệu vừa thay đổi. Hãy tải lại.');
+      }
+      const recipients = family.members.map(m => m.uid);
+      if (publicBreak(value).locationPaused) {
+        realtime?.emitToUsers(recipients.filter(id => id !== owner.uid), 'location:updated',
+          { uid: owner.uid, isSharing: false, encryptedPos: null });
+      }
+      realtime?.emitToUsers(recipients, 'family:privacy', { familyId: family.id });
+      const p = owner.guardianPolicy;
+      const decision = req.uid !== owner.uid;
+      const request = value.mode === 'request';
+      const notify = request || (body.action === 'pause' && p.notifyGuardianOnRoutinePause);
+      const recipient = decision ? owner.uid : notify ? p.guardianUid : null;
+      if (recipient) {
+        const message = decision
+          ? (body.action === 'approve' ? 'Yêu cầu tạm dừng đã được đồng ý.' : 'Yêu cầu tạm dừng đã bị từ chối.')
+          : request ? `${owner.displayName} xin tạm dừng ${value.minutes} phút. Mở Quyền riêng tư & Giám hộ để phản hồi.`
+          : `${owner.displayName} đã tạm dừng chia sẻ vị trí.`;
+        const data = { type: 'family_privacy', familyId: family.id };
+        realtime?.emitToUsers([recipient], 'family:privacy-notice', { ...data, message });
+        try {
+          const rows = await repos.users.getFcmTokensByUids([recipient]);
+          const tokens = rows.map(r => typeof r === 'string' ? r : r.fcmToken ?? r.fcm_token).filter(Boolean);
+          if (tokens.length) await fcmService?.sendFamilyAlertNotification?.({
+            tokens, title: 'Chia sẻ vị trí', body: message, data,
+          });
+        } catch { /* The pending request remains available in the privacy screen. */ }
+      }
+      res.json({ ok: true });
+    } catch (err) { next(err); }
+  });
+
+  router.get('/:familyId/members/:uid/guardian-policy', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const rawTarget = String(req.params.uid ?? '').trim();
+      const targetUid = rawTarget === 'me' ? req.uid : rawTarget;
+      const target = family.members.find((m) => m.uid === targetUid);
+      if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
+      res.json({
+        familyId: family.id,
+        uid: target.uid,
+        role: target.role,
+        relation: target.relation,
+        ageGroup: target.ageGroup ?? 'unknown',
+        guardianPolicy: target.guardianPolicy ?? null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/:familyId/members/me/sharing-policy', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const hasCanView = typeof req.body?.canViewLocation === 'boolean';
+      const hasEmergencyOnly = typeof req.body?.emergencyOnlySharing === 'boolean';
+      if (!hasCanView && !hasEmergencyOnly) {
+        return next(
+          badRequest('boolean canViewLocation or emergencyOnlySharing is required'),
+        );
+      }
+      const result = await repos.families.updateOwnFamilySharingPolicy?.(
+        family.id,
+        req.uid,
+        {
+          canViewLocation: hasCanView ? req.body.canViewLocation : undefined,
+          emergencyOnlySharing: hasEmergencyOnly ? req.body.emergencyOnlySharing : undefined,
+        },
+      );
+      if (!result || result.notFound) {
+        return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
+      }
+      if (result.forbidden) {
+        return next(
+          httpError(
+            result.status ?? 403,
+            result.reason ?? 'GUARDIAN_LOCKED',
+            result.message ?? 'Không thể thay đổi chính sách chia sẻ vị trí hiện tại.',
+          ),
+        );
+      }
+      await emitFamilyUpdated(family.id);
+      res.json({
+        member: result.member,
+        guardianPolicy: result.guardianPolicy,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const blockForeignBirthDateEdit = async (req, res, next) => {
+    try {
+      const { family, me } = await requireMember(req.params.familyId, req.uid);
+      const rawTarget = String(req.params.uid ?? '').trim();
+      const targetUid = rawTarget === 'me' ? req.uid : rawTarget;
+      const target = family.members.find((m) => m.uid === targetUid);
+      if (!target) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
+      if (targetUid === req.uid) {
+        return next(
+          badRequest('Use PUT /api/users/me/birth-date to update your own birth date'),
+        );
+      }
+      if (me.role !== 'parent') {
+        return next(httpError(403, 'FORBIDDEN', 'Only account owner can set their birth date'));
+      }
+      if (target.ageGroup === 'independent') {
+        return next(
+          httpError(
+            403,
+            'ADULT_BIRTH_DATE_PROTECTED',
+            'Không cho phép phụ huynh chỉnh sửa ngày sinh của người trưởng thành để áp đặt giám hộ.',
+          ),
+        );
+      }
+      return next(
+        httpError(
+          403,
+          'BIRTH_DATE_OWNER_ONLY',
+          'Không cho phép chỉnh sửa ngày sinh của thành viên khác; phụ huynh chỉ xác nhận ngày sinh đã khai báo.',
+        ),
+      );
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  router.put('/:familyId/members/:uid/birth-date', blockForeignBirthDateEdit);
+  router.patch('/:familyId/members/:uid/birth-date', blockForeignBirthDateEdit);
+
+  router.post('/:familyId/members/:uid/birth-date/confirm', async (req, res, next) => {
+    try {
+      const { family } = await requireMember(req.params.familyId, req.uid);
+      const targetUid = String(req.params.uid ?? '').trim();
+      const result = await repos.families.confirmMemberBirthDate?.(
+        family.id,
+        req.uid,
+        targetUid,
+        { expectedBirthDate: req.body?.birthDate },
+      );
+      if (!result) {
+        return next(httpError(501, 'NOT_IMPLEMENTED', 'Birth date confirmation unavailable'));
+      }
+      if (result.error) {
+        return next(httpError(result.status ?? 403, result.code, result.message));
+      }
+      await emitFamilyUpdated(family.id);
+      realtime?.emitToUsers(family.members.map(m => m.uid), 'family:privacy', { familyId: family.id });
+      res.json({
+        confirmation: result.confirmation,
+        member: result.member,
       });
     } catch (err) {
       next(err);
@@ -788,6 +986,28 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
 
   const spawnNextOccurrence = (task) => repos.families.spawnNextOccurrence(task);
 
+  function taskAudienceUids(family, assigneeUid, extraUids = []) {
+    const uids = new Set(
+      (family.members ?? [])
+        .filter((m) => m.role === 'parent')
+        .map((m) => m.uid),
+    );
+    if (assigneeUid) uids.add(assigneeUid);
+    for (const u of extraUids) {
+      if (u) uids.add(u);
+    }
+    return [...uids];
+  }
+
+  function parentAssignerLabel(member) {
+    const rel = typeof member?.relation === 'string' ? member.relation.trim() : '';
+    if (rel && rel.toLowerCase() !== 'phụ huynh' && rel.toLowerCase() !== 'parent') {
+      return rel;
+    }
+    const name = typeof member?.displayName === 'string' ? member.displayName.trim() : '';
+    return name || 'Bố mẹ';
+  }
+
   router.post('/:familyId/tasks', async (req, res, next) => {
     try {
       const { family } = await requireParent(req.params.familyId, req.uid);
@@ -805,13 +1025,13 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         assigneeUid,
         ...fields,
       });
-      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', { task });
+      realtime?.emitToUsers(taskAudienceUids(family, assigneeUid), 'family:task', { task });
       const parentMember = family.members.find((m) => m.uid === req.uid);
-      const parentName = parentMember?.displayName ?? 'Bố mẹ';
+      const callerLabel = parentAssignerLabel(parentMember);
       const remindHint = task.remindAt
         ? ` lúc ${new Date(task.remindAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}`
         : '';
-      const noteHint = task.description ? ` — "${task.description.trim()}"` : '';
+      const noteHint = task.description ? ` — ${task.description.trim()}` : '';
       await createFamilyAlert({
         repos,
         realtime,
@@ -819,8 +1039,8 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         familyId: family.id,
         childUid: assigneeUid,
         type: 'task_assigned',
-        title: `Lời nhắn mới từ ${parentName}`,
-        body: `${parentName} nhắn con: "${task.title}"${remindHint} nhé!${noteHint}`,
+        title: `${callerLabel} giao việc cho con`,
+        body: `${task.title}${remindHint} nhé!${noteHint}`,
         metadata: { taskId: task.id, assigneeUid },
         recipientUids: [assigneeUid],
       }).catch(() => null);
@@ -881,7 +1101,27 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         patch.overdueAlertedAt = null;
       }
       const updated = await repos.families.updateTask(family.id, task.id, patch);
-      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', { task: updated });
+      realtime?.emitToUsers(taskAudienceUids(family, updated.assigneeUid), 'family:task', { task: updated });
+      if (task.assigneeUid && task.assigneeUid !== updated.assigneeUid) {
+        realtime?.emitToUsers([task.assigneeUid], 'family:task', {
+          task: null,
+          deletedTaskId: updated.id,
+        });
+        const parentMember = family.members.find((m) => m.uid === req.uid);
+        const callerLabel = parentAssignerLabel(parentMember);
+        await createFamilyAlert({
+          repos,
+          realtime,
+          fcmService,
+          familyId: family.id,
+          childUid: updated.assigneeUid,
+          type: 'task_assigned',
+          title: `${callerLabel} giao việc cho con`,
+          body: `${updated.title} nhé!`,
+          metadata: { taskId: updated.id, assigneeUid: updated.assigneeUid },
+          recipientUids: [updated.assigneeUid],
+        }).catch(() => null);
+      }
       res.json({ task: updated });
     } catch (err) {
       next(err);
@@ -892,9 +1132,11 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
   router.delete('/:familyId/tasks/:taskId', async (req, res, next) => {
     try {
       const { family } = await requireParent(req.params.familyId, req.uid);
+      const existing = await repos.families.getTask(family.id, req.params.taskId);
+      if (!existing) return next(httpError(404, 'NOT_FOUND', 'Task not found'));
       const deleted = await repos.families.deleteTask(family.id, req.params.taskId);
       if (!deleted) return next(httpError(404, 'NOT_FOUND', 'Task not found'));
-      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', {
+      realtime?.emitToUsers(taskAudienceUids(family, existing.assigneeUid), 'family:task', {
         task: null,
         deletedTaskId: req.params.taskId,
       });
@@ -921,7 +1163,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       });
       const nextTask = await spawnNextOccurrence(updated);
       const child = family.members.find((m) => m.uid === req.uid);
-      const childName = child?.displayName ?? 'Con';
+      const childName = child?.displayName?.trim() || 'Con';
       const alert = await createFamilyAlert({
         repos,
         realtime,
@@ -929,12 +1171,12 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         familyId: family.id,
         childUid: req.uid,
         type: 'task_done',
-        title: `${childName} làm xong rồi!`,
-        body: `${childName} vừa báo đã hoàn thành "${task.title}". Bố mẹ vào khen con nhé!`,
+        title: `${childName} đã làm xong việc`,
+        body: `${task.title}.`,
         metadata: { taskId: task.id },
         recipientUids: family.members.filter((m) => m.role === 'parent').map((m) => m.uid),
       });
-      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', {
+      realtime?.emitToUsers(taskAudienceUids(family, task.assigneeUid), 'family:task', {
         task: updated,
         nextTask,
         alert,
@@ -959,7 +1201,7 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
         confirmedBy: req.uid,
       });
       const nextTask = await spawnNextOccurrence(updated);
-      realtime?.emitToUsers(family.members.map((m) => m.uid), 'family:task', {
+      realtime?.emitToUsers(taskAudienceUids(family, task.assigneeUid), 'family:task', {
         task: updated,
         nextTask,
       });

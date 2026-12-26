@@ -181,14 +181,8 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
     }
 
     return Scaffold(
-      backgroundColor: AppColors.backgroundLight,
-      appBar: AppBar(
-        title: const Text(
-          'Thẻ Y Tế Khẩn Cấp',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        backgroundColor: AppColors.backgroundLight,
-        foregroundColor: AppColors.textPrimary,
+            appBar: AppBar(
+        title: const SafetyTitle('Thẻ Y Tế Khẩn Cấp', Icons.medical_services_rounded),
         elevation: 0,
       ),
       body: ListenableBuilder(

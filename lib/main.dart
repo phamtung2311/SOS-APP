@@ -1,7 +1,4 @@
 import 'dart:async';
-
-import 'package:sos_safe_family/core/backend_config.dart';
-
 import 'dart:ui';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -9,35 +6,36 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/core/app_state.dart';
-import 'package:sos_safe_family/data/services/biometric_service.dart';
-import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
+import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/constants.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_theme.dart';
 import 'package:sos_safe_family/data/models/call_session.dart';
 import 'package:sos_safe_family/data/models/chat_notification.dart';
-import 'package:sos_safe_family/data/services/directions_service.dart';
 import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
+import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
 import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
-import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
-import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
-import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
+import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
 import 'package:sos_safe_family/presentation/screens/profile_screen.dart';
-import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
-export 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart'
-    show AuditLogScreen;
-import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart';
+import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
+import 'package:sos_safe_family/presentation/screens/sos_countdown_screen.dart';
+import 'package:sos_safe_family/presentation/widgets/emergency_panel.dart';
 import 'package:sos_safe_family/presentation/widgets/incoming_call_banner.dart';
 import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
 import 'package:sos_safe_family/presentation/widgets/safety_hub_sheet.dart';
-import 'package:sos_safe_family/presentation/widgets/sos_coordinate_share_sheet.dart';
+import 'package:sos_safe_family/presentation/widgets/sos/sos_emergency_banner.dart';
+
+export 'package:sos_safe_family/presentation/screens/safety_timeline_screen.dart'
+    show AuditLogScreen;
+export 'package:sos_safe_family/presentation/widgets/sos/sos_emergency_banner.dart'
+    show SosEmergencyBanner;
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -124,11 +122,23 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
           return;
         }
 
-        // 2c. Nhấn thông báo sự kiện gia đình -> mở màn hình Thông báo gia đình.
+        // 2c. Nhấn thông báo sự kiện gia đình -> việc nhà mở FamilyTasksScreen,
+        // các cảnh báo khác mở màn hình Thông báo gia đình.
         if (payload.startsWith('family_alert:')) {
-          navigatorKey.currentState?.push(
-            MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
-          );
+          final alertId = payload.substring('family_alert:'.length).trim();
+          final matched = _state.familyAlerts
+              .where((a) => a.id == alertId)
+              .firstOrNull;
+          if (matched != null &&
+              (matched.isTaskAssigned || matched.isTaskDone)) {
+            navigatorKey.currentState?.push(
+              MaterialPageRoute(builder: (_) => const FamilyTasksScreen()),
+            );
+          } else {
+            navigatorKey.currentState?.push(
+              MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
+            );
+          }
           return;
         }
 
@@ -177,6 +187,8 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
           },
         ),
         theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.system,
         builder: (context, child) {
           return MessengerNotificationOverlay(
             child: child ?? const SizedBox.shrink(),
@@ -328,9 +340,7 @@ class _MessengerNotificationOverlayState
       return;
     }
     if (notification.isFamilyAlert) {
-      nav?.push(
-        MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
-      );
+      nav?.push(MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()));
       return;
     }
     if (nav != null) {
@@ -370,7 +380,13 @@ class _MessengerNotificationOverlayState
       }
     }
 
-    final isVisible = notification != null && _displayNotification != null;
+    final hasActiveEmergency =
+        appState.isSosActive || appState.pendingEmergency != null;
+    // Không để thông báo chat hoặc thông báo thông thường ghi đè cảnh báo khẩn cấp.
+    final isVisible =
+        !hasActiveEmergency &&
+        notification != null &&
+        _displayNotification != null;
 
     return Stack(
       children: [
@@ -419,6 +435,28 @@ class _MessengerNotificationOverlayState
           ),
         ),
         // Banner khẩn cấp SOS toàn cục — luôn nổi trên mọi màn hình (kể cả khi đang mở phòng chat).
+        if (!appState.isSosActive && appState.pendingEmergency != null)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: FamilyEmergencyPanel(
+              alert: appState.pendingEmergency!,
+              appState: appState,
+              navigatorKey: navigatorKey,
+              onDetails: () {
+                final alert = appState.pendingEmergency;
+                final nav = navigatorKey.currentState;
+                if (alert == null || nav == null) return;
+                appState.hideEmergencyNotice(alert.id);
+                nav.push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const FamilyAlertsScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
         if (appState.isSosActive)
           Positioned(
             top: 0,
@@ -426,31 +464,22 @@ class _MessengerNotificationOverlayState
             right: 0,
             child: Material(
               type: MaterialType.transparency,
-              child: _SosEmergencyBanner(
+              child: SosEmergencyBanner(
                 appState: appState,
+                navigatorKey: navigatorKey,
                 onOpenMap: () {
                   navigatorKey.currentState?.popUntil((route) => route.isFirst);
                   appState.setSelectedNavIndex(2);
                   final active = appState.activeSos;
-                  if (active != null && (active.lat != 0 || active.lng != 0)) {
-                    String? targetMemberId;
-                    if (!appState.isMySos) {
-                      for (final m in appState.familyMembers) {
-                        final sameName =
-                            m.name.toLowerCase() ==
-                                active.senderName.toLowerCase() ||
-                            m.displayName.toLowerCase() ==
-                                active.senderName.toLowerCase();
-                        if (sameName) {
-                          targetMemberId = m.id;
-                          break;
-                        }
-                      }
-                    }
+                  if (active != null && active.hasValidLocation) {
+                    final targetMemberId = !appState.isMySos
+                        ? appState.activeSosSenderUid
+                        : null;
                     appState.focusLocation(
                       LatLng(active.lat, active.lng),
                       memberId: targetMemberId,
-                      isolateMember: targetMemberId != null,
+                      isolateMember:
+                          targetMemberId != null && targetMemberId.isNotEmpty,
                     );
                   }
                 },
@@ -597,7 +626,7 @@ class _MessengerBannerCard extends StatelessWidget {
                         ),
                         child: Icon(
                           notification.isFamilyInvitation
-                              ? Icons.family_restroom_rounded
+                              ? Icons.people_rounded
                               : notification.isFamilyAlert
                               ? Icons.notifications_rounded
                               : Icons.chat_bubble,
@@ -789,9 +818,9 @@ class _MainScreenState extends State<MainScreen> {
     required AppState appState,
   }) {
     final isSelected = _selectedIndex == index;
-    // Dock đen kính mờ kiểu Bump: tab chọn là viên thuốc trắng, chữ đen.
-    const activeColor = Color(0xFF111318);
-    const inactiveColor = Color(0x99FFFFFF);
+    final palette = AppPalette.of(context);
+    final activeColor = palette.accent;
+    final inactiveColor = palette.textSecondary;
 
     return Expanded(
       child: _BottomNavItem(
@@ -899,8 +928,11 @@ class _MainScreenState extends State<MainScreen> {
                   ),
                 ),
 
-              // Banner cảnh báo gia đình realtime khi đang ở tab khác.
-              if (_selectedIndex != 2 && appState.lastFamilyAlertBanner != null)
+              // Banner cảnh báo gia đình realtime khi đang ở tab khác (không ghi đè cảnh báo SOS).
+              if (_selectedIndex != 2 &&
+                  !appState.isSosActive &&
+                  appState.pendingEmergency == null &&
+                  appState.lastFamilyAlertBanner != null)
                 Positioned(
                   top: 0,
                   left: 0,
@@ -952,6 +984,7 @@ class _MainScreenState extends State<MainScreen> {
               // Banner cảnh báo rời vùng an toàn toàn cục (đỏ nhấp nháy gấp gáp) khi đang ở tab khác ngoài Bản đồ.
               if (_selectedIndex != 2 &&
                   !appState.isSosActive &&
+                  appState.pendingEmergency == null &&
                   appState.lastGeofenceAlert != null &&
                   appState.lastGeofenceAlert!.isExit)
                 Positioned(
@@ -997,17 +1030,17 @@ class _MainScreenState extends State<MainScreen> {
                 ),
                 _buildNavItem(
                   index: 1,
-                  icon: Icons.family_restroom_outlined,
-                  activeIcon: Icons.family_restroom_rounded,
+                  icon: Icons.people_outline_rounded,
+                  activeIcon: Icons.people_rounded,
                   label: AppConstants.navTabs[1],
                   appState: appState,
                 ),
-                // Chừa khoảng giữa cân đối cho nút SOS elevated 56dp + viền trắng 4dp.
-                const SizedBox(width: 64),
+                // Chừa khoảng giữa cân đối cho nút SOS tròn đỏ lớn 72dp.
+                const SizedBox(width: 80),
                 _buildNavItem(
                   index: 2,
-                  icon: Icons.map_outlined,
-                  activeIcon: Icons.map_rounded,
+                  icon: Icons.explore_outlined,
+                  activeIcon: Icons.explore_rounded,
                   label: AppConstants.navTabs[2],
                   appState: appState,
                 ),
@@ -1026,14 +1059,15 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  /// Nút Trung tâm An toàn đặt ở chính giữa Floating Pill Dock.
-  /// - Chạm nhẹ: mở bảng Trung tâm An toàn (SOS, Đón con với, Thẻ y tế, Thiên tai, Bảo vệ).
+  /// Nút SOS tròn đỏ to nhất ở chính giữa thanh điều hướng Xanh đêm.
+  /// Giữ nguyên cơ chế kích hoạt:
+  /// - Chạm: mở bảng Công cụ an toàn (có nút Phát SOS 3-2-1 ở đầu bảng).
   /// - Nhấn giữ: vào thẳng đếm ngược SOS 3-2-1.
   Widget _buildSosFab(BuildContext context, AppState appState) {
     final disabled = appState.isSosActive || _isTriggeringSos;
     return RadarSosFab(
       isActive: appState.isSosActive,
-      hubMode: true,
+      hubMode: false,
       onTap: () => showSafetyHubSheet(
         context: context,
         appState: appState,
@@ -1124,7 +1158,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 }
 
-/// Định vị nút SOS nổi ở chính giữa Floating Pill Dock V2.
+/// Định vị nút SOS tròn đỏ to nhất (72dp) ở chính giữa thanh điều hướng.
 class _ElevatedCenterSosFabLocation extends FloatingActionButtonLocation {
   const _ElevatedCenterSosFabLocation();
 
@@ -1134,12 +1168,12 @@ class _ElevatedCenterSosFabLocation extends FloatingActionButtonLocation {
         (scaffoldGeometry.scaffoldSize.width -
             scaffoldGeometry.floatingActionButtonSize.width) /
         2.0;
-    final double fabY = scaffoldGeometry.contentBottom - 18.0;
+    final double fabY = scaffoldGeometry.contentBottom - 22.0;
     return Offset(fabX, fabY);
   }
 }
 
-/// Thanh Điều Hướng Nổi "Floating Pill Dock" — Aura Safety V2.
+/// Thanh Điều Hướng Xanh Đêm `#17324D` — phong cách "Ngọn đèn nhà".
 class _FlatBottomNavBar extends StatelessWidget {
   const _FlatBottomNavBar({required this.child});
 
@@ -1149,30 +1183,22 @@ class _FlatBottomNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: Container(
           key: navBarKey,
-          height: 68,
+          height: 74,
           decoration: BoxDecoration(
-            color: const Color(0xFF111318).withValues(alpha: 0.92),
-            borderRadius: BorderRadius.circular(34),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.16),
-              width: 1.0,
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x38111318),
-                blurRadius: 28,
-                offset: Offset(0, 12),
-              ),
-            ],
+            color: palette.navBar,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: palette.border, width: 1.1),
+            boxShadow: AppColors.dockShadow,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(34),
+            borderRadius: BorderRadius.circular(24),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: child,
@@ -1391,10 +1417,12 @@ class _BottomNavItemState extends State<_BottomNavItem> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
             decoration: BoxDecoration(
-              color: selected ? Colors.white : Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
+              color: selected
+                  ? AppPalette.of(context).accentBg
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1411,7 +1439,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                         selected ? widget.activeIcon : widget.icon,
                         key: ValueKey<bool>(selected),
                         color: color,
-                        size: 22,
+                        size: 24,
                       ),
                     ),
                     if (widget.showBadge)
@@ -1419,31 +1447,33 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                         top: -2,
                         right: -4,
                         child: Container(
-                          width: 8,
-                          height: 8,
+                          width: 9,
+                          height: 9,
                           decoration: BoxDecoration(
                             color: AppColors.danger,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 1.5),
+                            border: Border.all(
+                              color: AppColors.nightBlue,
+                              width: 1.5,
+                            ),
                           ),
                         ),
                       ),
                   ],
                 ),
-                const SizedBox(height: 2),
-                AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 180),
-                  style: TextStyle(
-                    fontFamily: AppTheme.fontFamily,
-                    fontSize: 9.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: color,
-                    letterSpacing: -0.2,
-                  ),
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                const SizedBox(height: 3),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 180),
+                    style: TextStyle(
+                      fontFamily: AppTheme.fontFamily,
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: color,
+                      height: 1.1,
+                    ),
+                    child: Text(widget.label, maxLines: 1),
                   ),
                 ),
               ],
@@ -1454,660 +1484,3 @@ class _BottomNavItemState extends State<_BottomNavItem> {
     );
   }
 }
-
-/// Banner khẩn cấp thiết kế theo phong cách Apple Dynamic Island / Floating Notification Pill.
-///
-/// Nổi trên đỉnh ứng dụng với kính mờ mỏng (frosted glass), bo tròn 22dp, đổ bóng mềm
-/// và phân tầng thị giác tương phản cao. Bảo toàn 100% các chuỗi text định danh, sự kiện
-/// và widget type `SosEmergencyBanner` / `_SosEmergencyBanner`.
-class SosEmergencyBanner extends StatelessWidget {
-  const SosEmergencyBanner({super.key, required this.appState, this.onOpenMap});
-
-  final AppState appState;
-  final VoidCallback? onOpenMap;
-
-  String _formatTime(DateTime t) =>
-      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-
-  @override
-  Widget build(BuildContext context) {
-    final SosEvent? active = appState.activeSos;
-    if (active == null || active.isResolved || !appState.isSosActive) {
-      return const SizedBox.shrink();
-    }
-
-    final bool isSender = appState.isMySos;
-    final Color baseColor = isSender
-        ? const Color(0xFFB71C1C).withValues(alpha: 0.94)
-        : const Color(0xFFC62828).withValues(alpha: 0.94);
-    final Color glowColor = isSender
-        ? const Color(0xFFB71C1C)
-        : const Color(0xFFC62828);
-
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-        child: Container(
-          decoration: BoxDecoration(
-            color: baseColor,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.22),
-              width: 1.0,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.18),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
-              ),
-              BoxShadow(
-                color: glowColor.withValues(alpha: 0.35),
-                blurRadius: 12,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: isSender
-                ? _buildSenderPill(context, active)
-                : _buildReceiverPill(context, active),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSenderPill(BuildContext context, SosEvent active) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.white,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'TRẠNG THÁI KHẨN CẤP ĐANG BẬT',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12.5,
-                    letterSpacing: 0.5,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Padding(
-            padding: const EdgeInsets.only(left: 40),
-            child: appState.isSosDelivered
-                ? Text(
-                    'Đã mã hóa E2EE • Đã gửi tới gia đình lúc ${_formatTime(active.timestamp)}',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.82),
-                      fontSize: 11,
-                      fontWeight: FontWeight.normal,
-                    ),
-                  )
-                : appState.sosError != null
-                ? const Row(
-                    children: [
-                      Icon(
-                        Icons.warning_amber_rounded,
-                        color: Color(0xFFFFCDD2),
-                        size: 14,
-                      ),
-                      SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          'Chưa gửi được tới máy chủ (Đang lưu cục bộ)',
-                          style: TextStyle(
-                            color: Color(0xFFFFCDD2),
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : Text(
-                    'Đã mã hóa E2EE • Đang gửi tới gia đình…',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.82),
-                      fontSize: 11,
-                      fontWeight: FontWeight.normal,
-                    ),
-                  ),
-          ),
-          if (appState.isRecordingSosAudio || active.hasAudio)
-            Padding(
-              padding: const EdgeInsets.only(left: 40, top: 3),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.mic_rounded,
-                    color: Colors.white.withValues(alpha: 0.92),
-                    size: 13,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      appState.isRecordingSosAudio
-                          ? 'Đang ghi âm khẩn cấp 15s (mã hóa E2EE)...'
-                          : 'Đã đính kèm bản ghi âm ${active.audioDurationSec ?? 15}s (E2EE)',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.92),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.only(left: 40),
-            child: FilledButton.icon(
-              onPressed: () async {
-                try {
-                  if (appState.biometricService.hasDuressPinSync) {
-                    if (!context.mounted) return;
-                    final pin = await showSixDigitPinDialog(
-                      context,
-                      title: 'Xác nhận tắt cảnh báo SOS',
-                      subtitle: 'Nhập mã PIN 6 số để xác nhận bạn đã an toàn.',
-                      confirmLabel: 'Xác nhận',
-                    );
-                    if (pin == null) return;
-                    final outcome = await appState.resolveSosWithPin(pin);
-                    if (outcome == PinVerificationOutcome.invalid &&
-                        context.mounted) {
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Mã PIN không đúng. Cảnh báo SOS vẫn đang bật.',
-                          ),
-                          backgroundColor: Color(0xFFD32F2F),
-                        ),
-                      );
-                    }
-                    // Khi outcome == duress: tuyệt đối không hiện SnackBar để ngụy trang hoàn toàn
-                    return;
-                  }
-                  await appState.resolveSos();
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      SnackBar(
-                        content: Row(
-                          children: [
-                            const Icon(
-                              Icons.error_outline_rounded,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Lỗi cập nhật trạng thái an toàn: $e',
-                              ),
-                            ),
-                          ],
-                        ),
-                        backgroundColor: const Color(0xFFD32F2F),
-                      ),
-                    );
-                  }
-                }
-              },
-              icon: const Icon(Icons.check_rounded, size: 15),
-              label: const Text(
-                'TÔI ĐÃ AN TOÀN',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 11,
-                  letterSpacing: 0.5,
-                ),
-              ),
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFFB71C1C),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                elevation: 0,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _openSosDirections(BuildContext context, SosEvent active) async {
-    final modalContext = navigatorKey.currentContext ?? context;
-    if (active.lat == 0 && active.lng == 0) {
-      ScaffoldMessenger.maybeOf(modalContext)?.showSnackBar(
-        const SnackBar(
-          content: Text('Chưa có tọa độ hợp lệ từ tín hiệu SOS để chỉ đường'),
-        ),
-      );
-      return;
-    }
-
-    final sosLocation = LatLng(active.lat, active.lng);
-    final matched = appState.familyMembers.where(
-      (m) =>
-          m.displayName.toLowerCase() == active.senderName.toLowerCase() ||
-          m.name.toLowerCase() == active.senderName.toLowerCase(),
-    );
-    final targetMember = matched.isNotEmpty
-        ? matched.first.copyWith(location: sosLocation, isSharing: true)
-        : FamilyMemberItem(
-            id: active.sosId,
-            name: active.senderName,
-            relation: 'SOS khẩn cấp',
-            avatarColor: const Color(0xFFC62828),
-            location: sosLocation,
-            isSharing: true,
-          );
-
-    await showDirectionChoiceModal(
-      context: modalContext,
-      member: targetMember,
-      myLocation: appState.currentLocation,
-      onInAppDirections: () async {
-        navigatorKey.currentState?.popUntil((route) => route.isFirst);
-        appState.setSelectedNavIndex(2);
-
-        LatLng? myLoc = appState.currentLocation;
-        if (myLoc == null) {
-          try {
-            final last = await Geolocator.getLastKnownPosition();
-            if (last != null) {
-              myLoc = LatLng(last.latitude, last.longitude);
-            }
-          } catch (_) {}
-        }
-
-        if (myLoc == null) {
-          appState.focusLocation(sosLocation, memberId: targetMember.id);
-          final snackCtx = navigatorKey.currentContext;
-          if (snackCtx != null && snackCtx.mounted) {
-            ScaffoldMessenger.maybeOf(snackCtx)?.showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Chưa lấy được GPS của bạn để vẽ tuyến — hãy chọn Mở bằng Google Maps',
-                ),
-              ),
-            );
-          }
-          return;
-        }
-
-        final route = await DirectionsService().getRoute(
-          start: myLoc,
-          destination: sosLocation,
-          targetMemberId: targetMember.id,
-          targetMemberName: active.senderName,
-        );
-        appState.setDirectionRoute(route);
-      },
-      onGoogleMapsDirections: () {
-        DirectionsService().openGoogleMaps(
-          destination: sosLocation,
-          origin: appState.currentLocation,
-          label: 'SOS: ${active.senderName}',
-        );
-      },
-    );
-  }
-
-  void _openShareCoordinates(BuildContext context, SosEvent active) {
-    final modalContext = navigatorKey.currentContext ?? context;
-    showSosCoordinateShareSheet(
-      context: modalContext,
-      event: active,
-      myLocation: appState.currentLocation,
-    );
-  }
-
-  Widget _buildReceiverPill(BuildContext context, SosEvent active) {
-    final coordsShort =
-        '${active.lat.toStringAsFixed(4)}, ${active.lng.toStringAsFixed(4)}';
-    final batteryPart =
-        ' • Pin: ${active.batteryLevel != null ? "${active.batteryLevel}%" : "—"}';
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Header: Icon + Tên người gửi SOS + Tọa độ & Thời gian
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.warning_rounded,
-                  color: Colors.white,
-                  size: 21,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${active.senderName.toUpperCase()} GỬI SOS',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13.5,
-                        letterSpacing: 0.3,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
-                    const SizedBox(height: 2),
-                    GestureDetector(
-                      onTap: () => _openShareCoordinates(context, active),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.location_on_rounded,
-                            color: Colors.white.withValues(alpha: 0.9),
-                            size: 13,
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              '$coordsShort$batteryPart • ${_formatTime(active.timestamp)}',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 11),
-
-          // Hàng 1 (2 nút hành động chính nổi bật, rộng rãi, dễ bấm 1 tay)
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () => _openSosDirections(context, active),
-                  icon: const Icon(Icons.directions_rounded, size: 17),
-                  label: const Text(
-                    'Chỉ đường',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12.5,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFFB71C1C),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 9,
-                    ),
-                    minimumSize: const Size(0, 38),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    elevation: 0,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () => _openShareCoordinates(context, active),
-                  icon: const Icon(Icons.share_location_rounded, size: 17),
-                  label: const Text(
-                    'Chia sẻ tọa độ',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12.5,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFFFF8E1),
-                    foregroundColor: const Color(0xFF9A3412),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 9,
-                    ),
-                    minimumSize: const Size(0, 38),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    elevation: 0,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          if (appState.sosResponders.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                'Đang tới hỗ trợ: ${appState.sosResponders.map((r) => r['responderName'] ?? 'Thành viên').join(', ')}',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.92),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          // Hàng 2 (Các thao tác phụ gọn gàng: Tôi đang tới, Mở bản đồ, Nghe ghi âm, Tôi đã hỗ trợ)
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: [
-              FilledButton.icon(
-                key: const Key('sos_ack_button'),
-                onPressed: appState.iAmRespondingToSos
-                    ? null
-                    : () async {
-                        final ok = await appState.ackActiveSos();
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              ok
-                                  ? 'Đã báo bạn đang tới hỗ trợ'
-                                  : 'Chưa báo được, thử lại nhé',
-                            ),
-                          ),
-                        );
-                      },
-                icon: const Icon(Icons.directions_run_rounded, size: 14),
-                label: Text(
-                  appState.iAmRespondingToSos
-                      ? 'Bạn đang tới ✓'
-                      : 'Tôi đang tới',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 11.5,
-                  ),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF22C55E),
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: Colors.white.withValues(alpha: 0.35),
-                  disabledForegroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 7,
-                  ),
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  elevation: 0,
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: onOpenMap,
-                icon: const Icon(Icons.map_rounded, size: 14),
-                label: const Text(
-                  'Mở bản đồ',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: 0.2),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 7,
-                  ),
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  elevation: 0,
-                ),
-              ),
-              if (appState.hasIncomingSosAudio)
-                FilledButton.icon(
-                  onPressed: () {
-                    if (appState.isPlayingSosAudio) {
-                      appState.stopIncomingSosAudio();
-                    } else {
-                      appState.playIncomingSosAudio();
-                    }
-                  },
-                  icon: Icon(
-                    appState.isPlayingSosAudio
-                        ? Icons.stop_rounded
-                        : Icons.mic_rounded,
-                    size: 14,
-                  ),
-                  label: Text(
-                    appState.isPlayingSosAudio
-                        ? 'Dừng phát'
-                        : 'Nghe ghi âm (${appState.incomingSosAudioDurationSec ?? 15}s)',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 11.5,
-                    ),
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: appState.isPlayingSosAudio
-                        ? const Color(0xFFFFECB3)
-                        : Colors.white.withValues(alpha: 0.2),
-                    foregroundColor: appState.isPlayingSosAudio
-                        ? const Color(0xFF7F1D1D)
-                        : Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 7,
-                    ),
-                    minimumSize: const Size(0, 32),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
-                  ),
-                ),
-              OutlinedButton.icon(
-                onPressed: () => appState.dismissIncomingSos(),
-                icon: const Icon(
-                  Icons.check_circle_outline_rounded,
-                  size: 14,
-                  color: Colors.white,
-                ),
-                label: const Text(
-                  'Tôi đã hỗ trợ',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 11.5,
-                    color: Colors.white,
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(
-                    color: Colors.white.withValues(alpha: 0.6),
-                    width: 1.0,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 7,
-                  ),
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-typedef _SosEmergencyBanner = SosEmergencyBanner;

@@ -20,11 +20,14 @@ class FamilyAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final hasPhoto = photoUrl != null && photoUrl!.trim().isNotEmpty;
-    final color = isChild ? const Color(0xFF059669) : AppColors.accentBlue;
+    final color = isChild
+        ? palette.safe
+        : (palette.isDark ? AppColors.lanternGold : AppColors.nightBlue);
     return CircleAvatar(
       radius: size / 2,
-      backgroundColor: color.withValues(alpha: 0.14),
+      backgroundColor: color.withValues(alpha: palette.isDark ? 0.22 : 0.14),
       foregroundColor: color,
       backgroundImage: hasPhoto
           ? NetworkImage(BackendConfig.resolvePhotoUrl(photoUrl!.trim()))
@@ -45,7 +48,7 @@ class FamilyAvatar extends StatelessWidget {
   }
 }
 
-/// Huy hiệu vai trò Phụ huynh / Con.
+/// Huy hiệu vai trò Phụ huynh / Con (có cả icon & chữ).
 class FamilyRoleChip extends StatelessWidget {
   const FamilyRoleChip({super.key, required this.role});
 
@@ -53,12 +56,15 @@ class FamilyRoleChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final isChild = FamilyRole.normalize(role) == FamilyRole.child;
-    final color = isChild ? const Color(0xFF059669) : AppColors.accentBlue;
+    final color = isChild
+        ? palette.safe
+        : (palette.isDark ? AppColors.lanternGold : AppColors.nightBlue);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: color.withValues(alpha: palette.isDark ? 0.20 : 0.12),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
@@ -66,15 +72,15 @@ class FamilyRoleChip extends StatelessWidget {
         children: [
           Icon(
             isChild ? Icons.child_care_rounded : Icons.family_restroom_rounded,
-            size: 12,
+            size: 14,
             color: color,
           ),
           const SizedBox(width: 4),
           Text(
             FamilyRole.label(role),
             style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
               color: color,
             ),
           ),
@@ -101,26 +107,32 @@ class FamilyAlertTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final (color, icon) = switch (alert.type) {
       'safe_zone_exit' => (AppColors.danger, Icons.warning_amber_rounded),
-      'safe_zone_enter' => (const Color(0xFF059669), Icons.home_rounded),
+      'safe_zone_enter' => (palette.safe, Icons.home_rounded),
       'signal_lost' => (
-        const Color(0xFFD97706),
+        palette.goldText,
         Icons.signal_cellular_off_rounded,
       ),
       'signal_recovered' => (
-        const Color(0xFF059669),
+        palette.safe,
         Icons.signal_cellular_alt_rounded,
       ),
-      'task_reminder' => (AppColors.accentBlue, Icons.alarm_rounded),
+      'task_reminder' => (
+        palette.isDark ? AppColors.lanternGold : AppColors.nightBlue,
+        Icons.alarm_rounded,
+      ),
       'task_overdue' => (AppColors.danger, Icons.schedule_rounded),
-      'task_done' => (const Color(0xFF059669), Icons.task_alt_rounded),
+      'task_done' => (palette.safe, Icons.task_alt_rounded),
       'sos_emergency' ||
       'dead_man_triggered' => (AppColors.danger, Icons.sos_rounded),
       _ => (AppColors.danger, Icons.warning_amber_rounded),
     };
     return Material(
-      color: unread ? color.withValues(alpha: 0.07) : AppColors.surface,
+      color: unread
+          ? color.withValues(alpha: palette.isDark ? 0.16 : 0.08)
+          : palette.surface,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: onTap,
@@ -130,22 +142,20 @@ class FamilyAlertTile extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: unread
-                  ? color.withValues(alpha: 0.35)
-                  : AppColors.borderLight,
+              color: unread ? color.withValues(alpha: 0.40) : palette.border,
             ),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 42,
+                height: 42,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.13),
+                  color: color.withValues(alpha: 0.16),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(icon, color: color, size: 20),
+                child: Icon(icon, color: color, size: 21),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -159,10 +169,10 @@ class FamilyAlertTile extends StatelessWidget {
                             alert.title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14.5,
+                            style: TextStyle(
+                              fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: AppColors.textPrimary,
+                              color: palette.textPrimary,
                             ),
                           ),
                         ),
@@ -178,15 +188,15 @@ class FamilyAlertTile extends StatelessWidget {
                       ],
                     ),
                     if (alert.body.isNotEmpty) ...[
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 4),
                       Text(
                         alert.body,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          height: 1.35,
-                          color: AppColors.textSecondary,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.4,
+                          color: palette.textSecondary,
                         ),
                       ),
                     ],
@@ -201,7 +211,7 @@ class FamilyAlertTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w700,
                         color: color,
                       ),
@@ -232,22 +242,26 @@ class FamilyTaskTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final (statusColor, statusIcon) = switch (task.status) {
-      'confirmed' => (const Color(0xFF059669), Icons.verified_rounded),
-      'done' => (AppColors.accentBlue, Icons.check_circle_rounded),
+      'confirmed' => (palette.safe, Icons.verified_rounded),
+      'done' => (
+        palette.isDark ? AppColors.lanternGold : AppColors.nightBlue,
+        Icons.check_circle_rounded,
+      ),
       'overdue' => (AppColors.danger, Icons.schedule_rounded),
       _ =>
         task.isOverdue
             ? (AppColors.danger, Icons.schedule_rounded)
-            : (const Color(0xFFD97706), Icons.pending_actions_rounded),
+            : (palette.goldText, Icons.pending_actions_rounded),
     };
     final remind = task.remindAt;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: palette.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.borderLight),
+        border: Border.all(color: palette.border),
         boxShadow: AppColors.softShadow,
       ),
       child: Row(

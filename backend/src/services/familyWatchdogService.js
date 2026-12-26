@@ -1,3 +1,4 @@
+import { publicBreak } from './locationBreak.js';
 import crypto from 'node:crypto';
 import { createFamilyAlert } from './familyAlerts.js';
 
@@ -64,6 +65,8 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
     const candidates = await repos.families.listSignalMembers();
     for (const c of candidates) {
       if (onlyUid && c.childUid !== onlyUid) continue;
+      const pause = await repos.families.readLocationBreak?.(c.familyId, c.childUid);
+      if (publicBreak(pause, now).locationPaused) continue;
       const updatedMs = c.locationUpdatedAt ? new Date(c.locationUpdatedAt).getTime() : null;
 
       if (c.signalLostSince) {
@@ -171,8 +174,8 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
     const tasks = await repos.families.listWatchdogTasks();
     for (const task of tasks) {
       const members = await repos.families.listMembers(task.familyId).catch(() => []);
-      const memberUids = members.map((m) => m.uid);
       const parentUids = members.filter((m) => m.role === 'parent').map((m) => m.uid);
+      const taskAudienceUids = [...new Set([...parentUids, task.assigneeUid].filter(Boolean))];
       const assignee = members.find((m) => m.uid === task.assigneeUid);
 
       if (task.remindAt && !task.remindedAt && new Date(task.remindAt).getTime() <= now.getTime()) {
@@ -192,7 +195,7 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
         const updated = await repos.families.updateTask(task.familyId, task.id, {
           remindedAt: now.toISOString(),
         });
-        realtime?.emitToUsers(memberUids, 'family:task', { task: updated, alert });
+        realtime?.emitToUsers(taskAudienceUids, 'family:task', { task: updated, alert });
         reminders.push(alert);
       }
 
@@ -214,7 +217,7 @@ export function createFamilyWatchdogService({ repos, realtime = null, fcmService
           recipientUids: parentUids,
           createdAt: now.toISOString(),
         });
-        realtime?.emitToUsers(memberUids, 'family:task', { task: updated, alert });
+        realtime?.emitToUsers(taskAudienceUids, 'family:task', { task: updated, alert });
         overdue.push(alert);
       }
     }

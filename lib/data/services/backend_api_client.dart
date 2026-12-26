@@ -236,6 +236,35 @@ extension BackendApiClientExtensions on BackendApiClient {
     'thresholdMinutes': thresholdMinutes,
   });
 
+  /// Khai báo / cập nhật có kiểm soát ngày sinh chuẩn `YYYY-MM-DD` cho chủ tài khoản.
+  Future<Map<String, dynamic>> updateMyBirthDate(String birthDateYmd) =>
+      put('/api/users/me/birth-date', {'birthDate': birthDateYmd});
+
+  /// Phụ huynh xác nhận ngày sinh đã khai báo của thành viên con (< 18 tuổi).
+  Future<Map<String, dynamic>> confirmFamilyMemberBirthDate(
+    String familyId,
+    String memberUid, {
+    String? expectedBirthDate,
+  }) => post('/api/families/$familyId/members/$memberUid/birth-date/confirm', {
+    'birthDate': ?expectedBirthDate,
+  });
+
+  /// Đọc chính sách giám hộ & nhóm tuổi do server tính toán cho thành viên trong gia đình.
+  Future<Map<String, dynamic>> getFamilyMemberGuardianPolicy(
+    String familyId,
+    String memberUid,
+  ) => get('/api/families/$familyId/members/$memberUid/guardian-policy');
+
+  /// Cập nhật chế độ chia sẻ vị trí của chính người dùng trong gia đình (vd `emergencyOnlySharing`).
+  Future<Map<String, dynamic>> updateMyFamilySharingPolicy(
+    String familyId, {
+    bool? canViewLocation,
+    bool? emergencyOnlySharing,
+  }) => patch('/api/families/$familyId/members/me/sharing-policy', {
+    'canViewLocation': ?canViewLocation,
+    'emergencyOnlySharing': ?emergencyOnlySharing,
+  });
+
   Future<Map<String, dynamic>> getFamilyTasks(String familyId) =>
       get('/api/families/$familyId/tasks');
 

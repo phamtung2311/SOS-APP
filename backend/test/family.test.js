@@ -464,6 +464,102 @@ test('Việc nhà: giao việc, nhắc/quá hạn bằng watchdog, done/confirm 
   assert.equal(deleted.status, 200);
 });
 
+test('Việc nhà đơn giản (Redesign): dueAt/remindAt null không tạo deadline giả, không overdue/reminder, cô lập nhiều con & thông báo gọn', async () => {
+  const { app, watchdog, emitted } = setupApp();
+  const familyId = await makeFamily(app, { kids: ['kid', 'kid2'] });
+
+  // Bố/Mẹ giao việc nhà đơn giản không đặt giờ nhắc, không deadline, không lặp.
+  const created = await auth(request(app).post(`/api/families/${familyId}/tasks`), 'mom').send({
+    assigneeUid: 'kid',
+    title: 'Phơi quần áo',
+    category: 'chore',
+    description: '',
+    repeat: 'none',
+    remindAt: null,
+    dueAt: null,
+  });
+  assert.equal(created.status, 201);
+  const chore = created.body.task;
+  assert.equal(chore.title, 'Phơi quần áo');
+  assert.equal(chore.category, 'chore');
+  assert.equal(chore.repeat, 'none');
+  assert.equal(chore.remindAt, null, 'không được tự điền remindAt');
+  assert.equal(chore.dueAt, null, 'không được tạo deadline giả dueAt');
+  assert.equal(chore.status, 'pending');
+
+  // Chỉ phụ huynh + kid nhận realtime family:task; kid2 KHÔNG nhận.
+  assert.ok(
+    emitted.some((e) => e.event === 'family:task' && e.target === 'user:kid' && e.payload?.task?.id === chore.id),
+  );
+  assert.ok(
+    !emitted.some((e) => e.event === 'family:task' && e.target === 'user:kid2' && e.payload?.task?.id === chore.id),
+    'anh/chị/em khác không được nhận realtime việc nhà của kid',
+  );
+
+  // Thông báo giao việc chỉ gửi cho kid với nội dung tự nhiên.
+  const kidAlerts = await auth(request(app).get(`/api/families/${familyId}/alerts`), 'kid');
+  const assignedAlert = kidAlerts.body.alerts.find((a) => a.type === 'task_assigned' && a.metadata?.taskId === chore.id);
+  assert.ok(assignedAlert, 'kid phải nhận thông báo task_assigned');
+  assert.ok(assignedAlert.title.includes('giao việc cho con'));
+  assert.equal(assignedAlert.body, 'Phơi quần áo nhé!');
+
+  const kid2Alerts = await auth(request(app).get(`/api/families/${familyId}/alerts`), 'kid2');
+  assert.ok(
+    !kid2Alerts.body.alerts.some((a) => a.metadata?.taskId === chore.id),
+    'kid2 không được nhận thông báo việc nhà của kid',
+  );
+
+  // Chạy watchdog sau 48 giờ: KHÔNG tạo task_overdue hoặc task_reminder cho việc nhà không có dueAt.
+  const future48h = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  const sweep = await watchdog.runOnce(future48h);
+  assert.equal(sweep.taskReminders.length, 0);
+  assert.equal(sweep.taskOverdue.length, 0);
+
+  // kid2 không thể đánh dấu hoàn thành việc của kid.
+  assert.equal(
+    (await auth(request(app).post(`/api/families/${familyId}/tasks/${chore.id}/done`), 'kid2').send({})).status,
+    403,
+  );
+
+  // Bố/Mẹ sửa tên công việc: không tạo trùng và giữ nguyên dueAt = null.
+  const edited = await auth(request(app).patch(`/api/families/${familyId}/tasks/${chore.id}`), 'mom').send({
+    title: 'Phơi quần áo ngoài ban công',
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.task.id, chore.id);
+  assert.equal(edited.body.task.title, 'Phơi quần áo ngoài ban công');
+  assert.equal(edited.body.task.dueAt, null);
+
+  // kid hoàn thành: không tạo nextTask lặp lại; phụ huynh nhận thông báo gọn không còn "Bố mẹ vào khen con nhé!".
+  const done = await auth(request(app).post(`/api/families/${familyId}/tasks/${chore.id}/done`), 'kid').send({});
+  assert.equal(done.status, 200);
+  assert.equal(done.body.task.status, 'done');
+  assert.equal(done.body.nextTask, null, 'việc repeat=none không được sinh việc lặp');
+
+  const momAlerts = await auth(request(app).get(`/api/families/${familyId}/alerts`), 'mom');
+  const doneAlert = momAlerts.body.alerts.find((a) => a.type === 'task_done' && a.metadata?.taskId === chore.id);
+  assert.ok(doneAlert, 'phụ huynh phải nhận thông báo task_done');
+  assert.ok(doneAlert.title.includes('đã làm xong việc'));
+  assert.equal(doneAlert.body, 'Phơi quần áo ngoài ban công.');
+  assert.ok(!doneAlert.body.includes('khen con'), 'đã loại bỏ lời nhắc khen con');
+
+  // Xóa việc mới: phát realtime deletedTaskId chỉ cho phụ huynh + kid.
+  const created2 = await auth(request(app).post(`/api/families/${familyId}/tasks`), 'mom').send({
+    assigneeUid: 'kid',
+    title: 'Đổ rác',
+  });
+  assert.equal(created2.status, 201);
+  const delId = created2.body.task.id;
+  const delRes = await auth(request(app).delete(`/api/families/${familyId}/tasks/${delId}`), 'mom');
+  assert.equal(delRes.status, 200);
+  assert.ok(
+    emitted.some((e) => e.event === 'family:task' && e.target === 'user:kid' && e.payload?.deletedTaskId === delId),
+  );
+  assert.ok(
+    !emitted.some((e) => e.event === 'family:task' && e.target === 'user:kid2' && e.payload?.deletedTaskId === delId),
+  );
+});
+
 test('Buzz đã bỏ (410); nhắc trong gia đình đi qua việc nhà + cảnh báo', async () => {
   const { app, watchdog } = setupApp();
   const familyId = await makeFamily(app, { kids: ['kid', 'kid2'] });

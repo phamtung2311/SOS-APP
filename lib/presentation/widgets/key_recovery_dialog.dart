@@ -136,7 +136,7 @@ class _KeyRecoveryDialogState extends State<KeyRecoveryDialog> {
                 ),
               ],
             ),
-            backgroundColor: const Color(0xFF059669),
+            backgroundColor: const Color(0xFF087B61),
           ),
         );
       } else {
@@ -164,7 +164,7 @@ class _KeyRecoveryDialogState extends State<KeyRecoveryDialog> {
                 ),
               ],
             ),
-            backgroundColor: Color(0xFF059669),
+            backgroundColor: Color(0xFF087B61),
           ),
         );
       }

@@ -84,14 +84,16 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
     final contacts = state.medicalCard.emergencyContacts;
     final familyParents = state.myFamily?.parents ?? const <FamilyMember>[];
 
+    final palette = AppPalette.of(context);
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: palette.surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
+        final sheetPalette = AppPalette.of(ctx);
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
@@ -99,20 +101,20 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
+                Text(
                   'GỌI CON / CHÁU',
                   style: TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
+                    color: sheetPalette.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Chạm nút bên dưới để mở bàn phím gọi ngay:',
                   style: TextStyle(
                     fontSize: 20,
-                    color: AppColors.textSecondary,
+                    color: sheetPalette.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -121,7 +123,7 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                     key: Key('elder_dial_contact_${c.phone}'),
                     label: 'Gọi ${c.name} (${c.phone})',
                     icon: Icons.phone_in_talk_rounded,
-                    backgroundColor: const Color(0xFF1D4ED8),
+                    backgroundColor: AppColors.nightBlue,
                     foregroundColor: Colors.white,
                     onPressed: () async {
                       Navigator.of(ctx).pop();
@@ -140,19 +142,19 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                       padding: const EdgeInsets.all(16),
                       margin: const EdgeInsets.only(bottom: 10),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
+                        color: sheetPalette.goldBg,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: const Color(0xFF93C5FD),
+                          color: AppColors.lanternGold.withValues(alpha: 0.6),
                           width: 1.5,
                         ),
                       ),
                       child: Text(
                         '${p.displayName} (${p.relation ?? p.roleLabel}) — chưa lưu số điện thoại trong Thẻ y tế',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.textPrimary,
+                          color: sheetPalette.textPrimary,
                         ),
                       ),
                     ),
@@ -162,7 +164,7 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                   key: const Key('elder_dial_115_btn'),
                   label: 'Gọi Cấp cứu 115',
                   icon: Icons.local_hospital_rounded,
-                  backgroundColor: const Color(0xFFB91C1C),
+                  backgroundColor: AppColors.danger,
                   foregroundColor: Colors.white,
                   onPressed: () async {
                     Navigator.of(ctx).pop();
@@ -201,6 +203,7 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    final palette = AppPalette.of(context);
     final family = state.myFamily;
     final medTasks = state.todayMedicationTasks;
     final checkedIn = state.hasElderCheckedInToday;
@@ -209,18 +212,18 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
         : state.elderCheckinsToday.first;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: palette.background,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: AppColors.textPrimary,
+        backgroundColor: palette.surface,
+        foregroundColor: palette.textPrimary,
         elevation: 0,
         toolbarHeight: 68,
-        title: const Text(
+        title: Text(
           'Trang chủ Ông/Bà',
           style: TextStyle(
             fontSize: 24,
             fontWeight: FontWeight.w800,
-            color: AppColors.textPrimary,
+            color: palette.textPrimary,
           ),
         ),
         actions: [
@@ -246,19 +249,20 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
+                color: palette.surface,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: palette.border, width: 1.5),
+                boxShadow: palette.cardShadow,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'Kính chào ${state.userProfile?.displayName ?? 'Ông/Bà'}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 26,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
+                      color: palette.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -266,9 +270,9 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                     family != null
                         ? 'Gia đình: ${family.name}'
                         : 'Chế độ chữ lớn, nút bấm rõ ràng',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 20,
-                      color: AppColors.textSecondary,
+                      color: palette.textSecondary,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -277,7 +281,7 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // 1. Nút Chào buổi sáng — Tôi ổn
+            // 1. Nút Chào buổi sáng — Tôi ổn (xanh lá an toàn #2E9E6B)
             _ElderActionButton(
               key: const Key('elder_morning_checkin_btn'),
               label: checkedIn
@@ -288,9 +292,7 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
               icon: checkedIn
                   ? Icons.check_circle_rounded
                   : Icons.wb_sunny_rounded,
-              backgroundColor: checkedIn
-                  ? const Color(0xFF047857)
-                  : const Color(0xFF059669),
+              backgroundColor: AppColors.safeGreen,
               foregroundColor: Colors.white,
               minHeight: 78,
               onPressed: checkedIn || _isCheckingIn
@@ -304,38 +306,41 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
               key: const Key('elder_medication_section'),
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
+                color: palette.surface,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: palette.border, width: 1.5),
+                boxShadow: palette.cardShadow,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Row(
+                  Row(
                     children: [
                       Icon(
                         Icons.medication_rounded,
                         size: 30,
-                        color: Color(0xFF1D4ED8),
+                        color: palette.goldText,
                       ),
-                      SizedBox(width: 10),
-                      Text(
-                        'UỐNG THUỐC HÔM NAY',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'UỐNG THUỐC HÔM NAY',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            color: palette.textPrimary,
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   if (medTasks.isEmpty)
-                    const Text(
+                    Text(
                       'Hôm nay không có lịch uống thuốc nào.',
                       style: TextStyle(
                         fontSize: 20,
-                        color: AppColors.textSecondary,
+                        color: palette.textSecondary,
                       ),
                     )
                   else
@@ -344,14 +349,12 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: task.isOpen
-                              ? const Color(0xFFEFF6FF)
-                              : const Color(0xFFECFDF5),
+                          color: task.isOpen ? palette.goldBg : palette.safeBg,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                             color: task.isOpen
-                                ? const Color(0xFF93C5FD)
-                                : const Color(0xFF6EE7B7),
+                                ? AppColors.lanternGold
+                                : palette.safe,
                             width: 1.5,
                           ),
                         ),
@@ -360,10 +363,10 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                           children: [
                             Text(
                               task.title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 22,
                                 fontWeight: FontWeight.w800,
-                                color: AppColors.textPrimary,
+                                color: palette.textPrimary,
                               ),
                             ),
                             if ((task.description ?? '').trim().isNotEmpty ||
@@ -376,9 +379,9 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                                   if (task.sortTime != null)
                                     'Giờ uống: ${familyTimeLabel(task.sortTime)}',
                                 ].join(' • '),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 20,
-                                  color: AppColors.textSecondary,
+                                  color: palette.textSecondary,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -391,8 +394,8 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                                     ? 'Đang ghi nhận...'
                                     : 'Đã uống',
                                 icon: Icons.check_rounded,
-                                backgroundColor: const Color(0xFF1D4ED8),
-                                foregroundColor: Colors.white,
+                                backgroundColor: AppColors.lanternGold,
+                                foregroundColor: AppColors.nightBlue,
                                 minHeight: 68,
                                 onPressed: _completingTaskIds.contains(task.id)
                                     ? null
@@ -405,7 +408,7 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
                                   horizontal: 16,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF047857),
+                                  color: AppColors.safeGreen,
                                   borderRadius: BorderRadius.circular(14),
                                 ),
                                 child: const Row(
@@ -437,26 +440,30 @@ class _GrandparentHomeScreenState extends State<GrandparentHomeScreen> {
             ),
             const SizedBox(height: 16),
 
-            // 3. Nút GỌI CON / CHÁU
+            // 3. Nút GỌI CON / CHÁU (Xanh đêm #17324D / Vàng đèn trong chế độ tối)
             _ElderActionButton(
               key: const Key('elder_call_family_btn'),
               label: 'GỌI CON / CHÁU',
               icon: Icons.call_rounded,
-              backgroundColor: const Color(0xFF1E3A8A),
-              foregroundColor: Colors.white,
+              backgroundColor: palette.isDark
+                  ? AppColors.lanternGold
+                  : AppColors.nightBlue,
+              foregroundColor: palette.isDark
+                  ? AppColors.nightBlue
+                  : Colors.white,
               minHeight: 74,
               onPressed: () => _handleCallFamily(state),
             ),
             const SizedBox(height: 16),
 
-            // 4. Nút KHẨN CẤP SOS
+            // 4. Nút KHẨN CẤP SOS (Đỏ #E5383B chỉ cho SOS)
             _ElderActionButton(
               key: const Key('elder_sos_btn'),
               label: state.isSosActive
                   ? 'ĐANG BÁO ĐỘNG SOS!'
                   : (_isSendingSos ? 'ĐANG GỬI SOS...' : 'KHẨN CẤP SOS'),
               icon: Icons.sos_rounded,
-              backgroundColor: const Color(0xFFDC2626),
+              backgroundColor: AppColors.danger,
               foregroundColor: Colors.white,
               minHeight: 80,
               onPressed: state.isSosActive || _isSendingSos
@@ -505,9 +512,18 @@ class _ElderActionButton extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
-          elevation: 2,
+          elevation: 0,
         ),
-        icon: Icon(icon, size: 30),
+        icon: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: foregroundColor.withValues(alpha: 0.15),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Icon(icon, size: 30),
+          ),
+        ),
         label: Text(
           label,
           textAlign: TextAlign.center,

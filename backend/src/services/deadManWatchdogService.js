@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { env } from '../config/env.js';
 import { createFcmService } from './fcmService.js';
 import { buildPublicGuestJourneyResponse } from './guestJourneyPayload.js';
 import { buildSignedWatchdogEvidence } from './evidenceLedgerService.js';
@@ -15,6 +16,7 @@ export function createDeadManWatchdogService({
   realtime = null,
   fcmService = createFcmService(),
   telemetry = null,
+  enableTrustCircle = env.features.trustCircle,
 } = {}) {
   async function triggerTimer({
     timer,
@@ -118,6 +120,12 @@ export function createDeadManWatchdogService({
 
     const members = (await repos.users?.listCircleMemberUids?.(claimed.userId)) ?? [];
     if (event.familyId && repos.families?.createAlert) {
+      const realSenderName =
+        typeof event.senderName === 'string' &&
+        event.senderName.trim() &&
+        event.senderName.trim() !== 'Thành viên'
+          ? event.senderName.trim()
+          : null;
       await createFamilyAlert({
         repos, realtime, fcmService,
         familyId: event.familyId,
@@ -125,21 +133,28 @@ export function createDeadManWatchdogService({
         type: 'dead_man_triggered',
         title: 'Cảnh báo khẩn cấp tự động',
         body: `${senderName} không xác nhận an toàn đúng hẹn.`,
-        metadata: { sosId: event.sosId, timerId: claimed.id, triggerSource },
+        metadata: {
+          sosId: event.sosId,
+          timerId: claimed.id,
+          triggerSource,
+          senderUid: claimed.userId,
+          ...(realSenderName ? { senderName: realSenderName } : {}),
+        },
         dedupeKey: `dms:${claimed.id}`,
         recipientUids: members,
       }).catch(() => null);
     }
     realtime?.emitToUsers?.([claimed.userId, ...members], 'sos:updated', event);
 
-    // R4.5 Trust Circle: issue auto-expiring grants using persisted trustCircleKeys
-    const trustCircleKeys =
-      overrideTrustCircleKeys &&
-      typeof overrideTrustCircleKeys === 'object' &&
-      !Array.isArray(overrideTrustCircleKeys)
-        ? overrideTrustCircleKeys
-        : claimed.trustCircleKeys ?? {};
-    if (typeof repos.trustCircle?.issueGrantsForSos === 'function') {
+    // R4.5 Trust Circle: chỉ cấp grant ngoài gia đình khi tính năng đang bật.
+    // Khi tính năng tắt (mặc định), KHÔNG dùng trustCircleKeys đã lưu từ timer cũ để cấp grant mới.
+    if (enableTrustCircle && typeof repos.trustCircle?.issueGrantsForSos === 'function') {
+      const trustCircleKeys =
+        overrideTrustCircleKeys &&
+        typeof overrideTrustCircleKeys === 'object' &&
+        !Array.isArray(overrideTrustCircleKeys)
+          ? overrideTrustCircleKeys
+          : claimed.trustCircleKeys ?? {};
       try {
         const grants = await repos.trustCircle.issueGrantsForSos({
           sosId: event.sosId,

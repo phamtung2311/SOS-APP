@@ -153,7 +153,7 @@ class _SensitiveAccessGateState extends State<SensitiveAccessGate> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: const Color(0xFFDFDFF0)),
                       boxShadow: const [
                         BoxShadow(
                           color: Color(0x0F0F172A),
@@ -169,14 +169,14 @@ class _SensitiveAccessGateState extends State<SensitiveAccessGate> {
                           width: 64,
                           height: 64,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF0F172A)
+                            color: const Color(0xFF171730)
                                 .withValues(alpha: 0.08),
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
                             Icons.lock_outline_rounded,
                             size: 32,
-                            color: Color(0xFF0F172A),
+                            color: Color(0xFF171730),
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -186,7 +186,7 @@ class _SensitiveAccessGateState extends State<SensitiveAccessGate> {
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
+                            color: Color(0xFF171730),
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -195,7 +195,7 @@ class _SensitiveAccessGateState extends State<SensitiveAccessGate> {
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 12.5,
-                            color: Color(0xFF64748B),
+                            color: Color(0xFF656681),
                             height: 1.4,
                           ),
                         ),
@@ -209,7 +209,7 @@ class _SensitiveAccessGateState extends State<SensitiveAccessGate> {
                             icon: const Icon(Icons.fingerprint_rounded),
                             label: const Text('Mở khóa bằng sinh trắc học'),
                             style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF0F172A),
+                              backgroundColor: const Color(0xFF171730),
                               padding: const EdgeInsets.symmetric(vertical: 12),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),

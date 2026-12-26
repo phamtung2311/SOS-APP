@@ -1,3 +1,4 @@
+import { publicBreak } from '../services/locationBreak.js';
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
 
@@ -76,6 +77,10 @@ export function createLocationsRouter({ repos, realtime, familyWatchdog = null }
   router.put('/me', async (req, res, next) => {
     try {
       const body = req.body ?? {};
+      const fid = await repos.families?.resolveFamilyId?.(req.uid);
+      if (fid && publicBreak(await repos.families.readLocationBreak(fid, req.uid)).locationPaused) {
+        return res.json({ location: { uid: req.uid, isSharing: false, encryptedPos: null } });
+      }
       const isSharing = body.isSharing !== false;
       const keepPosForGuardian = Boolean(body.keepPosForGuardian && body.encryptedPos);
       if (isSharing && (typeof body.encryptedPos !== 'string' || !body.encryptedPos)) {

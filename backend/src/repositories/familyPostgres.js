@@ -1,4 +1,16 @@
+import { publicBreak } from '../services/locationBreak.js';
 import crypto from 'node:crypto';
+import {
+  AGE_GROUPS,
+  BIRTH_DATE_STATUSES,
+  canViewerAccessRoutineLocation,
+  evaluateGuardianBirthDateConfirmation,
+  evaluateGuardianshipEstablishment,
+  evaluateMemberGuardianPolicy,
+  evaluateOwnerLocationPrivacyChange,
+  normalizeBirthDateStatus,
+  normalizeStoredBirthDate,
+} from '../services/familyGuardianPolicy.js';
 import {
   alertSeverityForDbType,
   alertTypeFromDb,
@@ -24,7 +36,7 @@ function parseJson(value, fallback) {
 
 const sha256Hex = (text) => crypto.createHash('sha256').update(String(text)).digest('hex');
 
-const mapMemberRow = (r) => ({
+const mapRawMemberRow = (r) => ({
   uid: r.user_uid,
   displayName: r.display_name ?? 'Người dùng',
   email: r.email ?? '',
@@ -34,9 +46,16 @@ const mapMemberRow = (r) => ({
   relation: relationLabelFor(r.family_relation, r.relation_label),
   relationCode: r.family_relation,
   nickname: r.nickname ?? null,
-  guardianUid: r.guardian_uid ?? null,
-  guardianStatus: r.guardian_status ?? 'none',
-  guardianLocked: Boolean(r.guardian_locked),
+  rawGuardianUid: r.guardian_uid ?? null,
+  rawGuardianStatus: r.guardian_status ?? 'none',
+  locationBreak: r.location_break,
+  rawGuardianLocked: Boolean(r.guardian_locked),
+  rawEmergencyOnlySharing: Boolean(r.emergency_only_sharing),
+  rawBirthDate: normalizeStoredBirthDate(r.birth_date),
+  rawBirthDateStatus: normalizeBirthDateStatus(
+    r.birth_date_status,
+    Boolean(normalizeStoredBirthDate(r.birth_date)),
+  ),
   canViewLocation: r.can_view_location !== false,
   alertEnabled: r.alert_enabled !== false,
   isGhost: isGhostUntilActive(r.ghost_until),
@@ -45,6 +64,60 @@ const mapMemberRow = (r) => ({
   signalThresholdMinutes: Number(r.signal_timeout_minutes ?? 30),
   signalLostSince: toIsoOrNull(r.signal_lost_since),
 });
+
+const finalizeMemberWithPolicy = (base, familyMembers = null, now = new Date()) => {
+  const guardianPolicy = evaluateMemberGuardianPolicy({
+    member: {
+      uid: base.uid,
+      role: base.role,
+      dbRole: base.dbRole,
+      relation: base.relation,
+      guardianUid: base.rawGuardianUid,
+      guardianStatus: base.rawGuardianStatus,
+      guardianLocked: base.rawGuardianLocked,
+      canViewLocation: base.canViewLocation,
+      alertEnabled: base.alertEnabled,
+      emergencyOnlySharing: base.rawEmergencyOnlySharing,
+    },
+    user: {
+      birthDate: base.rawBirthDate,
+      birthDateStatus: base.rawBirthDateStatus,
+    },
+    familyMembers,
+    now,
+  });
+
+  const agedOutChild =
+    base.role === 'child' && guardianPolicy.ageGroup === AGE_GROUPS.INDEPENDENT;
+  const visibleGuardianUid = agedOutChild ? null : base.rawGuardianUid;
+  const visibleGuardianStatus = agedOutChild ? 'none' : base.rawGuardianStatus;
+
+  return {
+    ...publicBreak(base.locationBreak, now),
+    uid: base.uid,
+    displayName: base.displayName,
+    email: base.email,
+    photoUrl: base.photoUrl,
+    role: base.role,
+    dbRole: base.dbRole,
+    relation: base.relation,
+    relationCode: base.relationCode,
+    nickname: base.nickname,
+    guardianUid: visibleGuardianUid,
+    guardianStatus: visibleGuardianStatus,
+    guardianLocked: guardianPolicy.effectiveGuardianLocked,
+    canViewLocation: base.canViewLocation,
+    emergencyOnlySharing: guardianPolicy.emergencyOnlySharing,
+    alertEnabled: base.alertEnabled,
+    isGhost: base.isGhost,
+    ghostUntil: base.ghostUntil,
+    joinedAt: base.joinedAt,
+    signalThresholdMinutes: base.signalThresholdMinutes,
+    signalLostSince: base.signalLostSince,
+    ageGroup: guardianPolicy.ageGroup,
+    guardianPolicy,
+  };
+};
 
 const mapAlertRow = (r) => ({
   id: r.alert_id,
@@ -136,8 +209,13 @@ const TASK_SELECT = `
  * bản chính thức; không tự tạo bảng nữa). Mọi truy cập đều qua family_members
  * trạng thái active, FK composite ở CSDL chặn ghi chéo gia đình.
  */
-export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
+export function createPostgresFamiliesRepo({
+  db,
+  ensureUserExists,
+  nowProvider = () => new Date(),
+}) {
   const MEMBER_SELECT = `SELECT fm.*, u.display_name, u.email, u.photo_url,
+      u.birth_date, u.birth_date_status,
       l.signal_timeout_minutes, l.signal_lost_since
     FROM family_members fm
     INNER JOIN users u ON u.uid = fm.user_uid
@@ -149,7 +227,9 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
        ORDER BY fm.joined_at ASC, fm.user_uid ASC`,
       [familyId],
     );
-    return rows.map(mapMemberRow);
+    const bases = rows.map(mapRawMemberRow);
+    const now = nowProvider();
+    return bases.map((b) => finalizeMemberWithPolicy(b, bases, now));
   }
 
   async function getFamilyWith(executor, familyId, viewerUid = null) {
@@ -178,11 +258,17 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
   }
 
   async function memberRow(executor, familyId, uid) {
+    const all = await listMembersRaw(executor, familyId);
+    if (all.length) {
+      return all.find((m) => m.uid === uid) ?? null;
+    }
     const rows = await executor.query(
       `${MEMBER_SELECT} WHERE fm.family_id = $1 AND fm.user_uid = $2 AND fm.status = 'active' LIMIT 1`,
       [familyId, uid],
     );
-    return rows.length ? mapMemberRow(rows[0]) : null;
+    return rows.length
+      ? finalizeMemberWithPolicy(mapRawMemberRow(rows[0]), null, nowProvider())
+      : null;
   }
 
   async function sharedFamilyRows(executor, uidA, uidB) {
@@ -197,6 +283,18 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
   }
 
   const repo = {
+    async readLocationBreak(id, uid) {
+      const [row] = await db.query(`SELECT location_break FROM family_members
+        WHERE family_id=$1 AND user_uid=$2 AND status='active'`, [id, uid]);
+      return row?.location_break ?? {};
+    },
+    async saveLocationBreak(id, uid, old, next) {
+      const rows = await db.query(`UPDATE family_members SET location_break=$4::jsonb
+        WHERE family_id=$1 AND user_uid=$2 AND status='active' AND location_break=$3::jsonb
+        RETURNING user_uid`, [id, uid, JSON.stringify(old), JSON.stringify(next)]);
+      return rows.length === 1;
+    },
+
     // Schema V2 nạp từ backend/sql/schema.sql; không migrate tự động nữa.
     async ensureSchema() { return true; },
 
@@ -290,10 +388,15 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
           ? 'elder'
           : 'child';
       const label = relation ?? current.relation;
+      // Đổi vai trò hoặc quan hệ xưng hô KHÔNG BAO GIỜ tự cấp quyền giám hộ hay bật lại can_view_location.
+      // Nếu nâng thành viên lên parent thì gỡ mọi khóa giám hộ cũ (nếu có).
       await db.query(
         `UPDATE family_members
          SET family_role = $3::text, family_relation = $4, relation_label = $5,
-             ghost_until = CASE WHEN $3::text IN ('child', 'elder') THEN NULL ELSE ghost_until END
+             ghost_until = CASE WHEN $3::text IN ('child', 'elder') THEN NULL ELSE ghost_until END,
+             guardian_locked = CASE WHEN $3::text IN ('head', 'parent', 'guardian') THEN FALSE ELSE guardian_locked END,
+             guardian_uid = CASE WHEN $3::text IN ('head', 'parent', 'guardian') THEN NULL ELSE guardian_uid END,
+             guardian_status = CASE WHEN $3::text IN ('head', 'parent', 'guardian') THEN 'none' ELSE guardian_status END
          WHERE family_id = $1 AND user_uid = $2 AND status = 'active'`,
         [familyId, uid, dbRole, relationCodeForLabel(label, nextRole), label],
       );
@@ -307,8 +410,10 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         if (target.guardianLocked) {
           return { forbidden: true, reason: 'GUARDIAN_LOCKED', member: target };
         }
+        // Nếu DB còn cờ guardian_locked cũ của người đã sang >= 18 tuổi, nhả khóa trước khi xóa mềm.
         await tx.query(
-          `UPDATE family_members SET status = 'removed', ghost_until = NULL
+          `UPDATE family_members
+           SET guardian_locked = FALSE, status = 'removed', ghost_until = NULL
            WHERE family_id = $1 AND user_uid = $2`,
           [familyId, uid],
         );
@@ -699,6 +804,16 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
           if (other.uid === uid || byUid.has(other.uid)) continue;
           const userRows = await db.query('SELECT * FROM users WHERE uid = $1 LIMIT 1', [other.uid]);
           const u = userRows[0] ?? {};
+          const otherIsIndependentChild =
+            other.role === 'child' && other.ageGroup === AGE_GROUPS.INDEPENDENT;
+          const meLockedByOther = Boolean(
+            me.guardianPolicy.effectiveGuardianLocked &&
+              me.guardianPolicy.guardianUid === other.uid,
+          );
+          const otherLockedByMe = Boolean(
+            other.guardianPolicy.effectiveGuardianLocked &&
+              other.guardianPolicy.guardianUid === uid,
+          );
           byUid.set(other.uid, {
             uid: other.uid,
             email: u.email ?? '',
@@ -713,18 +828,29 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
             familyId,
             familyRole: other.role,
             relation: circleRelationFor(me, other),
-            isGuardian: (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
-              || other.guardianUid === uid,
+            isGuardian: !otherIsIndependentChild && (
+              (me.role === 'parent' && (other.role === 'child' || other.role === 'elder'))
+              || other.guardianUid === uid
+            ),
             alertEnabled: me.alertEnabled,
             canViewLocation: other.canViewLocation,
-            isGuardedByMember: Boolean(me.guardianLocked && me.guardianUid === other.uid),
+            emergencyOnlySharing: other.emergencyOnlySharing,
+            isGuardedByMember: meLockedByOther,
             guardianStatus: me.guardianUid === other.uid ? me.guardianStatus : 'none',
             guardianRequestedBy: null,
-            peerCanShareWithMe: other.canViewLocation || Boolean(other.guardianLocked),
+            peerCanShareWithMe: canViewerAccessRoutineLocation({
+              viewerUid: uid,
+              subjectMember: other,
+              subjectPolicy: other.guardianPolicy,
+              isRoutineSharing: true,
+              isGhost: other.isGhost,
+            }),
             isGhost: other.isGhost,
             ghostUntil: other.ghostUntil,
             outgoingGuardianStatus: other.guardianUid === uid ? other.guardianStatus : 'none',
-            outgoingGuardianLocked: Boolean(other.guardianLocked && other.guardianUid === uid),
+            outgoingGuardianLocked: otherLockedByMe,
+            ageGroup: other.ageGroup,
+            guardianPolicy: other.guardianPolicy,
             createdAt: toIsoOrNull(u.created_at),
             updatedAt: toIsoOrNull(u.updated_at),
           });
@@ -736,24 +862,58 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
     async getCoMemberSettings(viewerUid, targetUid) {
       const familyId = await repo.resolveSharedFamilyId(viewerUid, targetUid);
       if (!familyId) return null;
-      const viewer = await memberRow(db, familyId, viewerUid);
-      const target = await memberRow(db, familyId, targetUid);
+      const members = await listMembersRaw(db, familyId);
+      const viewer = members.find((m) => m.uid === viewerUid);
+      const target = members.find((m) => m.uid === targetUid);
       if (!viewer || !target) return null;
+      const targetIsIndependentChild =
+        target.role === 'child' && target.ageGroup === AGE_GROUPS.INDEPENDENT;
+      const viewerLockedByTarget = Boolean(
+        viewer.guardianPolicy.effectiveGuardianLocked &&
+          viewer.guardianPolicy.guardianUid === targetUid,
+      );
+      const targetLockedByViewer = Boolean(
+        target.guardianPolicy.effectiveGuardianLocked &&
+          target.guardianPolicy.guardianUid === viewerUid,
+      );
       return {
         userUid: viewerUid,
         memberUid: targetUid,
         familyId,
         relation: circleRelationFor(viewer, target),
-        isGuardian: (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
-          || target.guardianUid === viewerUid,
+        isGuardian: !targetIsIndependentChild && (
+          (viewer.role === 'parent' && (target.role === 'child' || target.role === 'elder'))
+          || target.guardianUid === viewerUid
+        ),
         alertEnabled: viewer.alertEnabled,
         canViewLocation: target.canViewLocation,
-        guardianLocked: Boolean(viewer.guardianLocked && viewer.guardianUid === targetUid),
+        emergencyOnlySharing: target.emergencyOnlySharing,
+        guardianLocked: viewerLockedByTarget,
         guardianStatus: viewer.guardianUid === targetUid ? viewer.guardianStatus : 'none',
         guardianRequestedBy: null,
         outgoingGuardianStatus: target.guardianUid === viewerUid ? target.guardianStatus : 'none',
-        outgoingGuardianLocked: Boolean(target.guardianLocked && target.guardianUid === viewerUid),
+        outgoingGuardianLocked: targetLockedByViewer,
+        ageGroup: target.ageGroup,
+        guardianPolicy: target.guardianPolicy,
       };
+    },
+
+    async canViewerSeeRoutineLocation(viewerUid, ownerUid, { isSharing = true } = {}) {
+      if (!viewerUid || viewerUid === ownerUid) return true;
+      const ghost = await repo.getGhost(ownerUid);
+      if (ghost.isGhost) return false;
+      const familyId = await repo.resolveSharedFamilyId(viewerUid, ownerUid);
+      if (!familyId) return false;
+      const members = await listMembersRaw(db, familyId);
+      const owner = members.find((m) => m.uid === ownerUid);
+      if (!owner) return false;
+      return canViewerAccessRoutineLocation({
+        viewerUid,
+        subjectMember: owner,
+        subjectPolicy: owner.guardianPolicy,
+        isRoutineSharing: isSharing,
+        isGhost: owner.isGhost || ghost.isGhost,
+      });
     },
 
     async updateCoMemberSettings(viewerUid, targetUid, settings = {}) {
@@ -774,6 +934,8 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
           [familyId, viewerUid, Boolean(settings.alertEnabled)],
         );
       }
+      // Lưu ý bảo mật (TEST 09): Đổi quan hệ / cài đặt hiển thị TUYỆT ĐỐI không tự gán guardian_uid,
+      // không tạo guardian_locked và không thay đổi can_view_location của thành viên kia.
       if (settings.isGuardian === false) {
         await db.query(
           `UPDATE family_members
@@ -786,46 +948,247 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
           'DELETE FROM family_safe_zones WHERE family_id = $1 AND guardian_uid = $2 AND target_uid = $3',
           [familyId, viewerUid, targetUid],
         );
-      } else if (settings.isGuardian === true) {
-        await db.query(
-          `UPDATE family_members SET guardian_uid = $3
-           WHERE family_id = $1 AND user_uid = $2 AND guardian_uid IS NULL`,
-          [familyId, targetUid, viewerUid],
-        );
       }
       return repo.getCoMemberSettings(viewerUid, targetUid);
     },
 
-    async updateMemberPrivacy(ownerUid, viewerUid, { canViewLocation }) {
+    async updateMemberPrivacy(ownerUid, viewerUid, { canViewLocation, emergencyOnlySharing } = {}) {
       const familyId = await repo.resolveSharedFamilyId(ownerUid, viewerUid);
       if (!familyId) return { notFound: true };
-      const owner = await memberRow(db, familyId, ownerUid);
-      if (owner.guardianLocked && owner.guardianUid === viewerUid && !canViewLocation) {
-        return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
-      }
-      await db.query(
-        'UPDATE family_members SET can_view_location = $3 WHERE family_id = $1 AND user_uid = $2',
-        [familyId, ownerUid, Boolean(canViewLocation)],
+      const rows = await db.query(
+        `${MEMBER_SELECT} WHERE fm.family_id = $1 AND fm.status = 'active'
+         ORDER BY fm.joined_at ASC, fm.user_uid ASC`,
+        [familyId],
       );
+      const bases = rows.map(mapRawMemberRow);
+      const rawOwner = bases.find((m) => m.uid === ownerUid);
+      if (!rawOwner) return { notFound: true };
+
+      const decision = evaluateOwnerLocationPrivacyChange({
+        ownerMember: {
+          uid: rawOwner.uid,
+          role: rawOwner.role,
+          dbRole: rawOwner.dbRole,
+          guardianUid: rawOwner.rawGuardianUid,
+          guardianStatus: rawOwner.rawGuardianStatus,
+          guardianLocked: rawOwner.rawGuardianLocked,
+          canViewLocation: rawOwner.canViewLocation,
+          emergencyOnlySharing: rawOwner.rawEmergencyOnlySharing,
+        },
+        ownerUser: {
+          birthDate: rawOwner.rawBirthDate,
+          birthDateStatus: rawOwner.rawBirthDateStatus,
+        },
+        viewerUid,
+        canViewLocation,
+        emergencyOnlySharing,
+        familyMembers: bases,
+        now: nowProvider(),
+      });
+
+      if (!decision.allowed) {
+        return {
+          forbidden: true,
+          status: decision.status,
+          reason: decision.code,
+          message: decision.message,
+        };
+      }
+
+      const nextCanView =
+        canViewLocation !== undefined ? Boolean(canViewLocation) : rawOwner.canViewLocation;
+      const nextEmergencyOnly =
+        emergencyOnlySharing !== undefined
+          ? Boolean(emergencyOnlySharing)
+          : rawOwner.rawEmergencyOnlySharing;
+
+      if (decision.shouldReleaseStaleLock && (!nextCanView || nextEmergencyOnly)) {
+        await db.query(
+          `UPDATE family_members
+           SET guardian_locked = FALSE, can_view_location = $3, emergency_only_sharing = $4
+           WHERE family_id = $1 AND user_uid = $2`,
+          [familyId, ownerUid, nextCanView, nextEmergencyOnly],
+        );
+      } else {
+        await db.query(
+          `UPDATE family_members
+           SET can_view_location = $3, emergency_only_sharing = $4
+           WHERE family_id = $1 AND user_uid = $2`,
+          [familyId, ownerUid, nextCanView, nextEmergencyOnly],
+        );
+      }
+
+      const refreshed = await memberRow(db, familyId, ownerUid);
       return {
         settings: {
           userUid: ownerUid,
           memberUid: viewerUid,
           familyId,
-          canViewLocation: Boolean(canViewLocation),
-          guardianLocked: Boolean(owner.guardianLocked && owner.guardianUid === viewerUid),
-          guardianStatus: owner.guardianUid === viewerUid ? owner.guardianStatus : 'none',
+          canViewLocation: nextCanView,
+          emergencyOnlySharing: refreshed?.emergencyOnlySharing ?? nextEmergencyOnly,
+          guardianLocked: Boolean(
+            refreshed?.guardianPolicy.effectiveGuardianLocked &&
+              refreshed?.guardianPolicy.guardianUid === viewerUid,
+          ),
+          guardianStatus: refreshed?.guardianUid === viewerUid ? refreshed.guardianStatus : 'none',
+          ageGroup: refreshed?.ageGroup ?? decision.policy.ageGroup,
+          guardianPolicy: refreshed?.guardianPolicy ?? decision.policy,
         },
       };
+    },
+
+    async updateOwnFamilySharingPolicy(familyId, ownerUid, { canViewLocation, emergencyOnlySharing } = {}) {
+      const rows = await db.query(
+        `${MEMBER_SELECT} WHERE fm.family_id = $1 AND fm.status = 'active'
+         ORDER BY fm.joined_at ASC, fm.user_uid ASC`,
+        [familyId],
+      );
+      const bases = rows.map(mapRawMemberRow);
+      const rawOwner = bases.find((m) => m.uid === ownerUid);
+      if (!rawOwner) return { notFound: true };
+
+      const decision = evaluateOwnerLocationPrivacyChange({
+        ownerMember: {
+          uid: rawOwner.uid,
+          role: rawOwner.role,
+          dbRole: rawOwner.dbRole,
+          guardianUid: rawOwner.rawGuardianUid,
+          guardianStatus: rawOwner.rawGuardianStatus,
+          guardianLocked: rawOwner.rawGuardianLocked,
+          canViewLocation: rawOwner.canViewLocation,
+          emergencyOnlySharing: rawOwner.rawEmergencyOnlySharing,
+        },
+        ownerUser: {
+          birthDate: rawOwner.rawBirthDate,
+          birthDateStatus: rawOwner.rawBirthDateStatus,
+        },
+        viewerUid: rawOwner.rawGuardianUid,
+        canViewLocation,
+        emergencyOnlySharing,
+        familyMembers: bases,
+        now: nowProvider(),
+      });
+
+      if (!decision.allowed) {
+        return {
+          forbidden: true,
+          status: decision.status,
+          reason: decision.code,
+          message: decision.message,
+        };
+      }
+
+      const nextCanView =
+        canViewLocation !== undefined ? Boolean(canViewLocation) : rawOwner.canViewLocation;
+      const nextEmergencyOnly =
+        emergencyOnlySharing !== undefined
+          ? Boolean(emergencyOnlySharing)
+          : rawOwner.rawEmergencyOnlySharing;
+
+      if (decision.shouldReleaseStaleLock && (!nextCanView || nextEmergencyOnly)) {
+        await db.query(
+          `UPDATE family_members
+           SET guardian_locked = FALSE, can_view_location = $3, emergency_only_sharing = $4
+           WHERE family_id = $1 AND user_uid = $2`,
+          [familyId, ownerUid, nextCanView, nextEmergencyOnly],
+        );
+      } else {
+        await db.query(
+          `UPDATE family_members
+           SET can_view_location = $3, emergency_only_sharing = $4
+           WHERE family_id = $1 AND user_uid = $2`,
+          [familyId, ownerUid, nextCanView, nextEmergencyOnly],
+        );
+      }
+
+      const refreshed = await memberRow(db, familyId, ownerUid);
+      return { member: refreshed, guardianPolicy: refreshed?.guardianPolicy ?? decision.policy };
+    },
+
+    async confirmMemberBirthDate(familyId, actorUid, targetUid, { expectedBirthDate } = {}) {
+      const members = await listMembersRaw(db, familyId);
+      const actorMember = members.find((m) => m.uid === actorUid);
+      const targetMember = members.find((m) => m.uid === targetUid);
+      const uRows = await db.query(
+        'SELECT uid, birth_date, birth_date_status FROM users WHERE uid = $1 LIMIT 1',
+        [targetUid],
+      );
+      const decision = evaluateGuardianBirthDateConfirmation({
+        actorMember,
+        targetMember,
+        targetUser: uRows[0] ?? null,
+        expectedBirthDate,
+        now: nowProvider(),
+      });
+      if (!decision.allowed) {
+        return {
+          error: true,
+          status: decision.status,
+          code: decision.code,
+          message: decision.message,
+        };
+      }
+      await db.query(
+        `UPDATE users
+         SET birth_date_status = $2,
+             birth_date_confirmed_by_uid = $3,
+             birth_date_confirmed_at = $4::timestamptz
+         WHERE uid = $1`,
+        [
+          targetUid,
+          BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+          decision.confirmedByUid,
+          decision.confirmedAt,
+        ],
+      );
+      const refreshed = await memberRow(db, familyId, targetUid);
+      return {
+        ok: true,
+        confirmation: {
+          uid: targetUid,
+          familyId,
+          birthDateStatus: BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+          ageGroup: refreshed?.ageGroup ?? decision.ageGroup,
+          confirmedByUid: decision.confirmedByUid,
+          confirmedAt: decision.confirmedAt,
+        },
+        member: refreshed,
+      };
+    },
+
+    async hasActiveGuardianLockForUser(uid) {
+      const memberships = await repo.membershipsForUser(uid);
+      for (const m of memberships) {
+        const full = await memberRow(db, m.familyId, uid);
+        if (full?.guardianPolicy?.effectiveGuardianLocked) return true;
+      }
+      return false;
     },
 
     async requestGuardian(guardianUid, targetUid) {
       const familyId = await repo.resolveSharedFamilyId(guardianUid, targetUid);
       if (!familyId) return null;
-      const guardian = await memberRow(db, familyId, guardianUid);
-      const target = await memberRow(db, familyId, targetUid);
-      if (guardian.guardianLocked && guardian.guardianUid === targetUid) {
-        return { forbidden: true, reason: 'GUARDIAN_CONFLICT' };
+      const members = await listMembersRaw(db, familyId);
+      const guardian = members.find((m) => m.uid === guardianUid);
+      const target = members.find((m) => m.uid === targetUid);
+      const uRows = await db.query(
+        'SELECT uid, birth_date, birth_date_status FROM users WHERE uid = $1 LIMIT 1',
+        [targetUid],
+      );
+      const check = evaluateGuardianshipEstablishment({
+        guardianMember: guardian,
+        targetMember: target,
+        targetUser: uRows[0] ?? null,
+        familyMembers: members,
+        now: nowProvider(),
+      });
+      if (!check.allowed) {
+        return {
+          forbidden: true,
+          status: check.status,
+          reason: check.code,
+          message: check.message,
+        };
       }
       const alreadyLocked = Boolean(target.guardianLocked && target.guardianUid === guardianUid);
       await db.query(
@@ -846,22 +1209,52 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
     async respondGuardian(targetUid, guardianUid, accept) {
       const familyId = await repo.resolveSharedFamilyId(targetUid, guardianUid);
       if (!familyId) return null;
-      const target = await memberRow(db, familyId, targetUid);
+      const members = await listMembersRaw(db, familyId);
+      const guardian = members.find((m) => m.uid === guardianUid);
+      const target = members.find((m) => m.uid === targetUid);
+      if (!target) return null;
       if (accept) {
+        const uRows = await db.query(
+          'SELECT uid, birth_date, birth_date_status FROM users WHERE uid = $1 LIMIT 1',
+          [targetUid],
+        );
+        const check = evaluateGuardianshipEstablishment({
+          guardianMember: guardian,
+          targetMember: target,
+          targetUser: uRows[0] ?? null,
+          familyMembers: members,
+          now: nowProvider(),
+        });
+        if (!check.allowed) {
+          return {
+            forbidden: true,
+            status: check.status,
+            reason: check.code,
+            message: check.message,
+          };
+        }
         await db.query(
           `UPDATE family_members
            SET guardian_uid = $3, guardian_status = 'accepted',
-               guardian_locked = TRUE, can_view_location = TRUE, ghost_until = NULL,
+               guardian_locked = $4, can_view_location = TRUE,
+               emergency_only_sharing = FALSE, ghost_until = NULL,
                guardian_requested_by = $3
            WHERE family_id = $1 AND user_uid = $2`,
-          [familyId, targetUid, guardianUid],
+          [familyId, targetUid, guardianUid, Boolean(check.shouldLock)],
         );
+        const refreshed = await memberRow(db, familyId, targetUid);
         return {
-          guardianUid, targetUid, familyId,
-          guardianStatus: 'active', guardianLocked: true, canViewLocation: true,
+          guardianUid,
+          targetUid,
+          familyId,
+          guardianStatus: 'active',
+          guardianLocked: refreshed?.guardianLocked ?? Boolean(check.shouldLock),
+          canViewLocation: true,
+          ageGroup: refreshed?.ageGroup,
+          guardianPolicy: refreshed?.guardianPolicy,
         };
       }
-      if (target.guardianLocked) return { forbidden: true };
+      if (target.guardianLocked) return { forbidden: true, reason: 'GUARDIAN_LOCKED' };
       await db.query(
         `UPDATE family_members
          SET guardian_uid = NULL, guardian_status = 'none',
@@ -1065,24 +1458,23 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
 
     // --- Việc nhà: family_tasks (định nghĩa) + task_occurrences + task_reminders ---
     async createTask(task) {
-      const dueAt = toIsoOrNull(task.dueAt) ?? toIsoOrNull(task.remindAt)
-        ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const dueAt = toIsoOrNull(task.dueAt);
       const remindAt = toIsoOrNull(task.remindAt);
       const repeat = task.repeat ?? 'none';
       const recurrence = repeat === 'none' ? 'once' : repeat;
-      const remindBefore = remindAt
+      const remindBefore = remindAt && dueAt
         ? Math.max(0, Math.min(1440, Math.round((new Date(dueAt) - new Date(remindAt)) / 60000)))
-        : 10;
+        : 0;
       const scheduleTime = recurrence === 'once'
         ? null
-        : new Date(dueAt).toISOString().slice(11, 19);
+        : new Date(dueAt ?? remindAt ?? Date.now()).toISOString().slice(11, 19);
       return db.withTransaction(async (tx) => {
         await tx.query(
           `INSERT INTO family_tasks
              (task_id, family_id, created_by_uid, assignee_uid, title, description,
               category, due_at, recurrence_type, schedule_time,
               remind_before_minutes, require_parent_verify)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE)`,
           [
             task.id, task.familyId, task.createdBy, task.assigneeUid, task.title,
             task.description ?? '', task.category ?? 'chore',
@@ -1093,7 +1485,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         await tx.query(
           `INSERT INTO task_occurrences
              (occurrence_id, task_id, family_id, assignee_uid, scheduled_date, due_at)
-           VALUES ($1, $2, $3, $4, ($5::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, $5::timestamptz)`,
+           VALUES ($1, $2, $3, $4, (COALESCE($5::timestamptz, CURRENT_TIMESTAMP) AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, $5::timestamptz)`,
           [occurrenceId, task.id, task.familyId, task.assigneeUid, dueAt],
         );
         if (remindAt) {
@@ -1103,7 +1495,7 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
              VALUES ($1, $2, $3, $4, $5, $6, $7)`,
             [
               `trem_${crypto.randomUUID()}`, occurrenceId, task.id, task.familyId,
-              task.assigneeUid, remindAt, remindAt < dueAt ? 'before_due' : 'at_time',
+              task.assigneeUid, remindAt, dueAt && remindAt < dueAt ? 'before_due' : 'at_time',
             ],
           );
         }
@@ -1146,9 +1538,13 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
           defVals.push(recurrence);
           defSets.push(`recurrence_type = $${defVals.length}`);
           if (recurrence !== 'once') {
-            defVals.push(new Date(patch.dueAt ?? current.dueAt).toISOString().slice(11, 19));
+            defVals.push(new Date(patch.dueAt ?? current.dueAt ?? current.remindAt ?? Date.now()).toISOString().slice(11, 19));
             defSets.push(`schedule_time = $${defVals.length}`);
           }
+        }
+        if ('dueAt' in patch && (patch.repeat ?? current.repeat) === 'none') {
+          defVals.push(toIsoOrNull(patch.dueAt));
+          defSets.push(`due_at = $${defVals.length}::timestamptz`);
         }
         if (defSets.length) {
           defVals.push(current.taskId);
@@ -1160,12 +1556,17 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
         const occSets = [];
         const occVals = [];
         if ('assigneeUid' in patch) { occVals.push(patch.assigneeUid); occSets.push(`assignee_uid = $${occVals.length}`); }
-        if ('dueAt' in patch && patch.dueAt) {
-          occVals.push(toIsoOrNull(patch.dueAt));
-          occSets.push(
-            `due_at = $${occVals.length}::timestamptz`,
-            `scheduled_date = ($${occVals.length}::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`,
-          );
+        if ('dueAt' in patch) {
+          const nextDueAt = toIsoOrNull(patch.dueAt);
+          if (nextDueAt) {
+            occVals.push(nextDueAt);
+            occSets.push(
+              `due_at = $${occVals.length}::timestamptz`,
+              `scheduled_date = ($${occVals.length}::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`,
+            );
+          } else {
+            occSets.push('due_at = NULL');
+          }
         }
         if ('status' in patch) { occVals.push(taskStatusToDb(patch.status)); occSets.push(`status = $${occVals.length}`); }
         if ('doneAt' in patch) { occVals.push(toIsoOrNull(patch.doneAt)); occSets.push(`completed_at = $${occVals.length}`); }
@@ -1257,7 +1658,19 @@ export function createPostgresFamiliesRepo({ db, ensureUserExists }) {
 
     async listWatchdogTasks() {
       const rows = await db.query(
-        `${TASK_SELECT} WHERE occ.status = 'pending' ORDER BY occ.due_at ASC LIMIT 500`,
+        `${TASK_SELECT}
+         WHERE occ.status = 'pending'
+           AND (
+             occ.due_at IS NOT NULL
+             OR EXISTS (
+               SELECT 1 FROM task_reminders rem
+               WHERE rem.occurrence_id = occ.occurrence_id
+                 AND rem.reminder_kind IN ('before_due', 'at_time')
+                 AND rem.status IN ('scheduled', 'snoozed')
+             )
+           )
+         ORDER BY occ.due_at ASC NULLS LAST
+         LIMIT 500`,
       );
       return rows.map(mapTaskRow);
     },

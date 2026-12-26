@@ -1,5 +1,13 @@
 import crypto from 'node:crypto';
 import { createMemoryFamiliesRepo } from './familyMemory.js';
+import {
+  AGE_GROUPS,
+  BIRTH_DATE_STATUSES,
+  evaluateSelfBirthDateUpdate,
+  normalizeBirthDateStatus,
+  normalizeStoredBirthDate,
+  parseAndValidateBirthDate,
+} from '../services/familyGuardianPolicy.js';
 import { isGhostUntilActive } from './familyShared.js';
 
 const FORBIDDEN_DMS_KEYS = new Set([
@@ -68,7 +76,7 @@ function assertZeroKnowledgeDmsField(fieldName, value) {
  * với bản PostgreSQL: không circle/pairing/invitation/buzz/community,
  * quan hệ = cùng gia đình, chat = nhóm gia đình, ghost chỉ phụ huynh.
  */
-export function createMemoryRepositories() {
+export function createMemoryRepositories({ nowProvider = () => new Date() } = {}) {
   const usersMap = new Map();
   const keyBackupsMap = new Map();
   const fcmTokensMap = new Map();
@@ -105,6 +113,12 @@ export function createMemoryRepositories() {
         keystoreProtected: true,
         role: 'user',
         accountStatus: 'active',
+        birthDate: null,
+        birthDateStatus: BIRTH_DATE_STATUSES.UNSET,
+        birthDateConfirmedByUid: null,
+        birthDateConfirmedAt: null,
+        birthDateUpdatedAt: null,
+        birthDateChangeCount: 0,
         createdAt: now,
         updatedAt: now,
       });
@@ -114,7 +128,7 @@ export function createMemoryRepositories() {
   };
 
   const families = createMemoryFamiliesRepo({
-    usersMap, locationsMap, safeZonesMap, ensureUser,
+    usersMap, locationsMap, safeZonesMap, ensureUser, nowProvider,
   });
 
   const familyRequiredError = () => {
@@ -135,7 +149,18 @@ export function createMemoryRepositories() {
     async getByEmail(email) {
       const norm = email.trim().toLowerCase();
       for (const u of usersMap.values()) {
-        if ((u.email ?? '').toLowerCase() === norm) return { ...u };
+        if ((u.email ?? '').toLowerCase() === norm) {
+          const {
+            birthDate: _dob,
+            birthDateStatus: _dobStatus,
+            birthDateConfirmedByUid: _dobConfBy,
+            birthDateConfirmedAt: _dobConfAt,
+            birthDateUpdatedAt: _dobUpdAt,
+            birthDateChangeCount: _dobCnt,
+            ...publicUser
+          } = u;
+          return publicUser;
+        }
       }
       return null;
     },
@@ -158,10 +183,93 @@ export function createMemoryRepositories() {
           ? Boolean(payload.keystoreProtected) : (prev?.keystoreProtected ?? true),
         role: prev?.role ?? 'user',
         accountStatus: prev?.accountStatus ?? 'active',
+        birthDate: prev?.birthDate ?? null,
+        birthDateStatus: prev?.birthDateStatus ?? BIRTH_DATE_STATUSES.UNSET,
+        birthDateConfirmedByUid: prev?.birthDateConfirmedByUid ?? null,
+        birthDateConfirmedAt: prev?.birthDateConfirmedAt ?? null,
+        birthDateUpdatedAt: prev?.birthDateUpdatedAt ?? null,
+        birthDateChangeCount: prev?.birthDateChangeCount ?? 0,
         createdAt: prev?.createdAt ?? now,
         updatedAt: now,
       });
       return users.getByUid(uid);
+    },
+    async getOwnBirthDateProfile(uid) {
+      const u = usersMap.get(uid);
+      const birthDate = normalizeStoredBirthDate(u?.birthDate);
+      const parsed = birthDate
+        ? parseAndValidateBirthDate(birthDate, { now: nowProvider() })
+        : { valid: false };
+      const birthDateStatus = normalizeBirthDateStatus(
+        u?.birthDateStatus,
+        parsed.valid,
+      );
+      return {
+        uid,
+        birthDate: parsed.valid ? birthDate : null,
+        birthDateStatus,
+        ageGroup: parsed.valid ? parsed.ageGroup : AGE_GROUPS.UNKNOWN,
+        isBirthDateConfirmed:
+          parsed.valid && birthDateStatus === BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+      };
+    },
+    async setOwnBirthDate(actorUid, targetUid, rawBirthDate) {
+      ensureUser(actorUid);
+      const current = usersMap.get(targetUid) ?? null;
+      const hasActiveGuardianLock =
+        actorUid === targetUid
+          ? await families.hasActiveGuardianLockForUser(targetUid)
+          : false;
+      const now = nowProvider();
+      const decision = evaluateSelfBirthDateUpdate({
+        actorUid,
+        targetUid,
+        currentBirthDate: current?.birthDate ?? null,
+        currentBirthDateStatus: current?.birthDateStatus ?? BIRTH_DATE_STATUSES.UNSET,
+        birthDateUpdatedAt: current?.birthDateUpdatedAt ?? null,
+        birthDateChangeCount: current?.birthDateChangeCount ?? 0,
+        hasActiveGuardianLock,
+        rawBirthDate,
+        now,
+      });
+
+      if (!decision.allowed) {
+        return {
+          error: true,
+          status: decision.status,
+          code: decision.code,
+          message: decision.message,
+        };
+      }
+
+      if (!decision.unchanged) {
+        ensureUser(targetUid);
+        const prev = usersMap.get(targetUid);
+        const nowIso = (now instanceof Date ? now : new Date(now)).toISOString();
+        usersMap.set(targetUid, {
+          ...prev,
+          birthDate: decision.birthDate,
+          birthDateStatus: decision.birthDateStatus,
+          birthDateConfirmedByUid: null,
+          birthDateConfirmedAt: null,
+          birthDateUpdatedAt: nowIso,
+          birthDateChangeCount: decision.nextChangeCount,
+          updatedAt: nowIso,
+        });
+      }
+
+      return {
+        ok: true,
+        unchanged: Boolean(decision.unchanged),
+        profile: {
+          uid: targetUid,
+          birthDate: decision.birthDate,
+          birthDateStatus: decision.birthDateStatus,
+          ageGroup: decision.ageGroup,
+          isBirthDateConfirmed:
+            decision.birthDateStatus === BIRTH_DATE_STATUSES.GUARDIAN_CONFIRMED,
+        },
+      };
     },
     async countAll() { return usersMap.size; },
     async listAll({ limit = 200 } = {}) {
@@ -281,10 +389,10 @@ export function createMemoryRepositories() {
     if (ghost.isGhost) {
       return { ...rec, isSharing: false, ...ghost, encryptedPos: null, recipientKeys: null };
     }
-    const settings = await families.getCoMemberSettings(viewerUid, rec.uid);
-    const isGuardian = Boolean(settings?.outgoingGuardianLocked);
-    const canView = settings?.canViewLocation !== false || isGuardian;
-    if (!canView || (!rec.isSharing && !isGuardian)) {
+    const allowed = await families.canViewerSeeRoutineLocation(viewerUid, rec.uid, {
+      isSharing: rec.isSharing,
+    });
+    if (!allowed) {
       return {
         ...rec, isSharing: false, isGhost: false, ghostUntil: null,
         encryptedPos: null, recipientKeys: null,
@@ -347,10 +455,10 @@ export function createMemoryRepositories() {
       const allowed = [];
       const blocked = [];
       for (const memberUid of ids) {
-        const settings = await families.getCoMemberSettings(memberUid, ownerUid);
-        const isGuardian = Boolean(settings?.outgoingGuardianLocked);
-        const canView = settings?.canViewLocation !== false || isGuardian;
-        if (canView && (isSharing || isGuardian)) allowed.push(memberUid);
+        const ok = await families.canViewerSeeRoutineLocation(memberUid, ownerUid, {
+          isSharing,
+        });
+        if (ok) allowed.push(memberUid);
         else blocked.push(memberUid);
       }
       return { allowed, blocked };
