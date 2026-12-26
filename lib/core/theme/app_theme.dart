@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 
-/// Chủ đề Material 3 — "NGỌN ĐÈN NHÀ" với font Be Vietnam Pro (`AppSans`),
+/// Chủ đề Material 3 — "Family Pulse" với font Be Vietnam Pro (`AppSans`),
 /// cỡ chữ nội dung tối thiểu 14sp, hỗ trợ đầy đủ chế độ Sáng & Tối.
 class AppTheme {
   const AppTheme._();
@@ -120,8 +120,8 @@ class AppTheme {
       surfaceTint: Colors.transparent,
       outline: AppColors.borderLight,
       outlineVariant: AppColors.divider,
-      shadow: Color(0x1817324D),
-      scrim: Color(0x5217324D),
+      shadow: Color(0x18212142),
+      scrim: Color(0x52212142),
     );
 
     final textTheme = _buildTextTheme(
@@ -145,7 +145,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        centerTitle: false,
+        centerTitle: true,
         titleTextStyle: TextStyle(
           fontFamily: fontFamily,
           fontSize: 22,
@@ -201,7 +201,7 @@ class AppTheme {
         color: AppColors.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 8,
-        shadowColor: const Color(0x1E17324D),
+        shadowColor: const Color(0x1E212142),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
         ),
@@ -228,12 +228,12 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppColors.nightBlue,
+          backgroundColor: AppColors.accentBlue,
           foregroundColor: Colors.white,
           elevation: 0,
           minimumSize: const Size(0, 52),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadii.md),
+            borderRadius: BorderRadius.circular(24),
           ),
           textStyle: const TextStyle(
             fontFamily: fontFamily,
@@ -245,13 +245,13 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.nightBlue,
+          backgroundColor: AppColors.accentBlue,
           foregroundColor: Colors.white,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           minimumSize: const Size(0, 52),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadii.md),
+            borderRadius: BorderRadius.circular(24),
           ),
           textStyle: const TextStyle(
             fontFamily: fontFamily,
@@ -268,7 +268,7 @@ class AppTheme {
           minimumSize: const Size(0, 50),
           side: const BorderSide(color: AppColors.borderLight, width: 1.2),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadii.md),
+            borderRadius: BorderRadius.circular(24),
           ),
           textStyle: const TextStyle(
             fontFamily: fontFamily,
@@ -305,26 +305,26 @@ class AppTheme {
           fontSize: 14.5,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(
             color: AppColors.lanternGold,
             width: 1.8,
           ),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(color: AppColors.danger, width: 1.2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(color: AppColors.danger, width: 1.6),
         ),
       ),
@@ -396,7 +396,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        centerTitle: false,
+        centerTitle: true,
         titleTextStyle: TextStyle(
           fontFamily: fontFamily,
           fontSize: 22,
@@ -482,7 +482,7 @@ class AppTheme {
           elevation: 0,
           minimumSize: const Size(0, 52),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadii.md),
+            borderRadius: BorderRadius.circular(24),
           ),
           textStyle: const TextStyle(
             fontFamily: fontFamily,
@@ -499,7 +499,7 @@ class AppTheme {
           elevation: 0,
           minimumSize: const Size(0, 52),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadii.md),
+            borderRadius: BorderRadius.circular(24),
           ),
           textStyle: const TextStyle(
             fontFamily: fontFamily,
@@ -515,7 +515,7 @@ class AppTheme {
           minimumSize: const Size(0, 50),
           side: const BorderSide(color: AppColors.darkBorder, width: 1.2),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadii.md),
+            borderRadius: BorderRadius.circular(24),
           ),
           textStyle: const TextStyle(
             fontFamily: fontFamily,
@@ -552,26 +552,26 @@ class AppTheme {
           fontSize: 14.5,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(
             color: AppColors.lanternGold,
             width: 1.8,
           ),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(color: AppColors.danger, width: 1.2),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           borderSide: const BorderSide(color: AppColors.danger, width: 1.6),
         ),
       ),

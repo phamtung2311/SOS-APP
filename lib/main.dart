@@ -599,7 +599,7 @@ class _MessengerBannerCard extends StatelessWidget {
                         ),
                         child: Icon(
                           notification.isFamilyInvitation
-                              ? Icons.family_restroom_rounded
+                              ? Icons.people_rounded
                               : notification.isFamilyAlert
                               ? Icons.notifications_rounded
                               : Icons.chat_bubble,
@@ -791,9 +791,9 @@ class _MainScreenState extends State<MainScreen> {
     required AppState appState,
   }) {
     final isSelected = _selectedIndex == index;
-    // Thanh điều hướng Xanh đêm #17324D: mục chọn nổi bằng vàng đèn #F2B544.
-    const activeColor = AppColors.lanternGold;
-    const inactiveColor = Color(0xCCEDF3F8);
+    final palette = AppPalette.of(context);
+    final activeColor = palette.accent;
+    final inactiveColor = palette.textSecondary;
 
     return Expanded(
       child: _BottomNavItem(
@@ -999,8 +999,8 @@ class _MainScreenState extends State<MainScreen> {
                 ),
                 _buildNavItem(
                   index: 1,
-                  icon: Icons.family_restroom_outlined,
-                  activeIcon: Icons.family_restroom_rounded,
+                  icon: Icons.people_outline_rounded,
+                  activeIcon: Icons.people_rounded,
                   label: AppConstants.navTabs[1],
                   appState: appState,
                 ),
@@ -1008,8 +1008,8 @@ class _MainScreenState extends State<MainScreen> {
                 const SizedBox(width: 80),
                 _buildNavItem(
                   index: 2,
-                  icon: Icons.map_outlined,
-                  activeIcon: Icons.map_rounded,
+                  icon: Icons.explore_outlined,
+                  activeIcon: Icons.explore_rounded,
                   label: AppConstants.navTabs[2],
                   appState: appState,
                 ),
@@ -1162,15 +1162,15 @@ class _FlatBottomNavBar extends StatelessWidget {
           height: 74,
           decoration: BoxDecoration(
             color: palette.navBar,
-            borderRadius: BorderRadius.circular(32),
+            borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: AppColors.lanternGold.withValues(alpha: 0.28),
+              color: palette.border,
               width: 1.1,
             ),
             boxShadow: AppColors.dockShadow,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
+            borderRadius: BorderRadius.circular(24),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: child,
@@ -1392,15 +1392,9 @@ class _BottomNavItemState extends State<_BottomNavItem> {
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
             decoration: BoxDecoration(
               color: selected
-                  ? AppColors.lanternGold.withValues(alpha: 0.18)
+                  ? AppPalette.of(context).accentBg
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
-              border: selected
-                  ? Border.all(
-                      color: AppColors.lanternGold.withValues(alpha: 0.45),
-                      width: 1,
-                    )
-                  : null,
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2019,7 +2013,7 @@ class SosEmergencyBanner extends StatelessWidget {
               ),
               FilledButton.icon(
                 onPressed: onOpenMap,
-                icon: const Icon(Icons.map_rounded, size: 14),
+                icon: const Icon(Icons.explore_rounded, size: 14),
                 label: const Text(
                   'Mở bản đồ',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5),

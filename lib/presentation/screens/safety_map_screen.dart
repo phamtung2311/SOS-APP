@@ -202,7 +202,9 @@ class _MapScreenState extends State<MapScreen> {
       if (mounted) {
         setState(() => _isLoadingLocation = false);
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Không thể lấy vị trí: $e')));
+            .showSnackBar(const SnackBar(
+              content: Text('Chưa lấy được vị trí. Hãy kiểm tra GPS và quyền định vị.'),
+            ));
       }
     }
   }
@@ -326,7 +328,7 @@ class _MapScreenState extends State<MapScreen> {
                 icon: const Icon(
                   Icons.edit_outlined,
                   size: 19,
-                  color: Color(0xFF1E88E5),
+                  color: AppColors.accentBlue,
                 ),
                 onPressed: () => _showNicknameDialog(member),
               ),
@@ -384,8 +386,8 @@ class _MapScreenState extends State<MapScreen> {
                 icon: const Icon(Icons.chat_bubble_outline, size: 18),
                 label: const Text('Nhắn tin bảo mật E2EE'),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF1E88E5),
-                  side: const BorderSide(color: Color(0xFF1E88E5)),
+                  foregroundColor: AppColors.accentBlue,
+                  side: const BorderSide(color: AppColors.accentBlue),
                   padding: const EdgeInsets.symmetric(vertical: 13),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -404,7 +406,7 @@ class _MapScreenState extends State<MapScreen> {
                 icon: const Icon(Icons.alt_route_rounded, size: 18),
                 label: const Text('Chỉ đường tới vị trí'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF007AFF),
+                  backgroundColor: AppColors.accentBlue,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 13),
                   shape: RoundedRectangleBorder(
@@ -511,7 +513,7 @@ class _MapScreenState extends State<MapScreen> {
               children: [
                 const CircleAvatar(
                   radius: 28,
-                  backgroundColor: Color(0xFF007AFF),
+                  backgroundColor: AppColors.accentBlue,
                   foregroundColor: Colors.white,
                   child: Icon(Icons.person, size: 30),
                 ),
@@ -707,7 +709,7 @@ class _MapScreenState extends State<MapScreen> {
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 13,
-                          color: Color(0xFF007AFF),
+                          color: AppColors.accentBlue,
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -1028,7 +1030,7 @@ class _MapScreenState extends State<MapScreen> {
                             radius: gz.effectiveRadiusMeters,
                             useRadiusInMeter: true,
                             color: Colors.transparent,
-                            borderColor: const Color(0xFF007AFF),
+                            borderColor: AppColors.accentBlue,
                             borderStrokeWidth: 2.5,
                           ),
                     ],
@@ -1048,7 +1050,7 @@ class _MapScreenState extends State<MapScreen> {
                             appState.currentJourney!.status ==
                                 JourneyStatus.deviated
                             ? const Color(0xFFEF4444)
-                            : const Color(0xFF007AFF),
+                            : AppColors.accentBlue,
                         borderStrokeWidth: 2.0,
                         borderColor: Colors.white,
                         strokeCap: StrokeCap.round,
@@ -1085,7 +1087,7 @@ class _MapScreenState extends State<MapScreen> {
                       Polyline(
                         points: appState.activeDirectionRoute!.points,
                         strokeWidth: 5.0,
-                        color: const Color(0xFF2563EB),
+                        color: AppColors.accentBlue,
                         borderStrokeWidth: 2.0,
                         borderColor: Colors.white,
                         strokeCap: StrokeCap.round,
@@ -1164,7 +1166,7 @@ class _MapScreenState extends State<MapScreen> {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF007AFF),
+                                  color: AppColors.accentBlue,
                                   borderRadius: BorderRadius.circular(8),
                                   boxShadow: const [
                                     BoxShadow(
@@ -1190,7 +1192,7 @@ class _MapScreenState extends State<MapScreen> {
                                     : (gz.zoneType == 'school'
                                           ? Icons.school_rounded
                                           : Icons.shield_rounded),
-                                color: const Color(0xFF007AFF),
+                                color: AppColors.accentBlue,
                                 size: 20,
                               ),
                             ],
@@ -1278,7 +1280,7 @@ class _MapScreenState extends State<MapScreen> {
                         titleText = 'Đang có cảnh báo SOS';
                         subtitleText = 'Chạm để xem vị trí khẩn cấp';
                       } else if (!hasFamily) {
-                        statusIcon = Icons.home_outlined;
+                        statusIcon = Icons.add_home_outlined;
                         statusFg = palette.goldText;
                         statusBg = palette.goldBg;
                         titleText = 'Chưa có nhà';
@@ -1326,8 +1328,8 @@ class _MapScreenState extends State<MapScreen> {
                                     }
                                   : null,
                               child: BumpGlass(
-                                radius: 22,
-                                alpha: 0.94,
+                                radius: 18,
+                                alpha: 0.98,
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
@@ -1340,7 +1342,7 @@ class _MapScreenState extends State<MapScreen> {
                                         height: 38,
                                         decoration: BoxDecoration(
                                           color: statusBg,
-                                          shape: BoxShape.circle,
+                                          borderRadius: BorderRadius.circular(13),
                                         ),
                                         child: Icon(
                                           statusIcon,
@@ -1390,7 +1392,7 @@ class _MapScreenState extends State<MapScreen> {
                           const SizedBox(width: 10),
                           _BumpGlassCircleButton(
                             key: const Key('map_bell_btn'),
-                            icon: Icons.notifications_none_rounded,
+                            icon: Icons.notifications_active_outlined,
                             tooltip: 'Thông báo & Nhật ký',
                             showDot: appState.auditLogs.isNotEmpty || hasAlert,
                             dotColor: hasAlert
@@ -1805,7 +1807,7 @@ class _GeofenceTile extends StatelessWidget {
               icon: const Icon(
                 Icons.edit_outlined,
                 size: 18,
-                color: Color(0xFF007AFF),
+                color: AppColors.accentBlue,
               ),
               onPressed: onEdit,
             ),
@@ -2264,7 +2266,7 @@ class _ActiveRouteHUD extends StatelessWidget {
                         style: const TextStyle(
                           fontWeight: FontWeight.w600,
                           fontSize: 14,
-                          color: Color(0xFF64748B),
+                          color: Color(0xFF656681),
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -2285,7 +2287,7 @@ class _ActiveRouteHUD extends StatelessWidget {
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF475569),
+                            color: Color(0xFF535471),
                           ),
                         ),
                       ),
@@ -2302,7 +2304,7 @@ class _ActiveRouteHUD extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF2563EB),
+                        color: AppColors.accentBlue,
                         letterSpacing: -0.5,
                       ),
                     ),
@@ -2311,7 +2313,7 @@ class _ActiveRouteHUD extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF0F172A),
+                        color: Color(0xFF171730),
                       ),
                     ),
                     if (route.isOfflineFallback)
@@ -2336,7 +2338,7 @@ class _ActiveRouteHUD extends StatelessWidget {
                           style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF2563EB),
+                          backgroundColor: AppColors.accentBlue,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(
@@ -2467,7 +2469,7 @@ class SingleMemberMapCard extends StatelessWidget {
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 17,
-                                  color: Color(0xFF0F172A),
+                                  color: Color(0xFF171730),
                                   letterSpacing: -0.2,
                                 ),
                                 maxLines: 1,
@@ -2493,14 +2495,14 @@ class SingleMemberMapCard extends StatelessWidget {
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: Color(0xFF475569),
+                                          color: Color(0xFF535471),
                                         ),
                                       ),
                                       SizedBox(width: 2),
                                       Icon(
                                         Icons.close_rounded,
                                         size: 14,
-                                        color: Color(0xFF475569),
+                                        color: Color(0xFF535471),
                                       ),
                                     ],
                                   ),
@@ -2517,20 +2519,20 @@ class SingleMemberMapCard extends StatelessWidget {
                               style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w500,
-                                color: Color(0xFF64748B),
+                                color: Color(0xFF656681),
                               ),
                             ),
                             if (distanceText.isNotEmpty) ...[
                               const Text(
                                 ' • ',
-                                style: TextStyle(color: Color(0xFF94A3B8)),
+                                style: TextStyle(color: Color(0xFFA5A5C3)),
                               ),
                               Text(
                                 'Cách $distanceText',
                                 style: const TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: Color(0xFF007AFF),
+                                  color: AppColors.accentBlue,
                                 ),
                               ),
                             ],
@@ -2552,7 +2554,7 @@ class SingleMemberMapCard extends StatelessWidget {
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF2563EB),
+                        backgroundColor: AppColors.accentBlue,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 11),
                         shape: RoundedRectangleBorder(
@@ -2601,7 +2603,7 @@ class SingleMemberMapCard extends StatelessWidget {
                     icon: const Icon(Icons.map_rounded, size: 17),
                     label: const Text('Maps'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF0F172A),
+                      foregroundColor: const Color(0xFF171730),
                       side: const BorderSide(color: Color(0xFFCBD5E1)),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -2630,9 +2632,9 @@ class SingleMemberMapCard extends StatelessWidget {
                   const SizedBox(width: 6),
                   IconButton(
                     icon: const Icon(Icons.chat_bubble_rounded),
-                    color: const Color(0xFF007AFF),
+                    color: AppColors.accentBlue,
                     style: IconButton.styleFrom(
-                      backgroundColor: const Color(0xFF007AFF)
+                      backgroundColor: AppColors.accentBlue
                           .withValues(alpha: 0.08),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),

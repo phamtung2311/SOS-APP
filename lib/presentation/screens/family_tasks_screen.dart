@@ -36,7 +36,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: error ? AppColors.danger : const Color(0xFF059669),
+        backgroundColor: error ? AppColors.danger : AppColors.safeGreen,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
@@ -256,7 +256,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFFF0FDF4), Color(0xFFEFF6FF)],
+          colors: [Color(0xFFF0FDF4), AppColors.accentBlueBg],
         ),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: const Color(0xFFD1FAE5)),
@@ -276,7 +276,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                   borderRadius: BorderRadius.circular(15),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF059669).withValues(alpha: 0.12),
+                      color: AppColors.safeGreen.withValues(alpha: 0.12),
                       blurRadius: 10,
                       offset: const Offset(0, 4),
                     ),
@@ -383,7 +383,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFF059669),
+                    color: AppColors.safeGreen,
                   ),
                 ),
               ],
@@ -678,13 +678,13 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
   };
 
   (Color, IconData) _statusStyle(FamilyTask task) => switch (task.status) {
-    'confirmed' => (const Color(0xFF059669), Icons.verified_rounded),
+    'confirmed' => (AppColors.safeGreen, Icons.verified_rounded),
     'done' => (AppColors.accentBlue, Icons.check_circle_rounded),
     'overdue' => (const Color(0xFFD97706), Icons.notifications_active_rounded),
     _ =>
       task.isOverdue
           ? (const Color(0xFFD97706), Icons.notifications_active_rounded)
-          : (const Color(0xFF64748B), Icons.schedule_rounded),
+          : (const Color(0xFF656681), Icons.schedule_rounded),
   };
 
   String _dateHint(DateTime? dt) {
@@ -806,7 +806,7 @@ class _FamilyTasksScreenState extends State<FamilyTasksScreen> {
                   decoration: BoxDecoration(
                     color: task.isOverdue && task.isOpen
                         ? const Color(0xFFFEF3C7)
-                        : const Color(0xFFEFF6FF),
+                        : AppColors.accentBlueBg,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: task.isOverdue && task.isOpen

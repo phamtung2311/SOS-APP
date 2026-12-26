@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
+import 'package:sos_safe_family/core/theme/pulse_art.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
@@ -323,137 +324,145 @@ class _FamilyGroupCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(24),
         onTap: onOpen,
         child: Container(
-          padding: const EdgeInsets.all(18),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             gradient: AppColors.heroGradient,
             borderRadius: BorderRadius.circular(24),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Stack(
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: const Icon(
-                      Icons.groups_rounded,
-                      color: Colors.white,
-                      size: 28,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
+              const Positioned.fill(child: CustomPaint(painter: PulseContours())),
+              Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Nhóm gia đình',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.4,
-                            color: Colors.white70,
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(16),
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          family.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
+                          child: const Icon(
+                            Icons.groups_rounded,
                             color: Colors.white,
+                            size: 28,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${family.members.length} thành viên · '
-                          '${family.parents.length} phụ huynh · '
-                          '${family.children.length} con',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: Colors.white70,
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Nhóm gia đình',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                family.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${family.members.length} thành viên · '
+                                '${family.parents.length} phụ huynh · '
+                                '${family.children.length} con',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (unread > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.danger,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              unread > 99 ? '99+' : '$unread',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      preview != null && preview.lastMessageText.trim().isNotEmpty
+                          ? preview.lastMessageText.trim()
+                          : 'Cả nhà trò chuyện chung tại đây. Tin nhắn được mã hóa '
+                                'đầu cuối, máy chủ chỉ thấy bản mã.',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.4,
+                        color: Colors.white70,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        _AvatarStack(members: family.members),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.icon(
+                              key: const Key('chat_open_family_group_btn'),
+                              onPressed: onOpen,
+                              icon: const Icon(Icons.forum_rounded, size: 18),
+                              label: const Text(
+                                'Mở phòng chat',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: AppColors.accentBlueDark,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  if (unread > 0)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.danger,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        unread > 99 ? '99+' : '$unread',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Text(
-                preview != null && preview.lastMessageText.trim().isNotEmpty
-                    ? preview.lastMessageText.trim()
-                    : 'Cả nhà trò chuyện chung tại đây. Tin nhắn được mã hóa '
-                          'đầu cuối, máy chủ chỉ thấy bản mã.',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  height: 1.4,
-                  color: Colors.white70,
+                  ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  _AvatarStack(members: family.members),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FilledButton.icon(
-                        key: const Key('chat_open_family_group_btn'),
-                        onPressed: onOpen,
-                        icon: const Icon(Icons.forum_rounded, size: 18),
-                        label: const Text(
-                          'Mở phòng chat',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: AppColors.accentBlueDark,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
@@ -788,15 +797,7 @@ class _NoFamilyEmpty extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AppIconSquircle(
-            icon: Icons.home_rounded,
-            iconColor: palette.goldText,
-            gradientStart: palette.goldBg,
-            gradientEnd: palette.goldBg,
-            size: 64,
-            iconSize: 32,
-            borderRadius: 20,
-          ),
+          const FamilyOrbit(icon: Icons.forum_rounded),
           const SizedBox(height: 16),
           Text(
             'Chưa có nhà',
@@ -823,8 +824,8 @@ class _NoFamilyEmpty extends StatelessWidget {
             icon: const Icon(Icons.home_rounded),
             label: const Text('Tạo nhà hoặc nhập mã mời'),
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.lanternGold,
-              foregroundColor: AppColors.nightBlue,
+              backgroundColor: AppColors.accentBlue,
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),

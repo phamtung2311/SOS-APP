@@ -26,7 +26,7 @@ class MemberZenlyCard extends StatelessWidget {
 
   /// Màu chip pin theo mức pin (giữ nguyên để không gãy test).
   static Color batteryColor(int? battery) {
-    if (battery == null) return const Color(0xFF94A3B8);
+    if (battery == null) return const Color(0xFFA5A5C3);
     if (battery > 50) return AppColors.emeraldGreen;
     if (battery > 20) return const Color(0xFFF59E0B);
     return const Color(0xFFEF4444);
@@ -89,7 +89,7 @@ class MemberZenlyCard extends StatelessWidget {
                               style: TextStyle(
                                 fontWeight: isUnread ? FontWeight.w700 : FontWeight.w500,
                                 fontSize: 16,
-                                color: isUnread ? const Color(0xFF111827) : const Color(0xFF1E293B),
+                                color: isUnread ? const Color(0xFF111827) : const Color(0xFF272745),
                                 letterSpacing: -0.2,
                               ),
                               maxLines: 1,
@@ -103,7 +103,7 @@ class MemberZenlyCard extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: isUnread ? FontWeight.w600 : FontWeight.w400,
-                                color: isUnread ? const Color(0xFF007AFF) : const Color(0xFF94A3B8),
+                                color: isUnread ? AppColors.accentBlue : const Color(0xFFA5A5C3),
                               ),
                             ),
                           ],
@@ -115,7 +115,7 @@ class MemberZenlyCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: isUnread ? FontWeight.w700 : FontWeight.w400,
-                          color: isUnread ? const Color(0xFF111827) : const Color(0xFF94A3B8),
+                          color: isUnread ? const Color(0xFF111827) : const Color(0xFFA5A5C3),
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -128,7 +128,7 @@ class MemberZenlyCard extends StatelessWidget {
                   color: Colors.transparent,
                   child: IconButton(
                     key: memberMenuButtonKey(member.id),
-                    icon: const Icon(Icons.more_horiz_rounded, color: Color(0xFF94A3B8)),
+                    icon: const Icon(Icons.more_horiz_rounded, color: Color(0xFFA5A5C3)),
                     onPressed: () {
                       showModalBottomSheet(
                         context: context,
@@ -196,7 +196,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF1E293B),
+                        color: Color(0xFF272745),
                         letterSpacing: -0.2,
                       ),
                     ),
@@ -205,7 +205,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                       subtitle,
                       style: const TextStyle(
                         fontSize: 12.5,
-                        color: Color(0xFF64748B),
+                        color: Color(0xFF656681),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -263,7 +263,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                           style: const TextStyle(
                             fontSize: 16.5,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: Color(0xFF171730),
                             letterSpacing: -0.2,
                           ),
                           maxLines: 1,
@@ -275,13 +275,13 @@ class _ZaloMenuSheet extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
+                                color: AppColors.accentBlueBg,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
                                 liveMember.relationLabel,
                                 style: const TextStyle(
-                                  color: Color(0xFF2563EB),
+                                  color: AppColors.accentBlue,
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -289,7 +289,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                             ),
                             const Padding(
                               padding: EdgeInsets.symmetric(horizontal: 6),
-                              child: Text('•', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10, fontWeight: FontWeight.bold)),
+                              child: Text('•', style: TextStyle(color: Color(0xFFA5A5C3), fontSize: 10, fontWeight: FontWeight.bold)),
                             ),
                             Expanded(
                               child: Text(
@@ -297,7 +297,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
-                                  color: liveMember.isSharing ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
+                                  color: liveMember.isSharing ? const Color(0xFF10B981) : const Color(0xFFA5A5C3),
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -310,7 +310,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                   ),
                   const SizedBox(width: 10),
                   Material(
-                    color: const Color(0xFFE2E8F0),
+                    color: AppColors.borderLight,
                     shape: const CircleBorder(),
                     child: InkWell(
                       onTap: () => Navigator.pop(context),
@@ -319,7 +319,7 @@ class _ZaloMenuSheet extends StatelessWidget {
                         width: 30,
                         height: 30,
                         alignment: Alignment.center,
-                        child: const Icon(CupertinoIcons.xmark, size: 15, color: Color(0xFF475569)),
+                        child: const Icon(CupertinoIcons.xmark, size: 15, color: Color(0xFF535471)),
                       ),
                     ),
                   ),
@@ -347,8 +347,8 @@ class _ZaloMenuSheet extends StatelessWidget {
                   children: [
                     _buildActionItem(
                       icon: CupertinoIcons.person_crop_circle_fill,
-                      iconColor: const Color(0xFF007AFF),
-                      iconBg: const Color(0xFFEFF6FF),
+                      iconColor: AppColors.accentBlue,
+                      iconBg: AppColors.accentBlueBg,
                       title: 'Xem thông tin',
                       subtitle: 'Hồ sơ, mối quan hệ, vùng an toàn & cài đặt',
                       onTap: () {
@@ -432,7 +432,7 @@ class _Avatar extends StatelessWidget {
             decoration: BoxDecoration(
               color: member.isSharing
                   ? const Color(0xFF34C759)
-                  : const Color(0xFF94A3B8),
+                  : const Color(0xFFA5A5C3),
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white, width: 2.2),
             ),

@@ -512,9 +512,18 @@ class _ElderActionButton extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
-          elevation: 2,
+          elevation: 0,
         ),
-        icon: Icon(icon, size: 30),
+        icon: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: foregroundColor.withValues(alpha: 0.15),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Icon(icon, size: 30),
+          ),
+        ),
         label: Text(
           label,
           textAlign: TextAlign.center,

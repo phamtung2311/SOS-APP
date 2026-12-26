@@ -10,37 +10,37 @@ import 'package:sos_safe_family/presentation/widgets/radar_sos_fab.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Design System — AppColors & AppTheme (Ngọn đèn nhà)', () {
-    test('màu khẩn cấp SOS & Danger đúng đặc tả Ngọn đèn nhà (#E5383B)', () {
+  group('Design System — AppColors & AppTheme (Family Pulse)', () {
+    test('màu khẩn cấp SOS & Danger đúng đặc tả Family Pulse (#E5383B)', () {
       expect(AppColors.danger, const Color(0xFFE5383B));
       expect(AppColors.sosRed, const Color(0xFFE5383B));
       expect(AppColors.dangerBg, const Color(0xFFFDECEC));
     });
 
-    test('màu an toàn (#2E9E6B) & vàng đèn (#F2B544) đúng đặc tả Ngọn đèn nhà', () {
-      expect(AppColors.safeGreen, const Color(0xFF2E9E6B));
-      expect(AppColors.emeraldGreen, const Color(0xFF2E9E6B));
-      expect(AppColors.safeBg, const Color(0xFFEAF7F1));
-      expect(AppColors.lanternGold, const Color(0xFFF2B544));
+    test('màu an toàn (#087B61) & vàng đèn (#FFBF79) đúng đặc tả Family Pulse', () {
+      expect(AppColors.safeGreen, const Color(0xFF087B61));
+      expect(AppColors.emeraldGreen, const Color(0xFF087B61));
+      expect(AppColors.safeBg, const Color(0xFFE1F7EF));
+      expect(AppColors.lanternGold, const Color(0xFFFFBF79));
     });
 
-    test('màu nền trắng sương (#F5F8FA) & chữ xanh đêm (#17324D) đúng đặc tả', () {
-      expect(AppColors.backgroundLight, const Color(0xFFF5F8FA));
-      expect(AppColors.mistWhite, const Color(0xFFF5F8FA));
+    test('màu nền trắng sương (#F6F6FC) & chữ xanh đêm (#212142) đúng đặc tả', () {
+      expect(AppColors.backgroundLight, const Color(0xFFF6F6FC));
+      expect(AppColors.mistWhite, const Color(0xFFF6F6FC));
       expect(AppColors.surface, const Color(0xFFFFFFFF));
-      expect(AppColors.nightBlue, const Color(0xFF17324D));
-      expect(AppColors.primary, const Color(0xFF17324D));
-      expect(AppColors.textPrimary, const Color(0xFF17324D));
-      expect(AppColors.borderLight, const Color(0xFFD8E3EC));
-      expect(AppColors.divider, const Color(0xFFE8EFF5));
+      expect(AppColors.nightBlue, const Color(0xFF212142));
+      expect(AppColors.primary, const Color(0xFF212142));
+      expect(AppColors.textPrimary, const Color(0xFF212142));
+      expect(AppColors.borderLight, const Color(0xFFDFDFF0));
+      expect(AppColors.divider, const Color(0xFFEBEAF5));
     });
 
     test('AppTheme hỗ trợ Light & Dark Mode với font AppSans và chữ nội dung >= 14sp', () {
       final light = AppTheme.lightTheme;
-      expect(light.scaffoldBackgroundColor, const Color(0xFFF5F8FA));
-      expect(light.colorScheme.primary, const Color(0xFF17324D));
-      expect(light.colorScheme.secondary, const Color(0xFFF2B544));
-      expect(light.colorScheme.tertiary, const Color(0xFF2E9E6B));
+      expect(light.scaffoldBackgroundColor, const Color(0xFFF6F6FC));
+      expect(light.colorScheme.primary, const Color(0xFF212142));
+      expect(light.colorScheme.secondary, const Color(0xFFFFBF79));
+      expect(light.colorScheme.tertiary, const Color(0xFF087B61));
       expect(light.colorScheme.error, const Color(0xFFE5383B));
       expect(light.colorScheme.surfaceTint, Colors.transparent);
       expect(light.textTheme.bodyMedium!.fontSize!, greaterThanOrEqualTo(14));
@@ -150,7 +150,7 @@ void main() {
       expect(find.byKey(radarSosFabKey), findsOneWidget);
     });
 
-    testWidgets('Thanh điều hướng Xanh đêm #17324D bo góc 32dp có đổ bóng mềm',
+    testWidgets('Thanh điều hướng sáng bo góc 24dp có đổ bóng mềm',
         (tester) async {
       await tester.pumpWidget(const SOSFamilyApp());
       await tester.pump();
@@ -160,8 +160,8 @@ void main() {
 
       final container = tester.widget<Container>(navBarFinder);
       final decoration = container.decoration as BoxDecoration;
-      expect(decoration.color, AppColors.nightBlue);
-      expect(decoration.borderRadius, BorderRadius.circular(32));
+      expect(decoration.color, AppColors.surface);
+      expect(decoration.borderRadius, BorderRadius.circular(24));
       expect(decoration.boxShadow, isNotEmpty);
     });
 

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
+import 'package:sos_safe_family/core/theme/pulse_art.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
@@ -182,6 +183,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const FamilyOrbit(icon: Icons.home_work_rounded),
+              const SizedBox(height: 16),
               SegmentedButton<int>(
                 key: const Key('family_onboarding_toggle'),
                 segments: const [
@@ -210,8 +213,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                   backgroundColor: AppPalette.of(context).surfaceSubtle,
                   foregroundColor: AppPalette.of(context).textSecondary,
                   selectedBackgroundColor: AppPalette.of(context).isDark
-                      ? AppColors.lanternGold
-                      : AppColors.nightBlue,
+                      ? AppPalette.of(context).accent
+                      : AppColors.accentBlue,
                   selectedForegroundColor: AppPalette.of(context).isDark
                       ? AppColors.nightBlue
                       : Colors.white,
@@ -220,6 +223,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                     borderRadius: BorderRadius.circular(14),
                   ),
                   textStyle: const TextStyle(
+                    fontFamily: 'AppSans',
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
@@ -346,8 +350,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           icon: const Icon(Icons.add_home_rounded),
           label: const Text('Tạo gia đình'),
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.lanternGold,
-            foregroundColor: AppColors.nightBlue,
+            backgroundColor: AppColors.accentBlue,
+            foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 15),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
@@ -427,8 +431,8 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           icon: const Icon(Icons.group_add_rounded),
           label: const Text('Tham gia gia đình'),
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.lanternGold,
-            foregroundColor: AppColors.nightBlue,
+            backgroundColor: AppColors.accentBlue,
+            foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 15),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
@@ -483,97 +487,105 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
     return [
       const SizedBox(height: 16),
       Container(
-        padding: const EdgeInsets.all(16),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           gradient: AppColors.heroGradient,
           borderRadius: BorderRadius.circular(26),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(
-                    Icons.family_restroom_rounded,
-                    color: Colors.white,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
+            const Positioned.fill(child: CustomPaint(painter: PulseContours())),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        family.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(
+                          Icons.family_restroom_rounded,
                           color: Colors.white,
+                          size: 24,
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Bạn là ${family.myRoleLabel} · '
-                        '${parents.length} phụ huynh · '
-                        '${family.children.length} con',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.white70,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              family.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Bạn là ${family.myRoleLabel} · '
+                              '${parents.length} phụ huynh · '
+                              '${family.children.length} con',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FamilyRoleChip(role: family.myRole),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _statTile(
+                          key: const Key('family_stat_members'),
+                          icon: Icons.groups_rounded,
+                          value: '${family.members.length}',
+                          label: 'Thành viên',
+                          onTap: () => open(const FamilyGroupScreen()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _statTile(
+                          key: const Key('family_stat_tasks_today'),
+                          icon: Icons.checklist_rounded,
+                          value: '$todayTaskCount',
+                          label: 'Việc hôm nay',
+                          onTap: () => open(const FamilyTasksScreen()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _statTile(
+                          key: const Key('family_stat_unread_alerts'),
+                          icon: Icons.notifications_active_rounded,
+                          value: '$unreadCount',
+                          label: 'Thông báo chưa đọc',
+                          onTap: () => open(const FamilyAlertsScreen()),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                FamilyRoleChip(role: family.myRole),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _statTile(
-                    key: const Key('family_stat_members'),
-                    icon: Icons.groups_rounded,
-                    value: '${family.members.length}',
-                    label: 'Thành viên',
-                    onTap: () => open(const FamilyGroupScreen()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _statTile(
-                    key: const Key('family_stat_tasks_today'),
-                    icon: Icons.checklist_rounded,
-                    value: '$todayTaskCount',
-                    label: 'Việc hôm nay',
-                    onTap: () => open(const FamilyTasksScreen()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _statTile(
-                    key: const Key('family_stat_unread_alerts'),
-                    icon: Icons.notifications_active_rounded,
-                    value: '$unreadCount',
-                    label: 'Thông báo chưa đọc',
-                    onTap: () => open(const FamilyAlertsScreen()),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -614,7 +626,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
               key: const Key('family_tasks_entry'),
               icon: Icons.checklist_rounded,
               label: 'Việc nhà',
-              color: const Color(0xFF059669),
+              color: AppColors.safeGreen,
               onTap: () => open(const FamilyTasksScreen()),
             ),
           ),
@@ -690,7 +702,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                   ),
                   child: const Icon(
                     Icons.handshake_rounded,
-                    color: Color(0xFF059669),
+                    color: AppColors.safeGreen,
                     size: 20,
                   ),
                 ),
@@ -1250,7 +1262,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                     ? AppColors.textSecondary
                     : battery <= 20
                     ? AppColors.danger
-                    : const Color(0xFF059669),
+                    : AppColors.safeGreen,
               ),
               if (member.isMonitoredRole && threshold != null)
                 _infoChip(
@@ -1458,7 +1470,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
             key: Key('incoming_invite_${inv.id}'),
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
+              color: AppColors.accentBlueBg,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
                 color: AppColors.accentBlue.withValues(alpha: 0.4),
@@ -1559,7 +1571,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
                         icon: const Icon(Icons.check_rounded, size: 18),
                         label: const Text('Chấp nhận'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF059669),
+                          backgroundColor: AppColors.safeGreen,
                           padding: const EdgeInsets.symmetric(vertical: 11),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -2204,7 +2216,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
         ? const Color(0xFFDC2626)
         : (zone.isEnabled
               ? (zone.isInside
-                    ? const Color(0xFF059669)
+                    ? AppColors.safeGreen
                     : const Color(0xFFD97706))
               : AppColors.textSecondary);
 
@@ -2312,7 +2324,7 @@ class _FamilyManagementScreenState extends State<FamilyManagementScreen> {
           if (isParent) ...[
             Switch.adaptive(
               value: zone.isEnabled,
-              activeTrackColor: const Color(0xFF059669),
+              activeTrackColor: AppColors.safeGreen,
               onChanged: _busy
                   ? null
                   : (val) => _toggleSafeZone(appState, zone, val),

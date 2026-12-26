@@ -32,7 +32,7 @@ class FallCrashCountdownScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFF140D12),
+      backgroundColor: const Color(0xFF201323),
       body: SafeArea(
         child: ListenableBuilder(
           listenable: svc,

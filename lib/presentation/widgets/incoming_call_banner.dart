@@ -27,7 +27,7 @@ class IncomingCallBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: const Color(0xFF272745),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFF10B981), width: 1.4),
         boxShadow: const [
@@ -43,7 +43,7 @@ class IncomingCallBanner extends StatelessWidget {
           // Avatar nhỏ.
           CircleAvatar(
             radius: 22,
-            backgroundColor: const Color(0xFF334155),
+            backgroundColor: const Color(0xFF393957),
             foregroundColor: Colors.white,
             backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(photoUrl)) : null,
             onBackgroundImageError: hasPhoto ? (e, s) {} : null,

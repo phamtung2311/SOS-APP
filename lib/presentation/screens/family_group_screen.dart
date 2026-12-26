@@ -186,7 +186,7 @@ class FamilyGroupScreen extends StatelessWidget {
                       ),
                       child: const Row(
                         children: [
-                          Icon(Icons.shield_rounded, color: Color(0xFF059669)),
+                          Icon(Icons.shield_rounded, color: AppColors.safeGreen),
                           SizedBox(width: 12),
                           Expanded(
                             child: Text(

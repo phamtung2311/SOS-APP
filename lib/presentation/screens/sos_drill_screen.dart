@@ -1,3 +1,4 @@
+import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
@@ -86,9 +87,7 @@ class _SosDrillScreenState extends State<SosDrillScreen> {
 
     return Scaffold(
             appBar: AppBar(
-        title: const Text('Diễn tập SOS hằng tháng'),
-        backgroundColor: Colors.white,
-        foregroundColor: AppColors.textPrimary,
+        title: const SafetyTitle('Diễn tập SOS hằng tháng', Icons.timer_rounded),
         elevation: 0,
         actions: [
           IconButton(

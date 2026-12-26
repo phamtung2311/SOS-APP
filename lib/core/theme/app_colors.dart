@@ -1,41 +1,41 @@
 import 'package:flutter/material.dart';
 
-/// Design System "NGỌN ĐÈN NHÀ" (Home Lantern) cho SOS Safe Family.
+/// Design System "Family Pulse" (Family Pulse) cho SOS Safe Family.
 ///
 /// Ấm áp, thoáng đãng, tương phản rõ ràng, dễ dùng cho cả trẻ em và ông bà:
-/// - Xanh đêm `#17324D`: chữ chính, thanh điều hướng, điểm tựa thị giác.
-/// - Trắng sương `#F5F8FA`: nền sáng dịu mắt.
-/// - Vàng đèn `#F2B544`: điểm nhấn ấm áp như ánh đèn nhà.
-/// - Xanh lá `#2E9E6B`: trạng thái an toàn.
+/// - Xanh đêm `#212142`: chữ chính, thanh điều hướng, điểm tựa thị giác.
+/// - Trắng sương `#F6F6FC`: nền sáng dịu mắt.
+/// - Vàng đèn `#FFBF79`: điểm nhấn ấm áp như ánh đèn nhà.
+/// - Xanh lá `#087B61`: trạng thái an toàn.
 /// - Đỏ `#E5383B`: CHỈ dùng cho SOS và nguy hiểm.
 class AppColors {
   const AppColors._();
 
-  // ---- Bảng màu cốt lõi "Ngọn đèn nhà" ----
+  // ---- Bảng màu cốt lõi "Family Pulse" ----
 
   /// Xanh đêm — chữ chính, thanh điều hướng, nút hành động chính.
-  static const Color nightBlue = Color(0xFF17324D);
+  static const Color nightBlue = Color(0xFF212142);
 
   /// Trắng sương — nền ứng dụng sáng dịu mắt.
-  static const Color mistWhite = Color(0xFFF5F8FA);
+  static const Color mistWhite = Color(0xFFF6F6FC);
 
   /// Vàng đèn — điểm nhấn ấm áp.
-  static const Color lanternGold = Color(0xFFF2B544);
+  static const Color lanternGold = Color(0xFFFFBF79);
 
   /// Vàng hổ phách đậm — dùng cho chữ/icon điểm nhấn trên nền sáng (tương phản >= 4.5:1).
-  static const Color lanternGoldText = Color(0xFF9E6B0C);
+  static const Color lanternGoldText = Color(0xFF924707);
 
   /// Nền vàng đèn dịu.
-  static const Color lanternGoldBg = Color(0xFFFEF6E4);
+  static const Color lanternGoldBg = Color(0xFFFFF0DF);
 
   /// Xanh lá — trạng thái an toàn.
-  static const Color safeGreen = Color(0xFF2E9E6B);
+  static const Color safeGreen = Color(0xFF087B61);
 
   /// Alias tương thích ngược.
   static const Color emeraldGreen = safeGreen;
 
   /// Nền xanh lá dịu (an toàn).
-  static const Color safeBg = Color(0xFFEAF7F1);
+  static const Color safeBg = Color(0xFFE1F7EF);
 
   /// Đỏ — CHỈ dùng cho SOS và nguy hiểm.
   static const Color danger = Color(0xFFE5383B);
@@ -53,7 +53,7 @@ class AppColors {
 
   static const Color backgroundLight = mistWhite;
   static const Color surface = Color(0xFFFFFFFF);
-  static const Color surfaceSubtle = Color(0xFFEBF1F6);
+  static const Color surfaceSubtle = Color(0xFFEFEEFA);
 
   // ---- Chữ & Icon Sáng ----
 
@@ -61,63 +61,63 @@ class AppColors {
   static const Color textPrimary = nightBlue;
 
   /// Xanh đêm nhạt — độ tương phản > 5.5:1 trên nền trắng & trắng sương.
-  static const Color textSecondary = Color(0xFF4D6680);
-  static const Color iconInactive = Color(0xFF738BA3);
-  static const Color iconNeutral = Color(0xFF2A4866);
+  static const Color textSecondary = Color(0xFF595B78);
+  static const Color iconInactive = Color(0xFF727493);
+  static const Color iconNeutral = Color(0xFF424368);
 
   // ---- Viền & Đường kẻ Sáng ----
 
-  static const Color borderLight = Color(0xFFD8E3EC);
-  static const Color divider = Color(0xFFE8EFF5);
+  static const Color borderLight = Color(0xFFDFDFF0);
+  static const Color divider = Color(0xFFEBEAF5);
 
   // ---- Hero & Thương hiệu ----
 
-  static const Color heroStart = Color(0xFF17324D);
-  static const Color heroMid = Color(0xFF204468);
-  static const Color heroEnd = Color(0xFF102438);
+  static const Color heroStart = Color(0xFF25234F);
+  static const Color heroMid = Color(0xFF4841A8);
+  static const Color heroEnd = Color(0xFF362E93);
 
-  /// Màu tương tác chính (xanh đêm hài hòa bảng màu Ngọn đèn nhà).
-  static const Color accentBlue = Color(0xFF1E4870);
+  /// Màu tương tác chính (xanh đêm hài hòa bảng màu Family Pulse).
+  static const Color accentBlue = Color(0xFF5145CB);
   static const Color accentBlueDark = nightBlue;
-  static const Color accentBlueBg = Color(0xFFE7EFF6);
+  static const Color accentBlueBg = Color(0xFFECEAFF);
 
   /// Cảnh báo nhẹ / điểm nhấn dùng vàng đèn.
   static const Color warningAmber = lanternGold;
   static const Color warningBg = lanternGoldBg;
 
-  // ---- Bảng màu Chế độ tối (Dark Mode — Đêm ấm Ngọn đèn nhà) ----
+  // ---- Bảng màu Chế độ tối (Dark Mode — Đêm ấm Family Pulse) ----
 
-  static const Color darkBackground = Color(0xFF0D1C2B);
-  static const Color darkSurface = Color(0xFF15293E);
-  static const Color darkSurfaceSubtle = Color(0xFF1E3752);
-  static const Color darkNavBar = Color(0xFF0F2133);
+  static const Color darkBackground = Color(0xFF101022);
+  static const Color darkSurface = Color(0xFF1D1D35);
+  static const Color darkSurfaceSubtle = Color(0xFF292944);
+  static const Color darkNavBar = Color(0xFF1D1D35);
   static const Color darkTextPrimary = mistWhite;
-  static const Color darkTextSecondary = Color(0xFFB2C5D8);
-  static const Color darkIconInactive = Color(0xFF839CB5);
-  static const Color darkBorder = Color(0xFF284562);
-  static const Color darkDivider = Color(0xFF203952);
+  static const Color darkTextSecondary = Color(0xFFC3C2DD);
+  static const Color darkIconInactive = Color(0xFFAAA9C7);
+  static const Color darkBorder = Color(0xFF393957);
+  static const Color darkDivider = Color(0xFF30304B);
   static const Color darkSafeGreen = Color(0xFF39B87E);
   static const Color darkSafeBg = Color(0xFF15382A);
-  static const Color darkGoldBg = Color(0xFF382C16);
+  static const Color darkGoldBg = Color(0xFF432B20);
   static const Color darkDangerBg = Color(0xFF3D191E);
-  static const Color darkAccentBg = Color(0xFF1D3A57);
+  static const Color darkAccentBg = Color(0xFF353161);
 
   // ---- Gradients ----
 
   static const LinearGradient brandGradient = LinearGradient(
-    colors: [Color(0xFF1E4870), nightBlue],
+    colors: [Color(0xFF5145CB), nightBlue],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
   static const LinearGradient lanternGradient = LinearGradient(
-    colors: [Color(0xFFF6C45E), lanternGold],
+    colors: [Color(0xFFFFDC95), lanternGold],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
 
   static const LinearGradient heroGradient = LinearGradient(
-    colors: [heroStart, heroEnd],
+    colors: [heroStart, heroMid, heroEnd],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
@@ -133,19 +133,19 @@ class AppColors {
 
   // ---- Thông số hình học & Đổ bóng ----
 
-  static const double cardRadius = 22.0;
-  static const double heroRadius = 24.0;
-  static const double sheetRadius = 28.0;
+  static const double cardRadius = 18.0;
+  static const double heroRadius = 26.0;
+  static const double sheetRadius = 24.0;
   static const double cardBorderWidth = 1.0;
 
   static const List<BoxShadow> ambientShadow = [
     BoxShadow(
-      color: Color(0x0F17324D),
+      color: Color(0x0F212142),
       blurRadius: 18,
       offset: Offset(0, 6),
     ),
     BoxShadow(
-      color: Color(0x0817324D),
+      color: Color(0x08212142),
       blurRadius: 4,
       offset: Offset(0, 1),
     ),
@@ -163,12 +163,12 @@ class AppColors {
 
   static const List<BoxShadow> dockShadow = [
     BoxShadow(
-      color: Color(0x2E17324D),
+      color: Color(0x2E212142),
       blurRadius: 24,
       offset: Offset(0, 10),
     ),
     BoxShadow(
-      color: Color(0x1417324D),
+      color: Color(0x14212142),
       blurRadius: 6,
       offset: Offset(0, 2),
     ),
@@ -285,7 +285,7 @@ class AppPalette {
     background: AppColors.mistWhite,
     surface: AppColors.surface,
     surfaceSubtle: AppColors.surfaceSubtle,
-    navBar: AppColors.nightBlue,
+    navBar: AppColors.surface,
     textPrimary: AppColors.nightBlue,
     textSecondary: AppColors.textSecondary,
     iconInactive: AppColors.iconInactive,
@@ -301,7 +301,7 @@ class AppPalette {
     accent: AppColors.accentBlue,
     accentBg: AppColors.accentBlueBg,
     glassBg: Color(0xF0FFFFFF),
-    glassBorder: Color(0xFFD8E3EC),
+    glassBorder: Color(0xFFDFDFF0),
     cardShadow: AppColors.ambientShadow,
   );
 
@@ -323,10 +323,10 @@ class AppPalette {
     safeBg: AppColors.darkSafeBg,
     danger: AppColors.danger,
     dangerBg: AppColors.darkDangerBg,
-    accent: Color(0xFF7FB3E6),
+    accent: Color(0xFFBDB6FF),
     accentBg: AppColors.darkAccentBg,
-    glassBg: Color(0xEC15293E),
-    glassBorder: Color(0xFF2C4A68),
+    glassBg: Color(0xEC1D1D35),
+    glassBorder: Color(0xFF41415F),
     cardShadow: AppColors.darkAmbientShadow,
   );
 

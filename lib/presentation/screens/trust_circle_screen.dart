@@ -157,7 +157,7 @@ class _TrustCircleScreenState extends State<TrustCircleScreen> {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: const Color(0xFFEFF6FF),
+                color: AppColors.accentBlueBg,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: const Color(0xFFBFDBFE)),
               ),
@@ -321,7 +321,7 @@ class _TrustCircleScreenState extends State<TrustCircleScreen> {
             _SectionHeader(
               key: const Key('trust_circle_owned_section'),
               icon: Icons.handshake_rounded,
-              color: const Color(0xFF059669),
+              color: AppColors.safeGreen,
               title: 'VÒNG TIN CẬY CỦA TÔI (${owned.length})',
             ),
             const SizedBox(height: 8),

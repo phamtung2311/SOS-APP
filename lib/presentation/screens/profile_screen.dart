@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
+import 'package:sos_safe_family/core/theme/pulse_art.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/tamper_detector.dart';
 import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
@@ -539,29 +540,8 @@ class ProfileScreen extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: Stack(
                 children: [
-                  Positioned(
-                    top: -36,
-                    right: -28,
-                    child: Container(
-                      width: 140,
-                      height: 140,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: AppColors.lanternGold.withValues(alpha: 0.20),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: -44,
-                    left: -24,
-                    child: Container(
-                      width: 110,
-                      height: 110,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: AppColors.safeGreen.withValues(alpha: 0.16),
-                      ),
-                    ),
+                  const Positioned.fill(
+                    child: CustomPaint(painter: PulseContours()),
                   ),
                   Padding(
                     padding: const EdgeInsets.all(20),
@@ -2123,7 +2103,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
           children: [
             const Text(
               'Mã PIN được băm SHA-256(salt + PIN) cục bộ để bảo vệ Danh bạ, Tin nhắn và Nhật ký.',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF656681)),
             ),
             const SizedBox(height: 12),
             TextField(

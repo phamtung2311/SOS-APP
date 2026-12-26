@@ -113,14 +113,14 @@ class _EvidenceVerificationSheetState extends State<EvidenceVerificationSheet> {
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF0F172A),
+                              color: Color(0xFF171730),
                             ),
                           ),
                           Text(
                             'SOS ID: ${_shortHex(widget.event.sosId, head: 14, tail: 6)}',
                             style: const TextStyle(
                               fontSize: 11.5,
-                              color: Color(0xFF64748B),
+                              color: Color(0xFF656681),
                               fontFamily: 'monospace',
                             ),
                           ),
@@ -152,7 +152,7 @@ class _EvidenceVerificationSheetState extends State<EvidenceVerificationSheet> {
                               'Đang xác minh chuỗi băm SHA-256 & chữ ký ECDSA P-256...',
                               style: TextStyle(
                                 fontSize: 13,
-                                color: Color(0xFF475569),
+                                color: Color(0xFF535471),
                               ),
                             ),
                           ],
@@ -261,13 +261,13 @@ class _EvidenceVerificationSheetState extends State<EvidenceVerificationSheet> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: const Color(0xFFDFDFF0)),
       ),
       child: Text(
         report?.errorMessage ??
             'Không có mắt xích nào được lưu cho phiên SOS này.',
         textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+        style: const TextStyle(fontSize: 13, color: Color(0xFF656681)),
       ),
     );
   }
@@ -332,7 +332,7 @@ class _EvidenceVerificationSheetState extends State<EvidenceVerificationSheet> {
                 item.valid ? Icons.check_circle_rounded : Icons.error_rounded,
                 size: 18,
                 color: item.valid
-                    ? const Color(0xFF059669)
+                    ? const Color(0xFF087B61)
                     : const Color(0xFFDC2626),
               ),
             ],
@@ -342,7 +342,7 @@ class _EvidenceVerificationSheetState extends State<EvidenceVerificationSheet> {
             'Thời điểm: ${e.capturedAt}',
             style: const TextStyle(
               fontSize: 11,
-              color: Color(0xFF475569),
+              color: Color(0xFF535471),
               fontFamily: 'monospace',
             ),
           ),
@@ -352,7 +352,7 @@ class _EvidenceVerificationSheetState extends State<EvidenceVerificationSheet> {
             style: const TextStyle(
               fontSize: 10.5,
               height: 1.45,
-              color: Color(0xFF64748B),
+              color: Color(0xFF656681),
               fontFamily: 'monospace',
             ),
           ),
@@ -392,7 +392,7 @@ class _EvidenceVerificationSheetState extends State<EvidenceVerificationSheet> {
           Icon(
             ok ? Icons.check_rounded : Icons.close_rounded,
             size: 13,
-            color: ok ? const Color(0xFF059669) : const Color(0xFFDC2626),
+            color: ok ? const Color(0xFF087B61) : const Color(0xFFDC2626),
           ),
           const SizedBox(width: 4),
           Text(

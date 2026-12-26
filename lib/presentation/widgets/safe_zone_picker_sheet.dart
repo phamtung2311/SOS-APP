@@ -570,7 +570,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                 children: [
                   const Icon(
                     Icons.shield_rounded,
-                    color: Color(0xFF007AFF),
+                    color: Color(0xFF5145CB),
                     size: 22,
                   ),
                   const SizedBox(width: 8),
@@ -589,7 +589,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                           'Giám sát: $_effectiveTargetName',
                           style: const TextStyle(
                             fontSize: 12.5,
-                            color: Color(0xFF64748B),
+                            color: Color(0xFF656681),
                           ),
                         ),
                       ],
@@ -615,7 +615,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: const Color(0xFFDFDFF0)),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.04),
@@ -634,11 +634,11 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                         hintText: 'Tìm địa chỉ, trường học, nhà ông bà...',
                         hintStyle: const TextStyle(
                           fontSize: 14,
-                          color: Color(0xFF94A3B8),
+                          color: Color(0xFFA5A5C3),
                         ),
                         prefixIcon: const Icon(
                           Icons.search_rounded,
-                          color: Color(0xFF007AFF),
+                          color: Color(0xFF5145CB),
                         ),
                         suffixIcon: _searching
                             ? const Padding(
@@ -667,7 +667,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                                       icon: const Icon(
                                         Icons.arrow_forward_rounded,
                                         size: 20,
-                                        color: Color(0xFF64748B),
+                                        color: Color(0xFF656681),
                                       ),
                                       onPressed: () => unawaited(
                                         _performSearch(_searchController.text),
@@ -698,7 +698,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: const Color(0xFFDFDFF0)),
                       ),
                       child: Column(
                         children: [
@@ -709,7 +709,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                               dense: true,
                               leading: const Icon(
                                 Icons.location_on_rounded,
-                                color: Color(0xFF007AFF),
+                                color: Color(0xFF5145CB),
                                 size: 20,
                               ),
                               title: Text(
@@ -765,9 +765,9 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                                     point: _center,
                                     radius: _radiusKm * 1000.0,
                                     useRadiusInMeter: true,
-                                    color: const Color(0xFF007AFF)
+                                    color: const Color(0xFF5145CB)
                                         .withValues(alpha: 0.18),
-                                    borderColor: const Color(0xFF007AFF),
+                                    borderColor: const Color(0xFF5145CB),
                                     borderStrokeWidth: 2.2,
                                   ),
                                 ],
@@ -780,7 +780,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                                     height: 44,
                                     child: Container(
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF007AFF),
+                                        color: const Color(0xFF5145CB),
                                         shape: BoxShape.circle,
                                         border: Border.all(
                                           color: Colors.white,
@@ -882,7 +882,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                                   key: const Key('safe_zone_my_gps_btn'),
                                   tooltip: 'Vị trí hiện tại của tôi',
                                   icon: Icons.my_location_rounded,
-                                  color: const Color(0xFF007AFF),
+                                  color: const Color(0xFF5145CB),
                                   loading: _locatingGps,
                                   onTap: _locateCurrentGps,
                                 ),
@@ -904,7 +904,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: const Color(0xFFDFDFF0)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -915,7 +915,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                             const Icon(
                               Icons.place_rounded,
                               size: 18,
-                              color: Color(0xFF007AFF),
+                              color: Color(0xFF5145CB),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
@@ -927,7 +927,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
-                                  color: Color(0xFF1E293B),
+                                  color: Color(0xFF272745),
                                 ),
                               ),
                             ),
@@ -950,7 +950,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                                   : const Icon(
                                       Icons.my_location_rounded,
                                       size: 16,
-                                      color: Color(0xFF007AFF),
+                                      color: Color(0xFF5145CB),
                                     ),
                               label: const Text(
                                 'Vị trí hiện tại',
@@ -959,7 +959,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              backgroundColor: const Color(0xFFEFF6FF),
+                              backgroundColor: const Color(0xFFECEAFF),
                               side: BorderSide.none,
                               visualDensity: VisualDensity.compact,
                               onPressed: _locateCurrentGps,
@@ -1001,7 +1001,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: const Color(0xFFDFDFF0)),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1011,7 +1011,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF334155),
+                              color: Color(0xFF393957),
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -1048,7 +1048,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: const Color(0xFFDFDFF0)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1067,13 +1067,13 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                               borderSide: const BorderSide(
-                                color: Color(0xFFE2E8F0),
+                                color: Color(0xFFDFDFF0),
                               ),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                               borderSide: const BorderSide(
-                                color: Color(0xFFE2E8F0),
+                                color: Color(0xFFDFDFF0),
                               ),
                             ),
                           ),
@@ -1115,7 +1115,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: const Color(0xFFDFDFF0)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1135,7 +1135,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 15,
-                                color: Color(0xFF007AFF),
+                                color: Color(0xFF5145CB),
                               ),
                             ),
                           ],
@@ -1218,7 +1218,7 @@ class _SafeZonePickerSheetState extends State<_SafeZonePickerSheet> {
                     style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
                   ),
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF007AFF),
+                    backgroundColor: const Color(0xFF5145CB),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -1258,7 +1258,7 @@ class _MapIconBtn extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onTap,
-    this.color = const Color(0xFF1E293B),
+    this.color = const Color(0xFF272745),
     this.loading = false,
   });
 

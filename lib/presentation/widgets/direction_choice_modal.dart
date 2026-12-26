@@ -78,12 +78,12 @@ Future<void> showDirectionChoiceModal({
                             style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF1E293B),
+                              color: Color(0xFF272745),
                             ),
                           ),
                           Text(
                             distanceLabel,
-                            style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                            style: const TextStyle(fontSize: 13, color: Color(0xFF656681)),
                           ),
                         ],
                       ),
@@ -96,7 +96,7 @@ Future<void> showDirectionChoiceModal({
                 _DirectionOptionCard(
                   key: directionInAppOptionKey,
                   icon: Icons.alt_route_rounded,
-                  iconBgColor: const Color(0xFF007AFF),
+                  iconBgColor: AppColors.accentBlue,
                   title: 'Chỉ đường trong ứng dụng',
                   subtitle: 'Vẽ tuyến đường dẫn đường trực tiếp trên bản đồ nội bộ',
                   onTap: () {
@@ -133,7 +133,7 @@ Future<void> showDirectionChoiceModal({
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF475569),
+                        color: Color(0xFF535471),
                       ),
                     ),
                   ),
@@ -174,7 +174,7 @@ class _DirectionOptionCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: const Color(0xFFF8FAFC),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
+            border: Border.all(color: AppColors.borderLight),
           ),
           child: Row(
             children: [
@@ -197,18 +197,18 @@ class _DirectionOptionCard extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF1E293B),
+                        color: Color(0xFF272745),
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       subtitle,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF656681)),
                     ),
                   ],
                 ),
               ),
-              const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFF94A3B8)),
+              const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Color(0xFFA5A5C3)),
             ],
           ),
         ),

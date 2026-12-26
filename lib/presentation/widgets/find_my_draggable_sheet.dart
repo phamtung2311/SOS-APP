@@ -567,7 +567,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           FilledButton.icon(
             key: const Key('family_setup_entry'),
             onPressed: () => appState.setSelectedNavIndex(1),
-            icon: const Icon(Icons.home_rounded, size: 22),
+            icon: const Icon(Icons.add_home_rounded, size: 22),
             label: const Text(
               'Tạo nhà hoặc nhập mã mời',
               style: TextStyle(
@@ -576,8 +576,8 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               ),
             ),
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.lanternGold,
-              foregroundColor: AppColors.nightBlue,
+              backgroundColor: AppColors.accentBlue,
+              foregroundColor: Colors.white,
               minimumSize: const Size(double.infinity, 54),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               shape: RoundedRectangleBorder(
@@ -648,8 +648,9 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           crossAxisAlignment: WrapCrossAlignment.center,
           alignment: WrapAlignment.spaceBetween,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 6,
               children: [
                 Text(
                   'Nhà của bạn',
@@ -671,8 +672,9 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                 ),
               ],
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 6,
               children: [
                 StatusPill(
                   label: statusLabel,
@@ -760,9 +762,9 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               child: Row(
                 children: [
                   Icon(
-                    Icons.wb_incandescent_rounded,
+                    Icons.shield_outlined,
                     size: 20,
-                    color: palette.goldText,
+                    color: palette.accent,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -785,7 +787,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   ),
                   const SizedBox(width: 4),
                   Icon(
-                    Icons.keyboard_arrow_up_rounded,
+                    Icons.keyboard_double_arrow_up_rounded,
                     size: 22,
                     color: palette.textSecondary,
                   ),
@@ -845,7 +847,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
         _familySummaryRow(
           key: const Key('family_tasks_summary'),
           icon: Icons.checklist_rounded,
-          color: const Color(0xFF059669),
+          color: AppColors.safeGreen,
           title:
               'Việc nhà hôm nay: ${first.title}'
               '${first.remindAt != null ? ' ${familyTimeLabel(first.remindAt)}' : ''}'
@@ -1068,12 +1070,12 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF007AFF).withValues(alpha: 0.12),
+                        color: AppColors.accentBlue.withValues(alpha: 0.12),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
                         Icons.menu_book_rounded,
-                        color: Color(0xFF007AFF),
+                        color: AppColors.accentBlue,
                         size: 20,
                       ),
                     ),
@@ -1115,13 +1117,13 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   children: [
                     _buildGuideItem(
                       icon: Icons.groups_rounded,
-                      color: const Color(0xFF007AFF),
+                      color: AppColors.accentBlue,
                       title: 'Nút nhóm người (góc trên phải)',
                       desc: 'Thu phóng bản đồ để xem vị trí của toàn bộ thành viên gia đình cùng lúc.',
                     ),
                     _buildGuideItem(
                       icon: Icons.near_me_rounded,
-                      color: const Color(0xFF007AFF),
+                      color: AppColors.accentBlue,
                       title: 'Nút mũi tên định vị (góc trên phải)',
                       desc: 'Cập nhật GPS thực tế của bạn và đồng bộ vị trí mới nhất của người thân.',
                     ),
@@ -1181,7 +1183,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: AppColors.borderLight),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1237,7 +1239,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           _buildTabItem(
             0,
             'Công cụ an toàn',
-            Icons.wb_incandescent_rounded,
+            Icons.shield_outlined,
             findMyTabToolsKey,
             palette,
           ),
@@ -1362,7 +1364,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
         : Icons.near_me_rounded;
     Color statusZoneColor = !member.isSharing
         ? const Color(0xFFF59E0B)
-        : const Color(0xFF64748B);
+        : const Color(0xFF656681);
 
     final guardianZonesForMember = widget.appState.guardianSafeZones
         .where(
@@ -1411,7 +1413,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   nameLower.contains('school')) {
                 statusZone = 'Trường học • $distanceStr';
                 statusZoneIcon = Icons.school_rounded;
-                statusZoneColor = const Color(0xFF2563EB);
+                statusZoneColor = AppColors.accentBlue;
               } else if (nameLower.contains('cơ quan') ||
                   nameLower.contains('work')) {
                 statusZone = 'Cơ quan • $distanceStr';
@@ -1525,7 +1527,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                             style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF475569),
+                              color: Color(0xFF535471),
                             ),
                           ),
                         ),
@@ -1620,7 +1622,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                     key: findMyMemberDirectionKey(member.id),
                     icon: Icons.alt_route_rounded,
                     label: 'Chỉ đường',
-                    color: const Color(0xFF2563EB),
+                    color: AppColors.accentBlue,
                     onTap: () {
                       if (widget.onMemberDirection != null) {
                         widget.onMemberDirection!(member);
@@ -1989,7 +1991,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
       margin: const EdgeInsets.only(top: 10, bottom: 4),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
+        color: AppColors.accentBlueBg,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFBFDBFE)),
       ),
@@ -2055,7 +2057,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF007AFF),
+              color: AppColors.accentBlue,
               letterSpacing: 0.4,
             ),
           ),
@@ -2088,7 +2090,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF007AFF).withValues(alpha: 0.12),
+                    color: AppColors.accentBlue.withValues(alpha: 0.12),
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
@@ -2097,7 +2099,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                         : (z.zoneType == 'school'
                               ? Icons.school_rounded
                               : Icons.shield_rounded),
-                    color: const Color(0xFF007AFF),
+                    color: AppColors.accentBlue,
                     size: 20,
                   ),
                 ),
@@ -2138,7 +2140,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                     icon: const Icon(
                       Icons.edit_outlined,
                       size: 18,
-                      color: Color(0xFF007AFF),
+                      color: AppColors.accentBlue,
                     ),
                     onPressed: () => _openCreateOrEditSafeZone(existingZone: z),
                   ),
@@ -2169,7 +2171,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                     child: Icon(
                       Icons.lock_outline_rounded,
                       size: 18,
-                      color: Color(0xFF64748B),
+                      color: Color(0xFF656681),
                     ),
                   ),
               ],
@@ -2186,7 +2188,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF64748B),
+                color: Color(0xFF656681),
                 letterSpacing: 0.4,
               ),
             ),
@@ -2217,7 +2219,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                 decoration: BoxDecoration(
                   color:
                       (!fence.isEnabled
-                              ? const Color(0xFF94A3B8)
+                              ? const Color(0xFFA5A5C3)
                               : (fence.isInside
                                     ? AppColors.emeraldGreen
                                     : const Color(0xFFFF9800)))
@@ -2227,7 +2229,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                 child: Icon(
                   fence.isInside ? Icons.shield_rounded : Icons.shield_outlined,
                   color: !fence.isEnabled
-                      ? const Color(0xFF94A3B8)
+                      ? const Color(0xFFA5A5C3)
                       : (fence.isInside
                             ? AppColors.emeraldGreen
                             : const Color(0xFFEF6C00)),
@@ -2282,7 +2284,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                 icon: const Icon(
                   Icons.edit_outlined,
                   size: 18,
-                  color: Color(0xFF007AFF),
+                  color: AppColors.accentBlue,
                 ),
                 onPressed: () => _openEditPersonalGeofence(fence),
               ),
@@ -2473,7 +2475,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF64748B),
+              color: Color(0xFF656681),
               letterSpacing: 0.4,
             ),
           ),
@@ -2526,7 +2528,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
                   icon: const Icon(Icons.navigation_rounded, size: 18),
                   label: const Text('Bắt đầu hành trình E2EE'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF007AFF),
+                    backgroundColor: AppColors.accentBlue,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
@@ -2563,7 +2565,7 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
-            color: Color(0xFF64748B),
+            color: Color(0xFF656681),
             letterSpacing: 0.4,
           ),
         ),
@@ -2620,7 +2622,7 @@ class _StartJourneyDialogState extends State<_StartJourneyDialog> {
           children: [
             const Text(
               'Tuyến đường và điểm đến được mã hóa đầu cuối AES-256-GCM trước khi truyền lên máy chủ.',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF656681)),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -2723,7 +2725,7 @@ class _LookupTripCodeDialogState extends State<_LookupTripCodeDialog> {
         children: [
           const Text(
             'Nhập mã 6 số do người thân chia sẻ. Ứng dụng chỉ gửi mã băm SHA-256 lên máy chủ.',
-            style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+            style: TextStyle(fontSize: 12.5, color: Color(0xFF656681)),
           ),
           const SizedBox(height: 12),
           TextField(

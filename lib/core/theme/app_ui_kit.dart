@@ -203,10 +203,10 @@ class SectionHeader extends StatelessWidget {
     final titleWidget = Text(
       title,
       style: TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.3,
-        color: palette.textSecondary,
+        fontSize: 16,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.2,
+        color: palette.textPrimary,
       ),
     );
 
@@ -667,6 +667,55 @@ class BrandGradientButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Compact titles retain space for back and action buttons on smaller phones.
+class SafetyTitle extends StatelessWidget {
+  const SafetyTitle(this.label, this.icon, {super.key});
+
+  final String label;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 260;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (wide) ...[
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: palette.accentBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Icon(icon, color: palette.accent, size: 20),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: wide ? 18 : 16,
+                  fontWeight: FontWeight.w800,
+                  height: 1.2,
+                  color: palette.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

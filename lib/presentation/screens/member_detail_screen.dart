@@ -57,7 +57,7 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
             appBar: AppBar(
                 elevation: 0,
         scrolledUnderElevation: 0,
-        leading: const BackButton(color: Color(0xFF007AFF)),
+        leading: const BackButton(color: AppColors.accentBlue),
         title: const Text(
           'Thông tin thành viên',
           style: TextStyle(
@@ -230,7 +230,7 @@ class _CupertinoMemberHeader extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: member.isAccepted
                       ? const Color(0xFF34C759) // iOS System Green
-                      : const Color(0xFF94A3B8),
+                      : const Color(0xFFA5A5C3),
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white, width: 2.5),
                 ),
@@ -266,7 +266,7 @@ class _CupertinoMemberHeader extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF007AFF),
+                        color: AppColors.accentBlue,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -496,7 +496,7 @@ class _QuickActionItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activeColor = enabled
-        ? const Color(0xFF007AFF)
+        ? AppColors.accentBlue
         : const Color(0xFFC7C7CC);
     final bgColor = enabled ? Colors.white : const Color(0xFFE5E5EA);
 
@@ -538,7 +538,7 @@ class _QuickActionItem extends StatelessWidget {
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
                   color: enabled
-                      ? const Color(0xFF007AFF)
+                      ? AppColors.accentBlue
                       : const Color(0xFF8E8E93),
                   letterSpacing: -0.2,
                 ),
@@ -619,7 +619,7 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                     ? CupertinoIcons.lock_shield_fill
                     : CupertinoIcons.location_north_fill,
                 iconBgColor: isGuardedByMember
-                    ? const Color(0xFF007AFF)
+                    ? AppColors.accentBlue
                     : const Color(0xFF34C759),
                 title: 'Cho phép xem vị trí của tôi',
                 subtitle: isGuardedByMember
@@ -677,7 +677,7 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
               // Chỉ đường tới vị trí
               _CupertinoListRow(
                 leadingIcon: CupertinoIcons.arrow_up_right_diamond_fill,
-                iconBgColor: const Color(0xFF007AFF),
+                iconBgColor: AppColors.accentBlue,
                 title: 'Chỉ đường tới vị trí',
                 subtitle: (liveMember.location != null && liveMember.isSharing)
                     ? 'Dẫn đường trong app hoặc mở Google Maps'
@@ -744,7 +744,7 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
               // 2. Thông tin thiết bị & GPS Anti-Spoofing
               _CupertinoListRow(
                 leadingIcon: CupertinoIcons.device_phone_portrait,
-                iconBgColor: const Color(0xFF007AFF),
+                iconBgColor: AppColors.accentBlue,
                 title: 'Thông tin thiết bị',
                 subtitle: liveMember.isMocked
                     ? 'Phát hiện Fake GPS / Mock Location'
@@ -766,11 +766,11 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
                     ? Icons.lock_rounded
                     : CupertinoIcons.person_badge_minus,
                 iconBgColor: isGuardedByMember
-                    ? const Color(0xFF94A3B8)
+                    ? const Color(0xFFA5A5C3)
                     : const Color(0xFFFF3B30),
                 title: 'Ngắt kết nối bảo mật',
                 titleColor: isGuardedByMember
-                    ? const Color(0xFF94A3B8)
+                    ? const Color(0xFFA5A5C3)
                     : const Color(0xFFFF3B30),
                 subtitle: isGuardedByMember
                     ? 'Bị khóa khi đang được Bố/Mẹ giám hộ'
@@ -1084,7 +1084,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
           content: Text(
             'Đã gửi yêu cầu khóa Giám hộ tới ${liveMember.displayName}. Hãy bấm "Chấp nhận giám hộ" trên máy ${liveMember.displayName}.',
           ),
-          backgroundColor: const Color(0xFF007AFF),
+          backgroundColor: AppColors.accentBlue,
         ),
       );
     } catch (e) {
@@ -1254,7 +1254,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                       margin: const EdgeInsets.only(bottom: 10),
                       padding: const EdgeInsets.all(11),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
+                        color: AppColors.accentBlueBg,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: const Color(0xFF93C5FD)),
                       ),
@@ -1311,7 +1311,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                     Icon(
                                       _zoneIcon(z.zoneType),
                                       size: 16,
-                                      color: const Color(0xFF2563EB),
+                                      color: AppColors.accentBlue,
                                     ),
                                     const SizedBox(width: 6),
                                     Expanded(
@@ -1418,14 +1418,14 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                       decoration: BoxDecoration(
                         color: const Color(0xFFF8FAFC),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: AppColors.borderLight),
                       ),
                       child: const Row(
                         children: [
                           Icon(
                             Icons.info_outline_rounded,
                             size: 18,
-                            color: Color(0xFF64748B),
+                            color: Color(0xFF656681),
                           ),
                           SizedBox(width: 8),
                           Expanded(
@@ -1433,7 +1433,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                               'Quan hệ người thân không cần kiểm soát vùng an toàn. Đôi bên có thể bật/tắt quyền xem vị trí ở mục phía trên.',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Color(0xFF475569),
+                                color: Color(0xFF535471),
                               ),
                             ),
                           ),
@@ -1506,7 +1506,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                       : Icons.lock_clock_rounded,
                                   size: 18,
                                   color: liveMember.outgoingGuardianLocked
-                                      ? const Color(0xFF059669)
+                                      ? AppColors.safeGreen
                                       : const Color(0xFFD97706),
                                 ),
                                 const SizedBox(width: 6),
@@ -1652,7 +1652,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                             avatar: const Icon(
                               Icons.home_rounded,
                               size: 16,
-                              color: Color(0xFF007AFF),
+                              color: AppColors.accentBlue,
                             ),
                             label: const Text(
                               '+ Nhà',
@@ -1669,7 +1669,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                             avatar: const Icon(
                               Icons.school_rounded,
                               size: 16,
-                              color: Color(0xFF2563EB),
+                              color: AppColors.accentBlue,
                             ),
                             label: const Text(
                               '+ Trường học',
@@ -1741,7 +1741,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                               border: Border.all(
                                 color: isOutside
                                     ? const Color(0xFFFCA5A5)
-                                    : const Color(0xFFE2E8F0),
+                                    : AppColors.borderLight,
                               ),
                             ),
                             child: Row(
@@ -1753,7 +1753,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                   size: 18,
                                   color: isOutside
                                       ? const Color(0xFFDC2626)
-                                      : const Color(0xFF007AFF),
+                                      : AppColors.accentBlue,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
@@ -1817,7 +1817,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                                           'Bán kính ${z.effectiveRadiusKm.toStringAsFixed(1)} km • Nhấn để sửa',
                                           style: const TextStyle(
                                             fontSize: 11.5,
-                                            color: Color(0xFF64748B),
+                                            color: Color(0xFF656681),
                                           ),
                                         ),
                                       ],
@@ -1863,7 +1863,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                         children: [
                           const Icon(
                             Icons.check_circle_rounded,
-                            color: Color(0xFF059669),
+                            color: AppColors.safeGreen,
                             size: 18,
                           ),
                           const SizedBox(width: 8),
@@ -1896,7 +1896,7 @@ class _GuardianSafeZoneSectionState extends State<_GuardianSafeZoneSection> {
                     child: FilledButton(
                       onPressed: _saving ? null : _saveRelationAndSettings,
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF007AFF),
+                        backgroundColor: AppColors.accentBlue,
                       ),
                       child: Text(
                         _saving ? 'Đang lưu…' : 'Lưu mối quan hệ & cài đặt',

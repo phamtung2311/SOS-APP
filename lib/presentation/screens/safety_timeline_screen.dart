@@ -327,7 +327,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
           badgeColor = AppColors.safeGreen;
           icon = Icons.lock_rounded;
         } else if (isAuth) {
-          badgeBg = const Color(0xFFEFF6FF);
+          badgeBg = AppColors.accentBlueBg;
           badgeColor = AppColors.accentBlue;
           icon = Icons.verified_user_rounded;
         }
@@ -655,20 +655,20 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
                               icon: Icons.location_on_outlined,
                               label: coordsText,
                               bg: AppColors.surfaceSubtle,
-                              fg: const Color(0xFF334155),
+                              fg: const Color(0xFF393957),
                             ),
                             if (event.batteryLevel != null)
                               _buildMetaChip(
                                 icon: Icons.battery_std_rounded,
                                 label: 'Pin ${event.batteryLevel}%',
                                 bg: AppColors.surfaceSubtle,
-                                fg: const Color(0xFF334155),
+                                fg: const Color(0xFF393957),
                               ),
                             if (event.hasAudio)
                               _buildMetaChip(
                                 label:
                                     '🎙️ Ghi âm ${event.audioDurationSec ?? 15}s (E2EE)',
-                                bg: const Color(0xFFEFF6FF),
+                                bg: AppColors.accentBlueBg,
                                 fg: const Color(0xFF1D4ED8),
                               ),
                           ],

@@ -447,7 +447,7 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                   label: 'Tôi an toàn (Check-in)',
                   icon: Icons.verified_user_rounded,
                   gradient: const LinearGradient(
-                    colors: [Color(0xFF10B981), Color(0xFF059669)],
+                    colors: [Color(0xFF10B981), AppColors.safeGreen],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),

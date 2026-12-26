@@ -59,7 +59,7 @@ class JourneyTrackerSheet extends StatelessWidget {
   Color _getStatusColor() {
     return switch (journey.status) {
       JourneyStatus.preparing => Colors.blueGrey,
-      JourneyStatus.active => const Color(0xFF007AFF),
+      JourneyStatus.active => const Color(0xFF5145CB),
       JourneyStatus.paused => Colors.amber.shade800,
       JourneyStatus.completed => const Color(0xFF34C759),
       JourneyStatus.cancelled => Colors.grey,

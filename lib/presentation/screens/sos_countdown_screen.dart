@@ -99,13 +99,13 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
       backgroundColor: AppColors.nightBlue,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(
-              Icons.warning_amber_rounded,
+              Icons.crisis_alert_rounded,
               color: AppColors.danger,
               size: 46,
             ),
@@ -145,7 +145,8 @@ class _SosCountdownScreenState extends State<SosCountdownScreen>
                     height: 150,
                     child: CircularProgressIndicator(
                       value: progress <= 0 ? 1 : progress,
-                      strokeWidth: 8,
+                      strokeWidth: 10,
+                      strokeCap: StrokeCap.round,
                       backgroundColor: Colors.white12,
                       valueColor: const AlwaysStoppedAnimation<Color>(
                         AppColors.danger,
