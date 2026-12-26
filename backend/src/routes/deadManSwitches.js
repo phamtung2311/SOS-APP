@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { env } from '../config/env.js';
 import { httpError } from '../middleware/errorHandler.js';
 
 const FORBIDDEN_DMS_KEYS = new Set([
@@ -80,7 +81,11 @@ function rejectPlaintextGuard(req, _res, next) {
   return next();
 }
 
-export function createDeadManSwitchesRouter({ repos, watchdog }) {
+export function createDeadManSwitchesRouter({
+  repos,
+  watchdog,
+  enableTrustCircle = env.features.trustCircle,
+}) {
   const router = Router();
   router.use(rejectPlaintextGuard);
 
@@ -88,6 +93,60 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
     try {
       const timer = await repos.deadManSwitches.getActiveByUserId(req.uid);
       res.json({ timer: timer ?? null, serverNow: new Date().toISOString() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * Owner-only exact timer status reconciliation endpoint.
+   *
+   * - Enforces authentication + timer ownership (403 FORBIDDEN for non-owners).
+   * - Returns ONLY minimal reconciliation metadata (no ciphertext, recipientKeys, location, or notes).
+   * - Preserves Duress PIN camouflage: if triggered covertly via `duress_pin`, returns
+   *   `status: 'cancelled'` with no `triggeredSosId`, indistinguishable from a normal cancel.
+   */
+  router.get('/:id/status', async (req, res, next) => {
+    try {
+      const timer = await repos.deadManSwitches.getById(req.params.id);
+      if (!timer) {
+        return next(httpError(404, 'NOT_FOUND', 'Dead man switch timer not found'));
+      }
+      if (timer.userId !== req.uid) {
+        return next(httpError(403, 'FORBIDDEN', 'Only timer owner can view timer status'));
+      }
+
+      let isDuressCamouflage = false;
+      if (timer.status === 'triggered') {
+        const triggeredSosId =
+          typeof timer.triggeredSosId === 'string' ? timer.triggeredSosId.trim() : '';
+        if (triggeredSosId.startsWith('sos_duress_')) {
+          isDuressCamouflage = true;
+        } else if (triggeredSosId && typeof repos.sosEvents?.getById === 'function') {
+          const linkedSos = await repos.sosEvents.getById(triggeredSosId);
+          if (linkedSos?.triggerSource === 'duress_pin') {
+            isDuressCamouflage = true;
+          }
+        }
+      }
+
+      const publicStatus = isDuressCamouflage ? 'cancelled' : timer.status;
+      res.json({
+        timer: {
+          id: timer.id,
+          status: publicStatus,
+          durationSec: timer.durationSec,
+          gracePeriodSec: timer.gracePeriodSec,
+          expiresAt: timer.expiresAt,
+          lastHeartbeatAt: timer.lastHeartbeatAt ?? null,
+          resolvedAt: timer.resolvedAt ?? null,
+          updatedAt: timer.updatedAt ?? null,
+          ...(publicStatus === 'triggered' && timer.triggeredSosId
+            ? { triggeredSosId: timer.triggeredSosId }
+            : {}),
+        },
+        serverNow: new Date().toISOString(),
+      });
     } catch (err) {
       next(err);
     }
@@ -116,7 +175,10 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
           ? body.recipientKeys
           : {};
       const trustCircleKeys =
-        body.trustCircleKeys && typeof body.trustCircleKeys === 'object' && !Array.isArray(body.trustCircleKeys)
+        enableTrustCircle &&
+        body.trustCircleKeys &&
+        typeof body.trustCircleKeys === 'object' &&
+        !Array.isArray(body.trustCircleKeys)
           ? body.trustCircleKeys
           : {};
 
@@ -196,7 +258,10 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
             ? body.recipientKeys
             : undefined,
         trustCircleKeys:
-          body.trustCircleKeys && typeof body.trustCircleKeys === 'object' && !Array.isArray(body.trustCircleKeys)
+          enableTrustCircle &&
+          body.trustCircleKeys &&
+          typeof body.trustCircleKeys === 'object' &&
+          !Array.isArray(body.trustCircleKeys)
             ? body.trustCircleKeys
             : undefined,
       });
@@ -278,7 +343,7 @@ export function createDeadManSwitchesRouter({ repos, watchdog }) {
           overrideEncryptedNote: body.encryptedNote,
           overrideEncryptedEvent: body.encryptedEvent,
           overrideRecipientKeys: body.recipientKeys,
-          overrideTrustCircleKeys: body.trustCircleKeys,
+          overrideTrustCircleKeys: enableTrustCircle ? body.trustCircleKeys : undefined,
           ipAddress: req.ip ?? null,
         });
       }

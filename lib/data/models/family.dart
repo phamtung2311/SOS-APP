@@ -32,10 +32,7 @@ abstract final class FamilyRole {
   static String? normalize(dynamic raw) {
     final v = _str(raw).toLowerCase();
     // Backend V2: DB role head/parent/guardian đều là phụ huynh ở API.
-    if (v == parent ||
-        v == 'phụ huynh' ||
-        v == 'guardian' ||
-        v == 'head') {
+    if (v == parent || v == 'phụ huynh' || v == 'guardian' || v == 'head') {
       return parent;
     }
     if (v == elder ||
@@ -58,6 +55,235 @@ abstract final class FamilyRole {
   };
 }
 
+/// Nhóm tuổi do server xác định từ ngày sinh lưu trong hồ sơ tài khoản (Giai đoạn 1/3).
+/// Flutter chỉ đọc kết quả từ server, không tự tính quyền dựa vào đồng hồ thiết bị.
+enum AgeGroup {
+  /// Dưới 16 tuổi.
+  supervised,
+
+  /// Từ đủ 16 đến dưới 18 tuổi.
+  flexible,
+
+  /// Từ đủ 18 tuổi trở lên.
+  independent,
+
+  /// Chưa có ngày sinh hợp lệ.
+  unknown;
+
+  static AgeGroup fromJson(dynamic raw) => switch (_str(raw).toLowerCase()) {
+    'supervised' => AgeGroup.supervised,
+    'flexible' => AgeGroup.flexible,
+    'independent' => AgeGroup.independent,
+    _ => AgeGroup.unknown,
+  };
+
+  String toJson() => name;
+
+  String get label => switch (this) {
+    AgeGroup.supervised => 'Dưới 16 tuổi',
+    AgeGroup.flexible => '16–17 tuổi',
+    AgeGroup.independent => 'Từ đủ 18 tuổi',
+    AgeGroup.unknown => 'Chưa xác định độ tuổi',
+  };
+}
+
+/// Chế độ giám hộ hiệu lực do Policy Service phía server quyết định.
+enum SupervisionMode {
+  supervised,
+  flexible,
+  independent,
+  unknown,
+  elderSupport;
+
+  static SupervisionMode fromJson(dynamic raw) =>
+      switch (_str(raw).toLowerCase()) {
+        'supervised' => SupervisionMode.supervised,
+        'flexible' => SupervisionMode.flexible,
+        'independent' => SupervisionMode.independent,
+        'elder_support' || 'eldersupport' => SupervisionMode.elderSupport,
+        _ => SupervisionMode.unknown,
+      };
+
+  String toJson() => switch (this) {
+    SupervisionMode.elderSupport => 'elder_support',
+    _ => name,
+  };
+}
+
+/// Trạng thái xác nhận ngày sinh trên hồ sơ tài khoản (phân biệt tự khai và đã xác nhận).
+enum BirthDateVerificationStatus {
+  unset,
+  selfDeclared,
+  guardianConfirmed;
+
+  static BirthDateVerificationStatus fromJson(dynamic raw) =>
+      switch (_str(raw).toLowerCase()) {
+        'self_declared' || 'selfdeclared' =>
+          BirthDateVerificationStatus.selfDeclared,
+        'guardian_confirmed' || 'guardianconfirmed' =>
+          BirthDateVerificationStatus.guardianConfirmed,
+        _ => BirthDateVerificationStatus.unset,
+      };
+
+  String toJson() => switch (this) {
+    BirthDateVerificationStatus.selfDeclared => 'self_declared',
+    BirthDateVerificationStatus.guardianConfirmed => 'guardian_confirmed',
+    BirthDateVerificationStatus.unset => 'unset',
+  };
+}
+
+/// Chính sách quyền riêng tư vị trí & giám hộ của thành viên do server tính toán.
+/// Tương thích ngược an toàn khi parse phản hồi cũ chưa có trường `guardianPolicy`.
+class MemberGuardianPolicy {
+  const MemberGuardianPolicy({
+    this.ageGroup = AgeGroup.unknown,
+    this.supervisionMode = SupervisionMode.unknown,
+    this.birthDateStatus = BirthDateVerificationStatus.unset,
+    this.isBirthDateConfirmed = false,
+    this.hasConfirmedGuardian = false,
+    this.guardianUid,
+    this.effectiveGuardianLocked = false,
+    this.canManageOwnLocationSharing = true,
+    this.requiresGuardianApprovalForRoutinePause = false,
+    this.notifyGuardianOnRoutinePause = false,
+    this.treatApprovedPauseAsSignalLoss = false,
+    this.canPauseForPersonalSafety = true,
+    this.canUseEmergencyOnlySharing = false,
+    this.emergencyOnlySharing = false,
+    this.canSendSos = true,
+  });
+
+  final AgeGroup ageGroup;
+  final SupervisionMode supervisionMode;
+  final BirthDateVerificationStatus birthDateStatus;
+  final bool isBirthDateConfirmed;
+  final bool hasConfirmedGuardian;
+  final String? guardianUid;
+  final bool effectiveGuardianLocked;
+  final bool canManageOwnLocationSharing;
+  final bool requiresGuardianApprovalForRoutinePause;
+  final bool notifyGuardianOnRoutinePause;
+  final bool treatApprovedPauseAsSignalLoss;
+  final bool canPauseForPersonalSafety;
+  final bool canUseEmergencyOnlySharing;
+  final bool emergencyOnlySharing;
+
+  /// Mọi nhóm tuổi luôn có quyền phát tín hiệu khẩn cấp SOS.
+  final bool canSendSos;
+
+  factory MemberGuardianPolicy.legacyFallback({
+    String? role,
+    String? guardianUid,
+    String? guardianStatus,
+    bool guardianLocked = false,
+    bool emergencyOnlySharing = false,
+    AgeGroup ageGroup = AgeGroup.unknown,
+  }) {
+    final normRole = FamilyRole.normalize(role);
+    final accepted =
+        guardianUid != null &&
+        guardianUid.isNotEmpty &&
+        (guardianStatus == 'accepted' ||
+            guardianStatus == 'active' ||
+            guardianLocked);
+    if (normRole == FamilyRole.parent) {
+      return MemberGuardianPolicy(
+        ageGroup: ageGroup,
+        supervisionMode: SupervisionMode.independent,
+        canManageOwnLocationSharing: true,
+        requiresGuardianApprovalForRoutinePause: false,
+        canUseEmergencyOnlySharing: true,
+        emergencyOnlySharing: emergencyOnlySharing,
+        canSendSos: true,
+      );
+    }
+    if (normRole == FamilyRole.elder) {
+      final locked = accepted && guardianLocked;
+      return MemberGuardianPolicy(
+        ageGroup: ageGroup,
+        supervisionMode: SupervisionMode.elderSupport,
+        hasConfirmedGuardian: accepted,
+        guardianUid: accepted ? guardianUid : null,
+        effectiveGuardianLocked: locked,
+        canManageOwnLocationSharing: !locked,
+        requiresGuardianApprovalForRoutinePause: locked,
+        notifyGuardianOnRoutinePause: accepted,
+        canUseEmergencyOnlySharing: !locked,
+        emergencyOnlySharing: !locked && emergencyOnlySharing,
+        canSendSos: true,
+      );
+    }
+    final locked = accepted && guardianLocked;
+    return MemberGuardianPolicy(
+      ageGroup: ageGroup,
+      supervisionMode: SupervisionMode.unknown,
+      hasConfirmedGuardian: accepted,
+      guardianUid: accepted ? guardianUid : null,
+      effectiveGuardianLocked: locked,
+      canManageOwnLocationSharing: !locked,
+      requiresGuardianApprovalForRoutinePause: locked,
+      notifyGuardianOnRoutinePause: accepted,
+      canUseEmergencyOnlySharing: false,
+      emergencyOnlySharing: false,
+      canSendSos: true,
+    );
+  }
+
+  factory MemberGuardianPolicy.fromJson(
+    Map<String, dynamic> json, {
+    AgeGroup? fallbackAgeGroup,
+  }) {
+    final ageGroup = json['ageGroup'] != null
+        ? AgeGroup.fromJson(json['ageGroup'])
+        : (fallbackAgeGroup ?? AgeGroup.unknown);
+    final locked = json['effectiveGuardianLocked'] == true;
+    return MemberGuardianPolicy(
+      ageGroup: ageGroup,
+      supervisionMode: SupervisionMode.fromJson(json['supervisionMode']),
+      birthDateStatus: BirthDateVerificationStatus.fromJson(
+        json['birthDateStatus'],
+      ),
+      isBirthDateConfirmed: json['isBirthDateConfirmed'] == true,
+      hasConfirmedGuardian: json['hasConfirmedGuardian'] == true,
+      guardianUid: _strOrNull(json['guardianUid']),
+      effectiveGuardianLocked: locked,
+      canManageOwnLocationSharing: json['canManageOwnLocationSharing'] is bool
+          ? json['canManageOwnLocationSharing'] as bool
+          : !locked,
+      requiresGuardianApprovalForRoutinePause:
+          json['requiresGuardianApprovalForRoutinePause'] == true,
+      notifyGuardianOnRoutinePause:
+          json['notifyGuardianOnRoutinePause'] == true,
+      treatApprovedPauseAsSignalLoss:
+          json['treatApprovedPauseAsSignalLoss'] == true,
+      canPauseForPersonalSafety: json['canPauseForPersonalSafety'] != false,
+      canUseEmergencyOnlySharing: json['canUseEmergencyOnlySharing'] == true,
+      emergencyOnlySharing: json['emergencyOnlySharing'] == true,
+      // Nguyên tắc bất biến: SOS luôn khả dụng ở mọi nhóm tuổi.
+      canSendSos: json['canSendSos'] != false,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'ageGroup': ageGroup.toJson(),
+    'supervisionMode': supervisionMode.toJson(),
+    'birthDateStatus': birthDateStatus.toJson(),
+    'isBirthDateConfirmed': isBirthDateConfirmed,
+    'hasConfirmedGuardian': hasConfirmedGuardian,
+    'guardianUid': guardianUid,
+    'effectiveGuardianLocked': effectiveGuardianLocked,
+    'canManageOwnLocationSharing': canManageOwnLocationSharing,
+    'requiresGuardianApprovalForRoutinePause':
+        requiresGuardianApprovalForRoutinePause,
+    'notifyGuardianOnRoutinePause': notifyGuardianOnRoutinePause,
+    'treatApprovedPauseAsSignalLoss': treatApprovedPauseAsSignalLoss,
+    'canPauseForPersonalSafety': canPauseForPersonalSafety,
+    'canUseEmergencyOnlySharing': canUseEmergencyOnlySharing,
+    'emergencyOnlySharing': emergencyOnlySharing,
+    'canSendSos': canSendSos,
+  };
+}
+
 class FamilyMember {
   const FamilyMember({
     required this.uid,
@@ -69,21 +295,32 @@ class FamilyMember {
     this.signalThresholdMinutes,
     this.dbRole,
     this.guardianUid,
+    this.guardianStatus = 'none',
     this.guardianLocked = false,
+    this.canViewLocation = true,
+    this.emergencyOnlySharing = false,
     this.isGhost = false,
     this.ghostUntil,
     this.signalLostSince,
+    this.ageGroup = AgeGroup.unknown,
+    this.guardianPolicy,
+    this.locationPaused = false,
+    this.pauseUntil,
+    this.hideEmergencyPosition = false,
   });
 
+  final bool locationPaused;
+  final DateTime? pauseUntil;
+  final bool hideEmergencyPosition;
   final String uid;
   final String displayName;
   final String? email;
   final String? photoUrl;
 
-  /// 'parent' | 'child' (null nếu backend chưa trả).
+  /// 'parent' | 'child' | 'elder' (null nếu backend chưa trả).
   final String? role;
 
-  /// Quan hệ hiển thị, vd Bố/Mẹ/Con trai (tùy chọn).
+  /// Quan hệ hiển thị, vd Bố/Mẹ/Con trai (chỉ phục vụ xưng hô, không quyết định quyền).
   final String? relation;
 
   /// Ngưỡng mất tín hiệu định vị (phút); 0 = tắt cảnh báo, mặc định 30.
@@ -92,12 +329,30 @@ class FamilyMember {
   /// Vai trò chi tiết trong DB: head/parent/guardian/child/elder/member.
   final String? dbRole;
   final String? guardianUid;
+  final String guardianStatus;
 
-  /// Con bị khóa giám hộ: không tự tắt chia sẻ vị trí với phụ huynh.
+  /// Con bị khóa giám hộ hiệu lực theo chính sách server.
   final bool guardianLocked;
+  final bool canViewLocation;
+  final bool emergencyOnlySharing;
   final bool isGhost;
   final DateTime? ghostUntil;
   final DateTime? signalLostSince;
+
+  /// Nhóm tuổi và chính sách giám hộ được tính toán phía server.
+  final AgeGroup ageGroup;
+  final MemberGuardianPolicy? guardianPolicy;
+
+  MemberGuardianPolicy get effectiveGuardianPolicy =>
+      guardianPolicy ??
+      MemberGuardianPolicy.legacyFallback(
+        role: role,
+        guardianUid: guardianUid,
+        guardianStatus: guardianStatus,
+        guardianLocked: guardianLocked,
+        emergencyOnlySharing: emergencyOnlySharing,
+        ageGroup: ageGroup,
+      );
 
   bool get isHead => dbRole == 'head';
 
@@ -122,6 +377,19 @@ class FamilyMember {
   factory FamilyMember.fromJson(Map<String, dynamic> json) {
     final threshold =
         json['signalThresholdMinutes'] ?? json['thresholdMinutes'];
+    final rawPolicy = json['guardianPolicy'];
+    final parsedAgeGroup = AgeGroup.fromJson(
+      json['ageGroup'] ?? (rawPolicy is Map ? rawPolicy['ageGroup'] : null),
+    );
+    final parsedPolicy = rawPolicy is Map
+        ? MemberGuardianPolicy.fromJson(
+            Map<String, dynamic>.from(rawPolicy),
+            fallbackAgeGroup: parsedAgeGroup,
+          )
+        : null;
+    final effectiveLocked = parsedPolicy != null
+        ? parsedPolicy.effectiveGuardianLocked
+        : json['guardianLocked'] == true;
     return FamilyMember(
       uid: _str(json['uid'] ?? json['id']),
       displayName:
@@ -135,10 +403,20 @@ class FamilyMember {
           : int.tryParse('$threshold'),
       dbRole: _strOrNull(json['dbRole']),
       guardianUid: _strOrNull(json['guardianUid']),
-      guardianLocked: json['guardianLocked'] == true,
+      guardianStatus: _strOrNull(json['guardianStatus']) ?? 'none',
+      guardianLocked: effectiveLocked,
+      canViewLocation: json['canViewLocation'] != false,
+      emergencyOnlySharing:
+          parsedPolicy?.emergencyOnlySharing ??
+          (json['emergencyOnlySharing'] == true),
       isGhost: json['isGhost'] == true,
       ghostUntil: _parseDate(json['ghostUntil']),
       signalLostSince: _parseDate(json['signalLostSince']),
+      ageGroup: parsedPolicy?.ageGroup ?? parsedAgeGroup,
+      guardianPolicy: parsedPolicy,
+      locationPaused: json['locationPaused'] == true,
+      pauseUntil: DateTime.tryParse('${json['pauseUntil']}')?.toLocal(),
+      hideEmergencyPosition: json['hideEmergencyPosition'] == true,
     );
   }
 
@@ -147,6 +425,8 @@ class FamilyMember {
     String? role,
     String? relation,
     int? signalThresholdMinutes,
+    AgeGroup? ageGroup,
+    MemberGuardianPolicy? guardianPolicy,
   }) => FamilyMember(
     uid: uid,
     displayName: displayName ?? this.displayName,
@@ -158,10 +438,21 @@ class FamilyMember {
         signalThresholdMinutes ?? this.signalThresholdMinutes,
     dbRole: dbRole,
     guardianUid: guardianUid,
-    guardianLocked: guardianLocked,
+    guardianStatus: guardianStatus,
+    guardianLocked: guardianPolicy != null
+        ? guardianPolicy.effectiveGuardianLocked
+        : guardianLocked,
+    canViewLocation: canViewLocation,
+    emergencyOnlySharing:
+        guardianPolicy?.emergencyOnlySharing ?? emergencyOnlySharing,
     isGhost: isGhost,
     ghostUntil: ghostUntil,
     signalLostSince: signalLostSince,
+    ageGroup: ageGroup ?? guardianPolicy?.ageGroup ?? this.ageGroup,
+    guardianPolicy: guardianPolicy ?? this.guardianPolicy,
+    locationPaused: locationPaused,
+    pauseUntil: pauseUntil,
+    hideEmergencyPosition: hideEmergencyPosition,
   );
 }
 
@@ -278,21 +569,22 @@ class FamilyInvitation {
 
   String get roleLabel => FamilyRole.label(role);
 
-  factory FamilyInvitation.fromJson(Map<String, dynamic> json) => FamilyInvitation(
-    id: _str(json['id'] ?? json['invitationId']),
-    familyId: _str(json['familyId']),
-    familyName: _strOrNull(json['familyName']) ?? 'Gia đình',
-    invitedByUid: _str(json['invitedByUid']),
-    inviterName: _strOrNull(json['inviterName']) ?? 'Phụ huynh',
-    recipientUid: _strOrNull(json['recipientUid']),
-    recipientEmail: _str(json['recipientEmail']),
-    recipientName: _strOrNull(json['recipientName']),
-    role: FamilyRole.normalize(json['role']) ?? FamilyRole.child,
-    relation: _strOrNull(json['relation']),
-    status: _strOrNull(json['status']) ?? 'pending',
-    createdAt: _parseDate(json['createdAt']),
-    expiresAt: _parseDate(json['expiresAt']),
-  );
+  factory FamilyInvitation.fromJson(Map<String, dynamic> json) =>
+      FamilyInvitation(
+        id: _str(json['id'] ?? json['invitationId']),
+        familyId: _str(json['familyId']),
+        familyName: _strOrNull(json['familyName']) ?? 'Gia đình',
+        invitedByUid: _str(json['invitedByUid']),
+        inviterName: _strOrNull(json['inviterName']) ?? 'Phụ huynh',
+        recipientUid: _strOrNull(json['recipientUid']),
+        recipientEmail: _str(json['recipientEmail']),
+        recipientName: _strOrNull(json['recipientName']),
+        role: FamilyRole.normalize(json['role']) ?? FamilyRole.child,
+        relation: _strOrNull(json['relation']),
+        status: _strOrNull(json['status']) ?? 'pending',
+        createdAt: _parseDate(json['createdAt']),
+        expiresAt: _parseDate(json['expiresAt']),
+      );
 }
 
 /// Cảnh báo gia đình: con ra khỏi vùng an toàn, mất tín hiệu định vị...
@@ -334,8 +626,7 @@ class FamilyAlert {
   bool get isMemberRemoved => type == 'member_removed';
   bool get isMemberRoleChanged => type == 'member_role_changed';
   bool get isProtectionHealthDegraded => type == 'protection_health_degraded';
-  bool get isProtectionHealthRecovered =>
-      type == 'protection_health_recovered';
+  bool get isProtectionHealthRecovered => type == 'protection_health_recovered';
   bool get isPickupRequest => type == 'pickup_request';
   bool get isDisasterActivated => type == 'disaster_activated';
   bool get isDisasterSafe => type == 'disaster_safe';
@@ -385,16 +676,59 @@ class FamilyAlert {
 
   bool isReadBy(String? uid) => uid != null && readBy.contains(uid);
 
+  static String _localizeProtectionIssueToken(String token) =>
+      switch (token.trim()) {
+        'gps_disabled' => 'Thiết bị đang tắt dịch vụ định vị vị trí.',
+        'location_permission_denied' =>
+          'Ứng dụng chưa được cấp quyền truy cập vị trí.',
+        'background_location_missing' =>
+          'Chưa cho phép ứng dụng truy cập vị trí khi chạy nền.',
+        'notifications_disabled' =>
+          'Thông báo khẩn cấp đang bị tắt trên thiết bị.',
+        'battery_optimization_active' =>
+          'Chế độ tiết kiệm pin có thể làm gián đoạn cập nhật vị trí.',
+        'background_service_stopped' =>
+          'Chức năng cập nhật vị trí chạy nền đang tạm dừng.',
+        _ => '',
+      };
+
+  static String _normalizeAlertBody(String type, String rawBody) {
+    if (type != 'protection_health_degraded' || rawBody.isEmpty) return rawBody;
+    final parts = rawBody
+        .split(RegExp(r'[,;\n]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    if (parts.isEmpty) return rawBody;
+    final localized = <String>[];
+    for (final part in parts) {
+      final mapped = _localizeProtectionIssueToken(part);
+      if (mapped.isNotEmpty) {
+        if (!localized.contains(mapped)) localized.add(mapped);
+      } else if (RegExp(r'^[a-zA-Z0-9_.:-]+$').hasMatch(part)) {
+        const fallback = 'Cần kiểm tra cài đặt quyền và pin trên thiết bị.';
+        if (!localized.contains(fallback)) localized.add(fallback);
+      } else {
+        localized.add(part);
+      }
+    }
+    return localized.join('\n');
+  }
+
   factory FamilyAlert.fromJson(Map<String, dynamic> json) {
     final rawMeta = json['metadata'];
     final rawReadBy = json['readBy'];
+    final alertType = _str(json['type']);
     return FamilyAlert(
       id: _str(json['id'] ?? json['alertId']),
       familyId: _str(json['familyId']),
       childUid: _str(json['childUid'] ?? json['subjectUid'] ?? json['uid']),
-      type: _str(json['type']),
+      type: alertType,
       title: _strOrNull(json['title']) ?? 'Cảnh báo gia đình',
-      body: _str(json['body'] ?? json['message']),
+      body: _normalizeAlertBody(
+        alertType,
+        _str(json['body'] ?? json['message']),
+      ),
       metadata: rawMeta is Map ? Map<String, dynamic>.from(rawMeta) : const {},
       createdAt: _parseDate(json['createdAt']),
       readBy: rawReadBy is List
@@ -435,6 +769,8 @@ class FamilyTask {
     this.taskId,
     this.category = 'chore',
     this.confirmedBy,
+    this.createdAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -461,6 +797,8 @@ class FamilyTask {
   /// meal|chore|study|medicine|sleep|errand|other
   final String category;
   final String? confirmedBy;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   String get categoryLabel => switch (category) {
     'meal' => 'Ăn uống',
@@ -475,10 +813,13 @@ class FamilyTask {
   bool get isPending => status == 'pending';
   bool get isDone => status == 'done';
   bool get isConfirmed => status == 'confirmed';
+  bool get isCompleted => isDone || isConfirmed;
+  bool get isMedication => category == 'medicine';
   bool get isOverdue =>
       status == 'overdue' ||
       (isPending && dueAt != null && dueAt!.isBefore(DateTime.now()));
   bool get isOpen => isPending || status == 'overdue';
+  DateTime? get completedAt => doneAt ?? confirmedAt ?? updatedAt;
 
   String get statusLabel => switch (status) {
     'done' => 'Con đã làm xong',
@@ -528,6 +869,8 @@ class FamilyTask {
     taskId: _strOrNull(json['taskId']),
     category: _strOrNull(json['category']) ?? 'chore',
     confirmedBy: _strOrNull(json['confirmedBy']),
+    createdAt: _parseDate(json['createdAt']),
+    updatedAt: _parseDate(json['updatedAt']),
   );
 
   FamilyTask copyWith({
@@ -535,6 +878,8 @@ class FamilyTask {
     String? status,
     DateTime? doneAt,
     DateTime? confirmedAt,
+    DateTime? createdAt,
+    DateTime? updatedAt,
   }) => FamilyTask(
     id: id,
     familyId: familyId,
@@ -552,6 +897,8 @@ class FamilyTask {
     taskId: taskId,
     category: category,
     confirmedBy: confirmedBy,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
   );
 }
 

@@ -132,9 +132,7 @@ Future<void> showSosEmergencyMenu({
                         Navigator.of(sheetContext).pop();
                       }
                       messenger?.showSnackBar(
-                        SnackBar(
-                          content: Text('Đã sao chép tọa độ: $coords'),
-                        ),
+                        SnackBar(content: Text('Đã sao chép tọa độ: $coords')),
                       );
                     },
                   ),
@@ -297,11 +295,13 @@ Future<void> _showRespondersDialog(
                     Divider(color: palette.divider, height: 1),
                 itemBuilder: (_, index) {
                   final responder = data.responders[index];
-                  final isMe = data.currentUserUid != null &&
+                  final isMe =
+                      data.currentUserUid != null &&
                       responder.uid.isNotEmpty &&
                       responder.uid == data.currentUserUid;
-                  final timeStr =
-                      SosEmergencyTokens.formatTimeHHmm(responder.ackedAt);
+                  final timeStr = SosEmergencyTokens.formatTimeHHmm(
+                    responder.ackedAt,
+                  );
                   return ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: CircleAvatar(
@@ -310,7 +310,9 @@ Future<void> _showRespondersDialog(
                       child: const Icon(Icons.directions_run_rounded, size: 18),
                     ),
                     title: Text(
-                      isMe ? 'Bạn (${responder.displayName})' : responder.displayName,
+                      isMe
+                          ? 'Bạn (${responder.displayName})'
+                          : responder.displayName,
                       style: TextStyle(
                         fontFamily: AppTheme.fontFamily,
                         fontWeight: FontWeight.w700,

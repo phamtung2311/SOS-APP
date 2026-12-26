@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { env } from '../config/env.js';
 import { httpError } from '../middleware/errorHandler.js';
 import { createSosAbuseGuard, createSosRateLimit } from '../middleware/rateLimit.js';
 import { buildPublicGuestJourneyResponse } from '../services/guestJourneyPayload.js';
@@ -42,6 +43,7 @@ export function createSosEventsRouter({
   fcmService = createFcmService(),
   telemetry = null,
   enableRateLimit = true,
+  enableTrustCircle = env.features.trustCircle,
   sosRateLimitOptions,
 } = {}) {
   const router = Router();
@@ -377,14 +379,15 @@ export function createSosEventsRouter({
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'sos:updated', event);
 
-      // R4.5 Trust Circle: issue auto-expiring grants to active non-family trusted contacts
-      const trustCircleKeys =
-        body.trustCircleKeys &&
-        typeof body.trustCircleKeys === 'object' &&
-        !Array.isArray(body.trustCircleKeys)
-          ? body.trustCircleKeys
-          : {};
-      if (typeof repos.trustCircle?.issueGrantsForSos === 'function') {
+      // R4.5 Trust Circle: chỉ phát hành grant ngoài gia đình khi tính năng được bật.
+      // Khi tính năng tắt (mặc định), bỏ qua hoàn toàn trustCircleKeys từ client cũ.
+      if (enableTrustCircle && typeof repos.trustCircle?.issueGrantsForSos === 'function') {
+        const trustCircleKeys =
+          body.trustCircleKeys &&
+          typeof body.trustCircleKeys === 'object' &&
+          !Array.isArray(body.trustCircleKeys)
+            ? body.trustCircleKeys
+            : {};
         try {
           const grants = await repos.trustCircle.issueGrantsForSos({
             sosId: event.sosId,
@@ -412,6 +415,12 @@ export function createSosEventsRouter({
       }
       // Cảnh báo SOS vào trung tâm cảnh báo gia đình (family_alerts).
       if (familyId && repos.families?.createAlert) {
+        const realSenderName =
+          typeof event.senderName === 'string' &&
+          event.senderName.trim() &&
+          event.senderName.trim() !== 'Thành viên'
+            ? event.senderName.trim()
+            : null;
         await createFamilyAlert({
           repos, realtime, fcmService,
           familyId,
@@ -419,7 +428,12 @@ export function createSosEventsRouter({
           type: 'sos_emergency',
           title: 'SOS khẩn cấp',
           body: `${event.senderName ?? 'Thành viên'} vừa phát SOS khẩn cấp.`,
-          metadata: { sosId: event.sosId, triggerSource: event.triggerSource },
+          metadata: {
+            sosId: event.sosId,
+            triggerSource: event.triggerSource,
+            senderUid: req.uid,
+            ...(realSenderName ? { senderName: realSenderName } : {}),
+          },
           recipientUids: members,
           // Push SOS chuyên dụng gửi riêng bên dưới, tránh 2 push trùng.
           skipFcm: true,

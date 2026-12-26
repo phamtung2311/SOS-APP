@@ -19,7 +19,6 @@ import 'package:sos_safe_family/data/services/directions_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
 import 'package:sos_safe_family/data/services/trip_share_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
-import 'package:sos_safe_family/presentation/screens/disaster_mode_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_alerts_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
@@ -201,10 +200,13 @@ class _MapScreenState extends State<MapScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoadingLocation = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(
-              content: Text('Chưa lấy được vị trí. Hãy kiểm tra GPS và quyền định vị.'),
-            ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Chưa lấy được vị trí. Hãy kiểm tra GPS và quyền định vị.',
+            ),
+          ),
+        );
       }
     }
   }
@@ -990,17 +992,32 @@ class _MapScreenState extends State<MapScreen> {
               children: [
                 // Nền bản đồ tiếng Việt sắc nét; chế độ tối chuyển sang xanh đêm dịu mắt.
                 TileLayer(
-                  urlTemplate:
-                      'https://mt{s}.google.com/vt/lyrs=m&hl=vi&x={x}&y={y}&z={z}',
+                  urlTemplate: 'https://mt{s}.google.com/vt/lyrs=m&hl=vi&x={x}&y={y}&z={z}',
                   subdomains: const ['0', '1', '2', '3'],
                   userAgentPackageName: 'vn.atbm.sos.sos_safe_family',
                   tileBuilder: Theme.of(context).brightness == Brightness.dark
                       ? (context, tileWidget, tile) => ColorFiltered(
                           colorFilter: const ColorFilter.matrix(<double>[
-                            -0.258, -0.507, -0.095, 0, 230,
-                            -0.255, -0.502, -0.093, 0, 238,
-                            -0.234, -0.460, -0.086, 0, 248,
-                            0, 0, 0, 1, 0,
+                            -0.258,
+                            -0.507,
+                            -0.095,
+                            0,
+                            230,
+                            -0.255,
+                            -0.502,
+                            -0.093,
+                            0,
+                            238,
+                            -0.234,
+                            -0.460,
+                            -0.086,
+                            0,
+                            248,
+                            0,
+                            0,
+                            0,
+                            1,
+                            0,
                           ]),
                           child: tileWidget,
                         )
@@ -1342,7 +1359,9 @@ class _MapScreenState extends State<MapScreen> {
                                         height: 38,
                                         decoration: BoxDecoration(
                                           color: statusBg,
-                                          borderRadius: BorderRadius.circular(13),
+                                          borderRadius: BorderRadius.circular(
+                                            13,
+                                          ),
                                         ),
                                         child: Icon(
                                           statusIcon,
@@ -1411,60 +1430,6 @@ class _MapScreenState extends State<MapScreen> {
                     },
                   ),
                 ),
-              ),
-            ),
-          if (appState.activeDisasterSession?.isActive == true)
-            Positioned(
-              top: 112,
-              left: 16,
-              right: 16,
-              child: Builder(
-                builder: (context) {
-                  final palette = AppPalette.of(context);
-                  return Material(
-                    key: const Key('active_disaster_banner'),
-                    color: palette.dangerBg,
-                    borderRadius: BorderRadius.circular(16),
-                    elevation: 2,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const DisasterModeScreen(),
-                          ),
-                        );
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.thunderstorm_rounded,
-                              color: AppColors.danger,
-                              size: 22,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Chế độ thiên tai đang bật: ${appState.activeDisasterSession!.meetingPointName} — Bấm báo Tôi ổn / Cần giúp',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.danger,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
               ),
             ),
           // Banner cảnh báo Con cái rời vùng an toàn (E2EE)
@@ -1571,8 +1536,11 @@ class _MapScreenState extends State<MapScreen> {
                 }
                 if (_selectedMemberId != null) return 284.0;
                 final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-                final hasFamily = appState.hasFamily ||
-                    appState.familyMembers.any((m) => m.isAccepted && m.isSharing);
+                final hasFamily =
+                    appState.hasFamily ||
+                    appState.familyMembers.any(
+                      (m) => m.isAccepted && m.isSharing,
+                    );
                 final baseCardHeight = hasFamily ? 268.0 : 168.0;
                 final scaledCardHeight =
                     baseCardHeight + ((textScale - 1.0).clamp(0.0, 0.5) * 76.0);
@@ -1739,7 +1707,8 @@ class _MapScreenState extends State<MapScreen> {
                   _mapController.move(fence.center, 16.0);
                 },
                 onTripShareTap: () => _showTripShareDialog(context),
-                onOpenSafeZones: () => _showGeofenceListSheet(context, appState),
+                onOpenSafeZones: () =>
+                    _showGeofenceListSheet(context, appState),
                 onFitFamily: () {
                   appState.exitIsolatedMapMode();
                   _fitAllFamilyMembers(appState);
@@ -2634,8 +2603,9 @@ class SingleMemberMapCard extends StatelessWidget {
                     icon: const Icon(Icons.chat_bubble_rounded),
                     color: AppColors.accentBlue,
                     style: IconButton.styleFrom(
-                      backgroundColor: AppColors.accentBlue
-                          .withValues(alpha: 0.08),
+                      backgroundColor: AppColors.accentBlue.withValues(
+                        alpha: 0.08,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),

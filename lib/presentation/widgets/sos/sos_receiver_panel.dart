@@ -76,8 +76,9 @@ class _SosReceiverPanelState extends State<SosReceiverPanel> {
 
   Future<void> _handleDirections() async {
     if (!widget.data.hasValidLocation || widget.onDirections == null) return;
+    final targetSosId = widget.data.sosId;
     await widget.onDirections!();
-    if (mounted && _expanded) {
+    if (mounted && _expanded && widget.data.sosId == targetSosId) {
       setState(() => _expanded = false);
     }
   }
@@ -98,11 +99,12 @@ class _SosReceiverPanelState extends State<SosReceiverPanel> {
       return;
     }
     if (widget.onCall == null) return;
+    final targetSosId = widget.data.sosId;
     setState(() => _isCalling = true);
     try {
       await widget.onCall!();
     } finally {
-      if (mounted) {
+      if (mounted && widget.data.sosId == targetSosId) {
         setState(() => _isCalling = false);
       }
     }
@@ -112,10 +114,11 @@ class _SosReceiverPanelState extends State<SosReceiverPanel> {
     if (_isSubmittingAck || widget.data.iAmResponding || widget.onAck == null) {
       return;
     }
+    final targetSosId = widget.data.sosId;
     setState(() => _isSubmittingAck = true);
     try {
       final ok = await widget.onAck!();
-      if (!mounted) return;
+      if (!mounted || widget.data.sosId != targetSosId) return;
       if (!ok) {
         ScaffoldMessenger.maybeOf(_actionContext)?.showSnackBar(
           const SnackBar(
@@ -124,7 +127,7 @@ class _SosReceiverPanelState extends State<SosReceiverPanel> {
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && widget.data.sosId == targetSosId) {
         setState(() => _isSubmittingAck = false);
       }
     }
@@ -203,8 +206,9 @@ class _SosReceiverPanelState extends State<SosReceiverPanel> {
                         data: data,
                         isCalling: _isCalling,
                         onExpand: () => setState(() => _expanded = true),
-                        onDirections:
-                            data.hasValidLocation ? _handleDirections : null,
+                        onDirections: data.hasValidLocation
+                            ? _handleDirections
+                            : null,
                         onCall: _handleCall,
                       ),
               ),
@@ -221,9 +225,7 @@ class _SosReceiverPanelState extends State<SosReceiverPanel> {
         : 'Chưa xác định được UID người gửi để thực hiện cuộc gọi';
 
     return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: screenHeight * 0.68,
-      ),
+      constraints: BoxConstraints(maxHeight: screenHeight * 0.68),
       child: SingleChildScrollView(
         physics: const ClampingScrollPhysics(),
         child: Column(
@@ -240,15 +242,21 @@ class _SosReceiverPanelState extends State<SosReceiverPanel> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SosSenderIdentity(data: data),
+                  SosSenderIdentity(
+                    key: ValueKey<String>(
+                      'identity_${data.sosId}_${data.senderUid ?? ""}',
+                    ),
+                    data: data,
+                  ),
                   const SizedBox(height: SosEmergencyTokens.sectionGap),
                   SosPrimaryActions(
                     hasValidLocation: data.hasValidLocation,
                     canCall: data.hasVerifiedCallerUid && widget.onCall != null,
                     isCalling: _isCalling,
                     callUnavailableReason: callUnavailableReason,
-                    onDirections:
-                        data.hasValidLocation ? _handleDirections : null,
+                    onDirections: data.hasValidLocation
+                        ? _handleDirections
+                        : null,
                     onCall: _handleCall,
                   ),
                   if (data.canAck ||

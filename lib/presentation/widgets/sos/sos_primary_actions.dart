@@ -58,8 +58,9 @@ class SosPrimaryActions extends StatelessWidget {
             ? SosEmergencyTokens.callGreen
             : Colors.white.withValues(alpha: 0.22),
         foregroundColor: SosEmergencyTokens.textPrimary,
-        disabledBackgroundColor: SosEmergencyTokens.callGreen
-            .withValues(alpha: 0.72),
+        disabledBackgroundColor: SosEmergencyTokens.callGreen.withValues(
+          alpha: 0.72,
+        ),
         disabledForegroundColor: SosEmergencyTokens.textPrimary,
         minimumSize: const Size(0, 52),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

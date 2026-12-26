@@ -350,3 +350,113 @@ test('postgresRepositories.deadManSwitches executes parameterized SQL safely', a
   assert.ok(queries.some((q) => q.sql.includes('INSERT INTO dead_man_switches')));
   assert.ok(queries.some((q) => q.sql.includes("WHERE id = $1 AND status = 'armed'")));
 });
+
+test('TEST 29 & 30 (Backend): GET /api/dead-man-switches/:id/status enforces owner-only RBAC, minimal Zero-Knowledge fields, exact terminal statuses, and Duress PIN camouflage', async () => {
+  const repos = createMemoryRepositories();
+  await makeFamily(repos, 'alice_uid', ['bob_uid']);
+  const watchdog = createDeadManWatchdogService({ repos });
+  const app = createApp({
+    repos,
+    tokenVerifier: makeFakeVerifier(),
+    enableRateLimit: false,
+  });
+
+  // 1. Arm timer A -> status returns armed with minimal fields (NO ciphertext/recipientKeys)
+  const armA = await request(app)
+    .post('/api/dead-man-switches')
+    .set('Authorization', 'Bearer alice-token')
+    .send({
+      durationSec: 900,
+      gracePeriodSec: 60,
+      encryptedLocation: 'SECRET_E2EE_LOC_A',
+      encryptedNote: 'SECRET_E2EE_NOTE_A',
+      recipientKeys: { bob_uid: 'SECRET_WRAPPED_KEY' },
+    });
+  assert.equal(armA.status, 201);
+  const timerAId = armA.body.timer.id;
+
+  const ownerArmed = await request(app)
+    .get(`/api/dead-man-switches/${timerAId}/status`)
+    .set('Authorization', 'Bearer alice-token');
+  assert.equal(ownerArmed.status, 200);
+  assert.equal(ownerArmed.body.timer.id, timerAId);
+  assert.equal(ownerArmed.body.timer.status, 'armed');
+  assert.equal(ownerArmed.body.timer.encryptedLocation, undefined);
+  assert.equal(ownerArmed.body.timer.encryptedNote, undefined);
+  assert.equal(ownerArmed.body.timer.recipientKeys, undefined);
+  assert.equal(ownerArmed.body.timer.trustCircleKeys, undefined);
+  assert.ok(ownerArmed.body.serverNow);
+
+  // TEST 29: Non-owner Bob MUST receive 403 FORBIDDEN; unknown ID returns 404
+  const bobRead = await request(app)
+    .get(`/api/dead-man-switches/${timerAId}/status`)
+    .set('Authorization', 'Bearer bob-token');
+  assert.equal(bobRead.status, 403);
+  assert.equal(bobRead.body.error, 'FORBIDDEN');
+
+  const missingRead = await request(app)
+    .get('/api/dead-man-switches/dms_non_existent/status')
+    .set('Authorization', 'Bearer alice-token');
+  assert.equal(missingRead.status, 404);
+
+  // 2. Check-in A -> status returns checked_in
+  await request(app)
+    .post(`/api/dead-man-switches/${timerAId}/checkin`)
+    .set('Authorization', 'Bearer alice-token')
+    .expect(200);
+  const afterCheckin = await request(app)
+    .get(`/api/dead-man-switches/${timerAId}/status`)
+    .set('Authorization', 'Bearer alice-token');
+  assert.equal(afterCheckin.status, 200);
+  assert.equal(afterCheckin.body.timer.status, 'checked_in');
+
+  // 3. Arm timer B -> normal watchdog expiry -> status returns triggered + triggeredSosId
+  const pastExpiry = new Date(Date.now() - 5000).toISOString();
+  const expiredB = await repos.deadManSwitches.create({
+    id: 'dms-status-triggered-b',
+    familyId: await repos.families.resolveFamilyId('alice_uid', null),
+    userId: 'alice_uid',
+    durationSec: 60,
+    gracePeriodSec: 30,
+    expiresAt: pastExpiry,
+    encryptedLocation: 'SECRET_LOC_B',
+  });
+  await watchdog.processExpiredTimers({ now: new Date() });
+
+  const afterTrigger = await request(app)
+    .get(`/api/dead-man-switches/${expiredB.id}/status`)
+    .set('Authorization', 'Bearer alice-token');
+  assert.equal(afterTrigger.status, 200);
+  assert.equal(afterTrigger.body.timer.status, 'triggered');
+  assert.ok(afterTrigger.body.timer.triggeredSosId);
+  assert.equal(afterTrigger.body.timer.encryptedLocation, undefined);
+
+  // 4. TEST 30: Arm timer C -> duress-fake-cancel -> status MUST camouflage as 'cancelled' with NO triggeredSosId!
+  const armC = await request(app)
+    .post('/api/dead-man-switches')
+    .set('Authorization', 'Bearer alice-token')
+    .send({ durationSec: 900, encryptedLocation: 'SECRET_DURESS_LOC_C' });
+  assert.equal(armC.status, 201);
+  const timerCId = armC.body.timer.id;
+
+  const duressRes = await request(app)
+    .post(`/api/dead-man-switches/${timerCId}/duress-fake-cancel`)
+    .set('Authorization', 'Bearer alice-token')
+    .send({ encryptedLocation: 'SECRET_DURESS_LOC_C_LIVE' });
+  assert.equal(duressRes.status, 200);
+  assert.deepEqual(duressRes.body, { ok: true, status: 'cancelled' });
+
+  // Internally DB timer is triggered with duress SOS, but status endpoint MUST camouflage as cancelled
+  const internalC = await repos.deadManSwitches.getById(timerCId);
+  assert.equal(internalC.status, 'triggered');
+
+  const statusC = await request(app)
+    .get(`/api/dead-man-switches/${timerCId}/status`)
+    .set('Authorization', 'Bearer alice-token');
+  assert.equal(statusC.status, 200);
+  assert.equal(statusC.body.timer.id, timerCId);
+  assert.equal(statusC.body.timer.status, 'cancelled');
+  assert.equal(statusC.body.timer.triggeredSosId, undefined);
+  assert.equal(statusC.body.timer.encryptedLocation, undefined);
+  assert.equal(JSON.stringify(statusC.body).includes('duress'), false);
+});

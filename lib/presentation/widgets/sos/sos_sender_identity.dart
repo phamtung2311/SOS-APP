@@ -9,10 +9,7 @@ import 'package:sos_safe_family/presentation/widgets/sos/sos_design_tokens.dart'
 /// - Không hiển thị tọa độ GPS dạng số trên giao diện chính.
 /// - Không hiển thị thông tin pin khi không có dữ liệu.
 class SosSenderIdentity extends StatelessWidget {
-  const SosSenderIdentity({
-    super.key,
-    required this.data,
-  });
+  const SosSenderIdentity({super.key, required this.data});
 
   final SosReceiverViewData data;
 
@@ -33,7 +30,8 @@ class SosSenderIdentity extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final timeStr = SosEmergencyTokens.formatTimeHHmm(data.timestamp);
-    final hasBattery = data.batteryLevel != null &&
+    final hasBattery =
+        data.batteryLevel != null &&
         data.batteryLevel! >= 0 &&
         data.batteryLevel! <= 100;
     final hasMeta = timeStr.isNotEmpty || hasBattery;
@@ -44,6 +42,7 @@ class SosSenderIdentity extends StatelessWidget {
         _SenderAvatar(
           photoUrl: data.senderPhotoUrl,
           initial: _initialFor(data.senderName),
+          isIdentityResolved: data.isSenderIdentityResolved,
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -111,8 +110,9 @@ class SosSenderIdentity extends StatelessWidget {
                         '|',
                         style: TextStyle(
                           fontFamily: AppTheme.fontFamily,
-                          color: SosEmergencyTokens.textSecondary
-                              .withValues(alpha: 0.65),
+                          color: SosEmergencyTokens.textSecondary.withValues(
+                            alpha: 0.65,
+                          ),
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                         ),
@@ -154,24 +154,32 @@ class _SenderAvatar extends StatelessWidget {
   const _SenderAvatar({
     required this.photoUrl,
     required this.initial,
+    required this.isIdentityResolved,
   });
 
   final String? photoUrl;
   final String initial;
+  final bool isIdentityResolved;
 
   Widget _buildFallback() {
     return Container(
       color: Colors.white.withValues(alpha: 0.18),
       alignment: Alignment.center,
-      child: Text(
-        initial,
-        style: const TextStyle(
-          fontFamily: AppTheme.fontFamily,
-          color: SosEmergencyTokens.textPrimary,
-          fontSize: 20,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
+      child: isIdentityResolved
+          ? Text(
+              initial,
+              style: const TextStyle(
+                fontFamily: AppTheme.fontFamily,
+                color: SosEmergencyTokens.textPrimary,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            )
+          : const Icon(
+              Icons.person_rounded,
+              color: SosEmergencyTokens.textPrimary,
+              size: 24,
+            ),
     );
   }
 

@@ -1,3 +1,4 @@
+import 'package:sos_safe_family/presentation/screens/guardian_privacy_screen.dart';
 import 'dart:async';
 
 import 'package:sos_safe_family/core/backend_config.dart';
@@ -563,57 +564,15 @@ class _CupertinoInsetGroupedSection extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 1. Quyền xem vị trí (khóa cứng nếu thành viên này là Phụ huynh giám hộ)
               _CupertinoListRow(
-                leadingIcon: isGuardedByMember
-                    ? CupertinoIcons.lock_shield_fill
-                    : CupertinoIcons.location_north_fill,
-                iconBgColor: isGuardedByMember
-                    ? const Color(0xFF5145CB)
-                    : const Color(0xFF34C759),
-                title: 'Cho phép xem vị trí của tôi',
-                subtitle: isGuardedByMember
-                    ? '🔒 Bắt buộc chia sẻ (Đang được Bố/Mẹ giám hộ)'
-                    : (liveMember.canViewMyLocation
-                          ? 'Thành viên này có thể xem vị trí của bạn'
-                          : 'Đã chặn thành viên này xem vị trí của bạn'),
-                trailing: CupertinoSwitch(
-                  value: isGuardedByMember
-                      ? true
-                      : liveMember.canViewMyLocation,
-                  activeTrackColor: isGuardedByMember
-                      ? const Color(0xFF5145CB)
-                      : const Color(0xFF34C759),
-                  onChanged: (value) async {
-                    if (isGuardedByMember && !value) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              '🔒 Không thể tắt chia sẻ vị trí với Phụ huynh đang giám hộ',
-                            ),
-                            backgroundColor: Color(0xFFD97706),
-                          ),
-                        );
-                      }
-                      return;
-                    }
-                    final ok = await appState.toggleMemberSharing(
-                      liveMember.id,
-                      value,
-                    );
-                    if (!ok && context.mounted) {
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Không thể thay đổi quyền chia sẻ với thành viên này',
-                          ),
-                          backgroundColor: Color(0xFFD32F2F),
-                        ),
-                      );
-                    }
-                  },
-                ),
+                leadingIcon: CupertinoIcons.lock_shield_fill,
+                iconBgColor: const Color(0xFF5145CB),
+                title: 'Quyền riêng tư & Giám hộ',
+                subtitle: 'Quản lý chia sẻ vị trí trong gia đình',
+                trailing: const Icon(CupertinoIcons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => const GuardianPrivacyScreen(),
+                )),
               ),
               const _CupertinoRowDivider(),
 

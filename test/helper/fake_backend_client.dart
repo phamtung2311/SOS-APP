@@ -9,6 +9,21 @@ class FakeRealtimeSocketService implements RealtimeSocketService {
   final Map<String, StreamController<Map<String, dynamic>>> _controllers = {};
   final Set<String> joinedRooms = <String>{};
   bool connected = false;
+  bool _hasKnownConnectionState = false;
+
+  @override
+  bool? get isConnected => _hasKnownConnectionState ? connected : null;
+
+  void setConnectionStateForTest(bool? state) {
+    if (state == null) {
+      _hasKnownConnectionState = false;
+      connected = false;
+    } else {
+      _hasKnownConnectionState = true;
+      connected = state;
+      emit('socket:connected', <String, dynamic>{'connected': state});
+    }
+  }
 
   void emit(String eventName, Map<String, dynamic> payload) {
     final ctrl = _controllers[eventName];
@@ -30,11 +45,13 @@ class FakeRealtimeSocketService implements RealtimeSocketService {
   @override
   Future<void> connect() async {
     connected = true;
+    _hasKnownConnectionState = true;
   }
 
   @override
   Future<void> disconnect() async {
     connected = false;
+    _hasKnownConnectionState = true;
     joinedRooms.clear();
   }
 
@@ -78,8 +95,8 @@ class FakeBackendStore {
   final Map<String, Map<String, dynamic>> trustCircleContacts = {};
   final Map<String, Map<String, dynamic>> trustCircleGrants = {};
   final Map<String, List<Map<String, dynamic>>> sosDrillsByFamily = {};
-  final Map<String, Map<String, Map<String, dynamic>>>
-  sosDrillReceiptsByDrill = {};
+  final Map<String, Map<String, Map<String, dynamic>>> sosDrillReceiptsByDrill =
+      {};
   final Map<String, Map<String, dynamic>> safeZones = {};
   final Map<String, String> avatarByUid = {};
   bool enforceFamilyForSos = false;
@@ -154,8 +171,7 @@ class FakeBackendStore {
       'sosId': sosId,
       'familyId': timer['familyId'],
       'senderUid': userId,
-      'senderName':
-          users[userId]?['displayName']?.toString() ?? 'Thành viên',
+      'senderName': users[userId]?['displayName']?.toString() ?? 'Thành viên',
       'senderEmail': users[userId]?['email'],
       'status': 'active',
       'triggerSource': triggerSource,
@@ -171,10 +187,7 @@ class FakeBackendStore {
     timer['resolvedAt'] = nowIso;
     timer['updatedAt'] = nowIso;
     sosEvents[sosId] = event;
-    createTrustGrantsForSos(
-      event,
-      timer['trustCircleKeys'] as Map?,
-    );
+    createTrustGrantsForSos(event, timer['trustCircleKeys'] as Map?);
     realtime.emit('sos:updated', event);
     return <String, dynamic>{
       'timer': Map<String, dynamic>.from(timer),
@@ -206,7 +219,8 @@ class FakeBackendStore {
     }
 
     final family = familyOf(subjectUid) ?? familyOf(viewerUid);
-    final members = (family?['members'] as List<Map<String, dynamic>>?) ?? const [];
+    final members =
+        (family?['members'] as List<Map<String, dynamic>>?) ?? const [];
     final viewerMember = members
         .where((m) => m['uid'] == viewerUid)
         .firstOrNull;
@@ -529,13 +543,17 @@ class FakeBackendApiClient implements BackendApiClient {
         : DateTime.tryParse('${drills.first['createdAt']}');
     final now = store.nowProvider();
     final nextRec = latestCreated?.add(const Duration(days: 30));
-    final isDue = latestCreated == null || now.difference(latestCreated).inDays >= 30;
+    final isDue =
+        latestCreated == null || now.difference(latestCreated).inDays >= 30;
     return <String, dynamic>{
       'drill': Map<String, dynamic>.from(drill),
       'totalMembers': memberReceipts.length,
-      'deliveredCount': memberReceipts.where((m) => m['delivered'] == true).length,
-      'participatedCount':
-          memberReceipts.where((m) => m['participated'] == true).length,
+      'deliveredCount': memberReceipts
+          .where((m) => m['delivered'] == true)
+          .length,
+      'participatedCount': memberReceipts
+          .where((m) => m['participated'] == true)
+          .length,
       'notReceivedCount': notReceived.length,
       'notReceivedMembers': notReceived,
       'members': memberReceipts,
@@ -561,6 +579,48 @@ class FakeBackendApiClient implements BackendApiClient {
       return <String, dynamic>{
         'timer': active == null ? null : Map<String, dynamic>.from(active),
         'serverNow': store.nowProvider().toIso8601String(),
+      };
+    }
+    if (segs.length == 4 &&
+        segs[0] == 'api' &&
+        segs[1] == 'dead-man-switches' &&
+        segs[3] == 'status') {
+      final timerId = segs[2];
+      final timer = store.deadManSwitches[timerId];
+      if (timer == null) {
+        throw const NotFoundException(404, 'Dead man switch timer not found');
+      }
+      if (timer['userId'] != actingUid) {
+        throw const BackendApiException(403, 'Forbidden', code: 'FORBIDDEN');
+      }
+      final rawStatus = (timer['status'] ?? '').toString();
+      final triggeredSosId = (timer['triggeredSosId'] ?? '').toString().trim();
+      var isDuressCamouflage = false;
+      if (rawStatus == 'triggered') {
+        if (triggeredSosId.startsWith('sos_duress_')) {
+          isDuressCamouflage = true;
+        } else if (triggeredSosId.isNotEmpty) {
+          final linked = store.sosEvents[triggeredSosId];
+          if (linked?['triggerSource'] == 'duress_pin') {
+            isDuressCamouflage = true;
+          }
+        }
+      }
+      final publicStatus = isDuressCamouflage ? 'cancelled' : rawStatus;
+      return <String, dynamic>{
+        'timer': <String, dynamic>{
+          'id': timer['id'],
+          'status': publicStatus,
+          'durationSec': timer['durationSec'],
+          'gracePeriodSec': timer['gracePeriodSec'],
+          'expiresAt': timer['expiresAt'],
+          'lastHeartbeatAt': timer['lastHeartbeatAt'],
+          'resolvedAt': timer['resolvedAt'],
+          'updatedAt': timer['updatedAt'],
+          if (publicStatus == 'triggered' && triggeredSosId.isNotEmpty)
+            'triggeredSosId': triggeredSosId,
+        },
+        'serverNow': store.nowProvider().toUtc().toIso8601String(),
       };
     }
     if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'families') {
@@ -626,13 +686,15 @@ class FakeBackendApiClient implements BackendApiClient {
         if (segs.length == 4 && segs[3] == 'drills') {
           final drills = store.sosDrillsByFamily[segs[2]] ?? const [];
           final latest = drills.isEmpty ? null : drills.first;
-          final latestReport =
-              latest == null ? null : _buildDrillReport(f, latest);
+          final latestReport = latest == null
+              ? null
+              : _buildDrillReport(f, latest);
           final latestCreated = latest == null
               ? null
               : DateTime.tryParse('${latest['createdAt']}');
           final now = store.nowProvider();
-          final isDue = latestCreated == null ||
+          final isDue =
+              latestCreated == null ||
               now.difference(latestCreated).inDays >= 30;
           return <String, dynamic>{
             'familyId': segs[2],
@@ -697,10 +759,7 @@ class FakeBackendApiClient implements BackendApiClient {
               'checkedAt': saved?['checkedAt'],
             };
           }).toList();
-          return <String, dynamic>{
-            'familyId': segs[2],
-            'members': members,
-          };
+          return <String, dynamic>{'familyId': segs[2], 'members': members};
         }
         if (segs.length == 5 && segs[3] == 'chat' && segs[4] == 'messages') {
           final chatId = 'chat_${segs[2]}';
@@ -926,7 +985,9 @@ class FakeBackendApiClient implements BackendApiClient {
         }
 
         final owned = store.trustCircleContacts.values
-            .where((c) => c['ownerUid'] == actingUid && c['status'] != 'revoked')
+            .where(
+              (c) => c['ownerUid'] == actingUid && c['status'] != 'revoked',
+            )
             .map(hydrateContact)
             .toList();
         final incoming = store.trustCircleContacts.values
@@ -1041,7 +1102,9 @@ class FakeBackendApiClient implements BackendApiClient {
     if (_isRemoved(segs)) _removed('POST', path);
     if (path == '/api/users/me/members') _removed('POST', path);
 
-    if (segs.length >= 2 && segs[0] == 'api' && segs[1] == 'dead-man-switches') {
+    if (segs.length >= 2 &&
+        segs[0] == 'api' &&
+        segs[1] == 'dead-man-switches') {
       _rejectPlaintextDmsKeys(data);
       if (segs.length == 2) {
         final durationSec = (data['durationSec'] as num?)?.round() ?? 900;
@@ -1249,17 +1312,17 @@ class FakeBackendApiClient implements BackendApiClient {
           _rejectPlaintextDmsKeys(data);
           final nowIso = store.nowProvider().toIso8601String();
           final session = <String, dynamic>{
-            'id': 'dis_${familyId}_${store.nowProvider().millisecondsSinceEpoch}',
+            'id':
+                'dis_${familyId}_${store.nowProvider().millisecondsSinceEpoch}',
             'familyId': familyId,
             'createdByUid': actingUid,
             'title': (data['title'] ?? 'Cảnh báo thiên tai').toString(),
             'disasterType': (data['disasterType'] ?? 'storm').toString(),
-            'meetingPointName':
-                (data['meetingPointName'] ?? 'Điểm hẹn an toàn').toString(),
+            'meetingPointName': (data['meetingPointName'] ?? 'Điểm hẹn an toàn')
+                .toString(),
             if (data['encryptedMeetingPoint'] != null)
               'encryptedMeetingPoint': data['encryptedMeetingPoint'],
-            'recipientKeys':
-                data['recipientKeys'] ?? const <String, dynamic>{},
+            'recipientKeys': data['recipientKeys'] ?? const <String, dynamic>{},
             'status': 'active',
             'createdAt': nowIso,
           };
@@ -1272,7 +1335,9 @@ class FakeBackendApiClient implements BackendApiClient {
             session['title'].toString(),
             'Điểm hẹn: ${session['meetingPointName']}',
           );
-          return <String, dynamic>{'session': Map<String, dynamic>.from(session)};
+          return <String, dynamic>{
+            'session': Map<String, dynamic>.from(session),
+          };
         }
         if (action == 'resolve') {
           _requireParent(family);
@@ -1306,8 +1371,7 @@ class FakeBackendApiClient implements BackendApiClient {
             'status': status,
             if (data['encryptedLocation'] != null)
               'encryptedLocation': data['encryptedLocation'],
-            'recipientKeys':
-                data['recipientKeys'] ?? const <String, dynamic>{},
+            'recipientKeys': data['recipientKeys'] ?? const <String, dynamic>{},
             if (data['note'] != null) 'note': data['note'],
             'updatedAt': store.nowProvider().toIso8601String(),
           };
@@ -1318,17 +1382,27 @@ class FakeBackendApiClient implements BackendApiClient {
           _addAlert(
             familyId,
             status == 'need_help' ? 'disaster_need_help' : 'disaster_safe',
-            status == 'need_help' ? 'Thành viên CẦN GIÚP!' : 'Thành viên báo Tôi ổn',
+            status == 'need_help'
+                ? 'Thành viên CẦN GIÚP!'
+                : 'Thành viên báo Tôi ổn',
             (data['note'] ?? '').toString(),
             childUid: actingUid,
           );
-          return <String, dynamic>{'checkin': Map<String, dynamic>.from(checkin)};
+          return <String, dynamic>{
+            'checkin': Map<String, dynamic>.from(checkin),
+          };
         }
       }
       if (segs.length == 4 && segs[3] == 'pickup-ping') {
         _rejectPlaintextDmsKeys({
           for (final k in data.keys)
-            if (k == 'note' || k == 'lat' || k == 'lng' || k == 'latitude' || k == 'longitude' || k == 'plaintext' || k == 'notePlaintext')
+            if (k == 'note' ||
+                k == 'lat' ||
+                k == 'lng' ||
+                k == 'latitude' ||
+                k == 'longitude' ||
+                k == 'plaintext' ||
+                k == 'notePlaintext')
               k: data[k],
         });
         final encLoc = (data['encryptedLocation'] ?? '').toString().trim();
@@ -1419,19 +1493,24 @@ class FakeBackendApiClient implements BackendApiClient {
         _requireParent(family);
         final now = store.nowProvider();
         final drillId = 'drill_${++store._drillSeq}';
-        final initiator = members.where((m) => m['uid'] == actingUid).firstOrNull;
+        final initiator = members
+            .where((m) => m['uid'] == actingUid)
+            .firstOrNull;
         final drill = <String, dynamic>{
           'drillId': drillId,
           'familyId': familyId,
           'initiatedByUid': actingUid,
           'initiatedByName': initiator?['displayName'] ?? 'Phụ huynh',
           'isDrill': true,
-          'title': (data['title'] ??
-                  '[DIỄN TẬP AN TOÀN] Kiểm tra phản ứng SOS hằng tháng')
-              .toString(),
+          'title':
+              (data['title'] ??
+                      '[DIỄN TẬP AN TOÀN] Kiểm tra phản ứng SOS hằng tháng')
+                  .toString(),
           'createdAt': now.toIso8601String(),
         };
-        store.sosDrillsByFamily.putIfAbsent(familyId, () => []).insert(0, drill);
+        store.sosDrillsByFamily
+            .putIfAbsent(familyId, () => [])
+            .insert(0, drill);
         final receipts = store.sosDrillReceiptsByDrill.putIfAbsent(
           drillId,
           () => <String, Map<String, dynamic>>{},
@@ -1469,9 +1548,7 @@ class FakeBackendApiClient implements BackendApiClient {
       if (segs.length == 6 && segs[3] == 'drills' && segs[5] == 'ack') {
         final drillId = segs[4];
         final drills = store.sosDrillsByFamily[familyId] ?? const [];
-        final drill = drills
-            .where((d) => d['drillId'] == drillId)
-            .firstOrNull;
+        final drill = drills.where((d) => d['drillId'] == drillId).firstOrNull;
         if (drill == null) {
           throw const NotFoundException(404, 'Drill not found');
         }
@@ -1523,8 +1600,7 @@ class FakeBackendApiClient implements BackendApiClient {
         );
         final existing = list
             .where(
-              (c) =>
-                  c['elderUid'] == actingUid && c['checkinDate'] == today,
+              (c) => c['elderUid'] == actingUid && c['checkinDate'] == today,
             )
             .firstOrNull;
         if (existing != null) {
@@ -1560,7 +1636,9 @@ class FakeBackendApiClient implements BackendApiClient {
       if (segs.length == 4 && segs[3] == 'medication-reminders') {
         _requireParent(family);
         final targetUid = (data['targetUid'] ?? '').toString().trim();
-        final assignee = members.where((m) => m['uid'] == targetUid).firstOrNull;
+        final assignee = members
+            .where((m) => m['uid'] == targetUid)
+            .firstOrNull;
         if (assignee == null) {
           throw const BackendApiException(
             400,
@@ -1841,10 +1919,7 @@ class FakeBackendApiClient implements BackendApiClient {
         'createdAt': store.nowProvider().toIso8601String(),
       };
       store.sosEvents[sosId] = record;
-      store.createTrustGrantsForSos(
-        record,
-        data['trustCircleKeys'] as Map?,
-      );
+      store.createTrustGrantsForSos(record, data['trustCircleKeys'] as Map?);
       store.realtime.emit('sos:updated', record);
       return <String, dynamic>{'event': Map<String, dynamic>.from(record)};
     }
@@ -1904,8 +1979,7 @@ class FakeBackendApiClient implements BackendApiClient {
         if (trustedUser == null && rawEmail != null && rawEmail.isNotEmpty) {
           trustedUser = store.users.values
               .where(
-                (u) =>
-                    u['email']?.toString().trim().toLowerCase() == rawEmail,
+                (u) => u['email']?.toString().trim().toLowerCase() == rawEmail,
               )
               .firstOrNull;
           trustedUid = trustedUser?['uid']?.toString() ?? '';
@@ -1940,17 +2014,22 @@ class FakeBackendApiClient implements BackendApiClient {
           'ownerUid': actingUid,
           'familyId': store.familyOf(actingUid)?['id'],
           'trustedUid': trustedUid,
-          'contactName': (data['contactName'] ?? trustedUser?['displayName'] ?? 'Người tin cậy').toString().trim(),
-          'relationshipLabel':
-              (data['relationshipLabel'] ?? 'Hàng xóm').toString().trim(),
+          'contactName':
+              (data['contactName'] ??
+                      trustedUser?['displayName'] ??
+                      'Người tin cậy')
+                  .toString()
+                  .trim(),
+          'relationshipLabel': (data['relationshipLabel'] ?? 'Hàng xóm')
+              .toString()
+              .trim(),
           'status': 'pending',
           'defaultTtlMinutes': ttl,
           if (trustedUser?['publicKey'] != null)
             'trustedPublicKey': trustedUser!['publicKey'],
           if (owner?['publicKey'] != null)
             'ownerPublicKey': owner!['publicKey'],
-          if (owner?['displayName'] != null)
-            'ownerName': owner!['displayName'],
+          if (owner?['displayName'] != null) 'ownerName': owner!['displayName'],
           'createdAt': existing?['createdAt'] ?? nowIso,
           'updatedAt': nowIso,
         };
@@ -2097,10 +2176,7 @@ class FakeBackendApiClient implements BackendApiClient {
       final target = members.where((m) => m['uid'] == segs[4]).firstOrNull;
       if (target == null ||
           (target['role'] != 'child' && target['role'] != 'elder')) {
-        throw const BackendApiException(
-          400,
-          'Target must be child or elder',
-        );
+        throw const BackendApiException(400, 'Target must be child or elder');
       }
       target['signalThresholdMinutes'] = data['thresholdMinutes'];
       return {'ok': true, 'thresholdMinutes': data['thresholdMinutes']};
@@ -2151,8 +2227,7 @@ class FakeBackendApiClient implements BackendApiClient {
         'oemManufacturer': (data['oemManufacturer'] ?? '').toString(),
         'batteryOptExempt': data['batteryOptExempt'] != false,
         'gpsEnabled': data['gpsEnabled'] != false,
-        'backgroundLocationGranted':
-            data['backgroundLocationGranted'] != false,
+        'backgroundLocationGranted': data['backgroundLocationGranted'] != false,
         'notificationsEnabled': data['notificationsEnabled'] != false,
         'backgroundServiceRunning': data['backgroundServiceRunning'] != false,
         'checkedAt': (data['checkedAt'] ?? now.toIso8601String()).toString(),
@@ -2498,6 +2573,10 @@ class FakeBackendApiClient implements BackendApiClient {
       final family = _requireFamily(segs[2]);
       _requireParent(family);
       store.familyTasks[segs[2]]?.removeWhere((t) => t['id'] == segs[4]);
+      store.realtime.emit('family:task', {
+        'task': null,
+        'deletedTaskId': segs[4],
+      });
       return;
     }
     if (segs.length == 4 && segs[1] == 'geofences' && segs[2] == 'zones') {

@@ -29,7 +29,11 @@ Map<String, dynamic> notice(
   'type': type,
   'title': 'SOS',
   'body': body,
-  'metadata': {'sosId': id},
+  'metadata': {
+    'sosId': id,
+    'senderUid': childUid,
+    'senderName': 'Nguyễn Văn Hùng (M1)',
+  },
   'createdAt': DateTime(2026, 12, 26, 10, 2).toIso8601String(),
 };
 
@@ -141,7 +145,7 @@ class _TestReceiverState extends AppState {
   }
 
   @override
-  Future<bool> ackActiveSos() async {
+  Future<bool> ackActiveSos({String? sosId}) async {
     if (ackHandler != null) {
       return ackHandler!(this);
     }
@@ -173,6 +177,7 @@ SosEvent _sampleEvent({
   double lat = 21.0285,
   double lng = 105.8542,
   int? batteryLevel = 100,
+  DateTime? timestamp,
   bool hasAudio = false,
   int? audioDurationSec,
 }) {
@@ -184,7 +189,7 @@ SosEvent _sampleEvent({
     lng: lng,
     isMocked: false,
     batteryLevel: batteryLevel,
-    timestamp: DateTime(2026, 12, 26, 10, 2),
+    timestamp: timestamp ?? DateTime(2026, 12, 26, 10, 2),
     hasAudio: hasAudio,
     audioDurationSec: audioDurationSec,
   );
@@ -321,10 +326,7 @@ void main() {
       expect(callCount, 2);
       expect(find.byKey(SosResponderStatus.ackButtonKey), findsNothing);
       expect(find.text('Tôi đang đến'), findsNothing);
-      expect(
-        find.text('Bạn và 2 người khác đang đến hỗ trợ'),
-        findsOneWidget,
-      );
+      expect(find.text('Bạn và 2 người khác đang đến hỗ trợ'), findsOneWidget);
       // Không hiển thị lặp kiểu cũ
       expect(find.textContaining('Đang tới hỗ trợ:'), findsNothing);
       expect(find.textContaining('Bạn đang tới'), findsNothing);
@@ -346,11 +348,11 @@ void main() {
       String? copiedText;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copiedText = (call.arguments as Map?)?['text'] as String?;
-        }
-        return null;
-      });
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map?)?['text'] as String?;
+            }
+            return null;
+          });
       addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(SystemChannels.platform, null);
@@ -461,7 +463,10 @@ void main() {
     '7-8. Thu gọn giữ tên + 2 hành động chính, không xóa/xác nhận SOS; SOS mới tự mở rộng',
     (tester) async {
       final state = _TestReceiverState(
-        event: _sampleEvent(sosId: 'sos-first', senderName: 'Nguyễn Văn Hùng (M1)'),
+        event: _sampleEvent(
+          sosId: 'sos-first',
+          senderName: 'Nguyễn Văn Hùng (M1)',
+        ),
         verifiedSenderUid: 'demo_m1',
       );
       addTearDown(state.dispose);
@@ -522,7 +527,11 @@ void main() {
       '9. Không hiển thị hành động vị trí khi thiếu GPS (${coords.$1}, ${coords.$2})',
       (tester) async {
         final state = _TestReceiverState(
-          event: _sampleEvent(lat: coords.$1, lng: coords.$2, batteryLevel: null),
+          event: _sampleEvent(
+            lat: coords.$1,
+            lng: coords.$2,
+            batteryLevel: null,
+          ),
           verifiedSenderUid: 'demo_m1',
         );
         addTearDown(state.dispose);
@@ -630,10 +639,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(
-        find.textContaining('Chưa xác định được UID'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Chưa xác định được UID'), findsOneWidget);
       await tester.tap(find.byKey(SosPrimaryActions.callButtonKey));
       await _pumpUi(tester);
       // Không tăng cuộc gọi nào
@@ -731,9 +737,8 @@ void main() {
                     ? AppTheme.darkTheme
                     : AppTheme.lightTheme,
                 builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler: TextScaler.linear(scale),
-                  ),
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(scale)),
                   child: child!,
                 ),
                 home: Scaffold(body: SosEmergencyBanner(appState: state)),
@@ -745,7 +750,10 @@ void main() {
             // Kiểm tra luôn chế độ thu gọn không overflow
             await tester.tap(find.byKey(SosReceiverPanel.collapseButtonKey));
             await _pumpUi(tester);
-            expect(find.byKey(SosCompactBanner.compactBannerKey), findsOneWidget);
+            expect(
+              find.byKey(SosCompactBanner.compactBannerKey),
+              findsOneWidget,
+            );
             expect(tester.takeException(), isNull);
           },
         );
@@ -794,7 +802,7 @@ void main() {
       // Gói tin realtime cũ của cùng sosId đến muộn -> tuyệt đối không bật lại
       final key = Uint8List.fromList(List<int>.filled(32, 7));
       final stalePayload = await SosService().encryptEvent(
-        event: _sampleEvent(sosId: '1'),
+        event: _sampleEvent(sosId: '1', timestamp: DateTime.now()),
         key: key,
       );
       final resurrected = await state.receiveIncomingSos(
@@ -812,81 +820,80 @@ void main() {
   );
 
   // 14: Two different SOS events do not overwrite or delete each other; deduplication with FamilyAlert
-  test(
-    '14. Hai SOS từ hai thành viên khác nhau không ghi đè/xóa nhầm nhau và không tạo 2 khung trùng sosId',
-    () async {
-      final state = AppState();
-      addTearDown(state.dispose);
-      final key = Uint8List.fromList(List<int>.filled(32, 9));
-      final sosService = SosService();
+  test('14. Hai SOS từ hai thành viên khác nhau không ghi đè/xóa nhầm nhau và không tạo 2 khung trùng sosId', () async {
+    final state = AppState();
+    addTearDown(state.dispose);
+    final key = Uint8List.fromList(List<int>.filled(32, 9));
+    final sosService = SosService();
 
-      // Thông báo gia đình cho sos-a đến trước, sau đó chi tiết SOS của sos-a đến -> không trùng
-      state.simulateFamilyAlert(notice('sos-a', childUid: 'demo_m1'));
-      expect(state.pendingEmergency, isNotNull);
+    // Thông báo gia đình cho sos-a đến trước, sau đó chi tiết SOS của sos-a đến -> không trùng
+    state.simulateFamilyAlert(notice('sos-a', childUid: 'demo_m1'));
+    expect(state.pendingEmergency, isNotNull);
 
-      final pA = await sosService.encryptEvent(
-        event: _sampleEvent(
-          sosId: 'sos-a',
-          senderName: 'Nguyễn Văn Hùng (M1)',
-          senderUid: 'demo_m1',
-        ),
-        key: key,
-      );
-      await state.receiveIncomingSos(
-        encryptedEventBase64: pA.encryptedEvent,
-        encryptedLocationBase64: pA.encryptedLocation,
-        key: key,
+    final pA = await sosService.encryptEvent(
+      event: _sampleEvent(
+        sosId: 'sos-a',
+        senderName: 'Nguyễn Văn Hùng (M1)',
         senderUid: 'demo_m1',
-      );
-      expect(state.pendingEmergency, isNull);
-      expect(state.activeSos?.sosId, 'sos-a');
-      expect(state.activeSosSenderUid, 'demo_m1');
+        timestamp: DateTime.now(),
+      ),
+      key: key,
+    );
+    await state.receiveIncomingSos(
+      encryptedEventBase64: pA.encryptedEvent,
+      encryptedLocationBase64: pA.encryptedLocation,
+      key: key,
+      senderUid: 'demo_m1',
+    );
+    expect(state.pendingEmergency, isNull);
+    expect(state.activeSos?.sosId, 'sos-a');
+    expect(state.activeSosSenderUid, 'demo_m1');
 
-      // Thông báo thông thường không ghi đè SOS
-      state.simulateFamilyAlert(notice('task-1', type: 'task_done'));
-      expect(state.activeSos?.sosId, 'sos-a');
+    // Thông báo thông thường không ghi đè SOS
+    state.simulateFamilyAlert(notice('task-1', type: 'task_done'));
+    expect(state.activeSos?.sosId, 'sos-a');
 
-      // SOS thứ 2 từ thành viên khác (demo_m5) -> cả 2 được giữ trong hàng đợi
-      final pB = await sosService.encryptEvent(
-        event: _sampleEvent(
-          sosId: 'sos-b',
-          senderName: 'Bà Nguyễn Thị Hoa (M5)',
-          senderUid: 'demo_m5',
-        ),
-        key: key,
-      );
-      await state.receiveIncomingSos(
-        encryptedEventBase64: pB.encryptedEvent,
-        encryptedLocationBase64: pB.encryptedLocation,
-        key: key,
+    // SOS thứ 2 từ thành viên khác (demo_m5) -> cả 2 được giữ trong hàng đợi
+    final pB = await sosService.encryptEvent(
+      event: _sampleEvent(
+        sosId: 'sos-b',
+        senderName: 'Bà Nguyễn Thị Hoa (M5)',
         senderUid: 'demo_m5',
-      );
-      expect(state.activeIncomingSosEvents.length, 2);
-      expect(state.activeSos?.sosId, 'sos-b');
-      expect(state.activeSosSenderUid, 'demo_m5');
+        timestamp: DateTime.now(),
+      ),
+      key: key,
+    );
+    await state.receiveIncomingSos(
+      encryptedEventBase64: pB.encryptedEvent,
+      encryptedLocationBase64: pB.encryptedLocation,
+      key: key,
+      senderUid: 'demo_m5',
+    );
+    expect(state.activeIncomingSosEvents.length, 2);
+    expect(state.activeSos?.sosId, 'sos-b');
+    expect(state.activeSosSenderUid, 'demo_m5');
 
-      // Giải quyết sos-b -> sos-a vẫn còn hoạt động, không bị xóa nhầm
-      state.clearIncomingSos('sos-b');
-      expect(state.activeIncomingSosEvents.length, 1);
-      expect(state.activeSos?.sosId, 'sos-a');
-      expect(state.activeSosSenderUid, 'demo_m1');
+    // Giải quyết sos-b -> sos-a vẫn còn hoạt động, không bị xóa nhầm
+    state.clearIncomingSos('sos-b');
+    expect(state.activeIncomingSosEvents.length, 1);
+    expect(state.activeSos?.sosId, 'sos-a');
+    expect(state.activeSosSenderUid, 'demo_m1');
 
-      // Gói tin cũ của sos-b không được quay lại
-      final lateB = await state.receiveIncomingSos(
-        encryptedEventBase64: pB.encryptedEvent,
-        encryptedLocationBase64: pB.encryptedLocation,
-        key: key,
-        senderUid: 'demo_m5',
-      );
-      expect(lateB, isNull);
-      expect(state.activeSos?.sosId, 'sos-a');
+    // Gói tin cũ của sos-b không được quay lại
+    final lateB = await state.receiveIncomingSos(
+      encryptedEventBase64: pB.encryptedEvent,
+      encryptedLocationBase64: pB.encryptedLocation,
+      key: key,
+      senderUid: 'demo_m5',
+    );
+    expect(lateB, isNull);
+    expect(state.activeSos?.sosId, 'sos-a');
 
-      // Xác nhận đã hỗ trợ sos-a cục bộ -> hết cảnh báo
-      state.dismissIncomingSos(sosId: 'sos-a');
-      expect(state.isSosActive, isFalse);
-      expect(state.activeIncomingSosEvents, isEmpty);
-    },
-  );
+    // Xác nhận đã hỗ trợ sos-a cục bộ -> hết cảnh báo
+    state.dismissIncomingSos(sosId: 'sos-a');
+    expect(state.isSosActive, isFalse);
+    expect(state.activeIncomingSosEvents, isEmpty);
+  });
 
   // FamilyAlert drill stays separate from emergency
   test('Diễn tập SOS tách biệt hoàn toàn khỏi cảnh báo khẩn cấp thật', () {

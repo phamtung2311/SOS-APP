@@ -230,6 +230,7 @@ Future<(AppState, _RecordingSmsTransport)> _buildAppState({
       transport: _NoopExternalTriggerTransport(),
     ),
     offlineSmsService: smsService,
+    enableSosDrill: true,
     batteryLevelReader: () async => 85,
   );
   await appState.signInWithTestAccount(
@@ -347,81 +348,221 @@ void main() {
       expect(c1Receipt.healthSnapshot, isNotNull);
     });
 
-    testWidgets('SosDrillScreen displays non-real drill banner, cadence, buttons & unreachable device list', (tester) async {
+    testWidgets(
+      'SosDrillScreen displays non-real drill banner, cadence, buttons & unreachable device list',
+      (tester) async {
+        final store = FakeBackendStore();
+        final (parentState, _) = await _buildAppState(
+          store: store,
+          uid: 'ui_drill_parent',
+          email: 'uidp@example.com',
+          displayName: 'Mẹ Thảo',
+        );
+        store.users['ui_drill_child_offline'] = <String, dynamic>{
+          'uid': 'ui_drill_child_offline',
+          'displayName': 'Bé Nam (Mất mạng)',
+          'email': 'nam@example.com',
+        };
+        var disposed = false;
+        addTearDown(() {
+          if (!disposed) parentState.dispose();
+        });
+
+        await parentState.createFamily('Nhà Mẹ Thảo', relation: 'Mẹ');
+        final famId = parentState.myFamily!.id;
+        final parentApi = store.clientFor(
+          uid: 'ui_drill_parent',
+          email: 'uidp@example.com',
+        );
+        await parentApi.post('/api/families/$famId/members', {
+          'uid': 'ui_drill_child_offline',
+          'role': 'child',
+          'relation': 'Con',
+        });
+        await parentState.refreshFamilyData();
+
+        await tester.pumpWidget(
+          AppScope(
+            state: parentState,
+            child: const MaterialApp(home: SosDrillScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('sos_drill_banner')), findsOneWidget);
+        expect(
+          find.text('DIỄN TẬP SOS — KHÔNG PHẢI TÌNH HUỐNG THẬT'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('sos_drill_cadence_card')), findsOneWidget);
+
+        // Tap start drill button
+        final startBtn = find.byKey(const Key('start_sos_drill_btn'));
+        await tester.ensureVisible(startBtn);
+        await tester.tap(startBtn);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+
+        // Report renders & highlights unreachable device
+        expect(find.byKey(const Key('sos_drill_report_card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('sos_drill_not_received_section')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Bé Nam (Mất mạng)'), findsWidgets);
+        expect(store.sosEvents, isEmpty);
+
+        // Parent taps participate button
+        final partBtn = find.byKey(const Key('participate_sos_drill_btn'));
+        await tester.ensureVisible(partBtn);
+        await tester.tap(partBtn);
+        await tester.pumpAndSettle();
+        expect(parentState.latestSosDrillReport!.participatedCount, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        disposed = true;
+        parentState.dispose();
+        await tester.pump();
+      },
+    );
+
+    test('Cấu hình mặc định (SOS Drill tắt): không tải /drills, không lắng nghe family:drill, không tự gửi ack và từ chối tạo diễn tập mới', () async {
       final store = FakeBackendStore();
-      final (parentState, _) = await _buildAppState(
-        store: store,
-        uid: 'ui_drill_parent',
-        email: 'uidp@example.com',
-        displayName: 'Mẹ Thảo',
+      final api = store.clientFor(
+        uid: 'drill_off_parent',
+        email: 'doff@example.com',
       );
-      store.users['ui_drill_child_offline'] = <String, dynamic>{
-        'uid': 'ui_drill_child_offline',
-        'displayName': 'Bé Nam (Mất mạng)',
-        'email': 'nam@example.com',
-      };
-      var disposed = false;
-      addTearDown(() {
-        if (!disposed) parentState.dispose();
-      });
-
-      await parentState.createFamily('Nhà Mẹ Thảo', relation: 'Mẹ');
-      final famId = parentState.myFamily!.id;
-      final parentApi = store.clientFor(
-        uid: 'ui_drill_parent',
-        email: 'uidp@example.com',
+      final storage = SecureStorageService(
+        storage: _InMemoryFlutterSecureStorage(),
       );
-      await parentApi.post('/api/families/$famId/members', {
-        'uid': 'ui_drill_child_offline',
-        'role': 'child',
-        'relation': 'Con',
-      });
-      await parentState.refreshFamilyData();
-
-      await tester.pumpWidget(
-        AppScope(
-          state: parentState,
-          child: const MaterialApp(home: SosDrillScreen()),
+      final crypto = CryptoService();
+      final appState = AppState(
+        secureStorage: storage,
+        cryptoService: crypto,
+        authService: AuthService(
+          secureStorage: storage,
+          cryptoService: crypto,
+          apiClient: api,
         ),
+        apiClient: api,
+        realtimeService: store.realtime,
+        pushService: _NoopPushService(),
+        sosAudioService: SosAudioService(backend: _SilentAudioBackend()),
+        externalSosTriggerService: ExternalSosTriggerService(
+          transport: _NoopExternalTriggerTransport(),
+        ),
+        batteryLevelReader: () async => 90,
       );
-      await tester.pumpAndSettle();
+      addTearDown(appState.dispose);
 
-      expect(find.byKey(const Key('sos_drill_banner')), findsOneWidget);
+      expect(appState.isSosDrillEnabled, isFalse);
+
+      await appState.signInWithTestAccount(
+        email: 'doff@example.com',
+        displayName: 'Bố Minh',
+        uid: 'drill_off_parent',
+      );
+      await appState.createFamily('Nhà Tắt Diễn Tập', relation: 'Bố');
+      api.recordedCalls.clear();
+
+      await appState.refreshFamilyData();
+      appState.initSosListener();
+
+      // Phát sự kiện family:drill legacy -> không xử lý và không gửi ack
+      store.realtime.emit('family:drill', {
+        'drillId': 'drill_legacy_1',
+        'familyId': appState.myFamily!.id,
+        'type': 'sos_drill',
+        'isDrill': true,
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      expect(appState.activeSosDrillNotice, isNull);
+      expect(appState.isSosActive, isFalse);
       expect(
-        find.text('DIỄN TẬP SOS — KHÔNG PHẢI TÌNH HUỐNG THẬT'),
-        findsOneWidget,
+        api.recordedCalls.where((c) => c.path.contains('/drills')),
+        isEmpty,
       );
-      expect(find.byKey(const Key('sos_drill_cadence_card')), findsOneWidget);
 
-      // Tap start drill button
-      final startBtn = find.byKey(const Key('start_sos_drill_btn'));
-      await tester.ensureVisible(startBtn);
-      await tester.tap(startBtn);
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pumpAndSettle();
-
-      // Report renders & highlights unreachable device
-      expect(find.byKey(const Key('sos_drill_report_card')), findsOneWidget);
+      final started = await appState.startMonthlySosDrill();
+      expect(started.report, isNull);
+      expect(started.error, isNotNull);
       expect(
-        find.byKey(const Key('sos_drill_not_received_section')),
-        findsOneWidget,
+        api.recordedCalls.where((c) => c.path.contains('/drills')),
+        isEmpty,
       );
-      expect(find.textContaining('Bé Nam (Mất mạng)'), findsWidgets);
-      expect(store.sosEvents, isEmpty);
-
-      // Parent taps participate button
-      final partBtn = find.byKey(const Key('participate_sos_drill_btn'));
-      await tester.ensureVisible(partBtn);
-      await tester.tap(partBtn);
-      await tester.pumpAndSettle();
-      expect(parentState.latestSosDrillReport!.participatedCount, 1);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      disposed = true;
-      parentState.dispose();
-      await tester.pump();
     });
+
+    test(
+      'Cấu hình mặc định (SOS Drill tắt): không tải /drills, không lắng nghe family:drill, không tự gửi ack và từ chối tạo diễn tập mới',
+      () async {
+        final store = FakeBackendStore();
+        final api = store.clientFor(
+          uid: 'drill_off_parent',
+          email: 'doff@example.com',
+        );
+        final storage = SecureStorageService(
+          storage: _InMemoryFlutterSecureStorage(),
+        );
+        final crypto = CryptoService();
+        final appState = AppState(
+          secureStorage: storage,
+          cryptoService: crypto,
+          authService: AuthService(
+            secureStorage: storage,
+            cryptoService: crypto,
+            apiClient: api,
+          ),
+          apiClient: api,
+          realtimeService: store.realtime,
+          pushService: _NoopPushService(),
+          sosAudioService: SosAudioService(backend: _SilentAudioBackend()),
+          externalSosTriggerService: ExternalSosTriggerService(
+            transport: _NoopExternalTriggerTransport(),
+          ),
+          batteryLevelReader: () async => 90,
+        );
+        addTearDown(appState.dispose);
+
+        expect(appState.isSosDrillEnabled, isFalse);
+
+        await appState.signInWithTestAccount(
+          email: 'doff@example.com',
+          displayName: 'Bố Minh',
+          uid: 'drill_off_parent',
+        );
+        await appState.createFamily('Nhà Tắt Diễn Tập', relation: 'Bố');
+        api.recordedCalls.clear();
+
+        await appState.refreshFamilyData();
+        appState.initSosListener();
+
+        // Phát sự kiện family:drill legacy -> không xử lý và không gửi ack
+        store.realtime.emit('family:drill', {
+          'drillId': 'drill_legacy_1',
+          'familyId': appState.myFamily!.id,
+          'type': 'sos_drill',
+          'isDrill': true,
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        expect(appState.activeSosDrillNotice, isNull);
+        expect(appState.isSosActive, isFalse);
+        expect(
+          api.recordedCalls.where((c) => c.path.contains('/drills')),
+          isEmpty,
+        );
+
+        final started = await appState.startMonthlySosDrill();
+        expect(started.report, isNull);
+        expect(started.error, isNotNull);
+        expect(
+          api.recordedCalls.where((c) => c.path.contains('/drills')),
+          isEmpty,
+        );
+      },
+    );
   });
 }

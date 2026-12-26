@@ -4,6 +4,7 @@ import 'package:sos_safe_family/core/theme/app_theme.dart';
 import 'package:sos_safe_family/data/models/family.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/widgets/sos/sos_design_tokens.dart';
+import 'package:sos_safe_family/presentation/widgets/sos/sos_identity_resolver.dart';
 import 'package:sos_safe_family/presentation/widgets/sos/sos_receiver_panel.dart';
 
 /// Khung cảnh báo khẩn cấp dùng chung (hiện dùng cho phía người gửi SOS).
@@ -143,47 +144,30 @@ class FamilyEmergencyPanel extends StatelessWidget {
   final Future<void> Function()? onCall;
   final VoidCallback? onDismiss;
 
-  String _extractSenderName() {
-    final cleanUid = alert.childUid.trim();
-    if (cleanUid.isNotEmpty && appState != null) {
-      final verified = appState!.findVerifiedMemberByUid(cleanUid);
-      if (verified != null && verified.displayName.trim().isNotEmpty) {
-        return verified.displayName.trim();
-      }
-    }
-    final metaName = (alert.metadata['senderName']?.toString() ?? '').trim();
-    if (metaName.isNotEmpty) return metaName;
-
-    final body = alert.body.trim();
-    if (body.isNotEmpty) {
-      final markers = <String>[
-        ' vừa phát SOS',
-        ' đã phát SOS',
-        ' cần trợ giúp',
-        ' không phản hồi',
-      ];
-      for (final marker in markers) {
-        final idx = body.indexOf(marker);
-        if (idx > 0) {
-          final candidate = body.substring(0, idx).trim();
-          if (candidate.isNotEmpty) return candidate;
-        }
-      }
-      return body;
-    }
-    return alert.title.trim().isNotEmpty ? alert.title.trim() : 'Thành viên gia đình';
-  }
-
   @override
   Widget build(BuildContext context) {
     final cleanUid = alert.childUid.trim();
     final verifiedUid = cleanUid.isNotEmpty ? cleanUid : null;
-    final senderName = _extractSenderName();
-    final photoUrl = appState?.findVerifiedPhotoUrlByUid(verifiedUid);
+    final sosId = (alert.metadata['sosId']?.toString() ?? '').trim();
+    final effectiveId = sosId.isNotEmpty ? sosId : alert.id;
+
+    final resolvedIdentity = SosIdentityResolver.resolve(
+      sosId: effectiveId,
+      senderUid: verifiedUid,
+      alertMetadata: alert.metadata,
+      matchedAlert: alert,
+      appState: appState,
+    );
+    final classification = SosIdentityResolver.classify(
+      triggerSource: alert.metadata['triggerSource']?.toString(),
+      familyAlertType: alert.type,
+      familyAlertTriggerSource: alert.metadata['triggerSource']?.toString(),
+    );
 
     final rawLat = (alert.metadata['lat'] as num?)?.toDouble();
     final rawLng = (alert.metadata['lng'] as num?)?.toDouble();
-    final hasValidLocation = rawLat != null &&
+    final hasValidLocation =
+        rawLat != null &&
         rawLng != null &&
         rawLat.isFinite &&
         rawLng.isFinite &&
@@ -191,19 +175,13 @@ class FamilyEmergencyPanel extends StatelessWidget {
         rawLat.abs() <= 90 &&
         rawLng.abs() <= 180;
 
-    final sosId = (alert.metadata['sosId']?.toString() ?? '').trim();
-    final effectiveId = sosId.isNotEmpty ? sosId : alert.id;
-    final isDeadMan = alert.type == 'dead_man_triggered';
-
     final viewData = SosReceiverViewData(
       sosId: effectiveId,
-      heading: isDeadMan ? 'KHÔNG PHẢN HỒI' : 'SOS KHẨN CẤP',
-      senderName: senderName,
-      senderUid: verifiedUid,
-      senderPhotoUrl: photoUrl,
-      statusSubtitle: isDeadMan
-          ? 'Không phản hồi kiểm tra an toàn'
-          : 'Đang cần trợ giúp',
+      heading: classification.heading,
+      senderName: resolvedIdentity.displayName,
+      senderUid: resolvedIdentity.verifiedUid,
+      senderPhotoUrl: resolvedIdentity.photoUrl,
+      statusSubtitle: classification.subtitle,
       timestamp: alert.createdAt,
       batteryLevel: (alert.metadata['batteryLevel'] as num?)?.toInt(),
       lat: hasValidLocation ? rawLat : null,
@@ -216,23 +194,30 @@ class FamilyEmergencyPanel extends StatelessWidget {
       canAck: false,
       isOnMapScreen: false,
       isDetailedSos: false,
+      isSenderIdentityResolved: resolvedIdentity.isResolved,
     );
+
+    final callUid = resolvedIdentity.verifiedUid;
+    final callName = resolvedIdentity.displayName;
+    final callPhoto = resolvedIdentity.photoUrl;
 
     return SosReceiverPanel(
       data: viewData,
       navigatorKey: navigatorKey,
-      onCall: onCall ??
-          (appState != null && verifiedUid != null
+      onCall:
+          onCall ??
+          (appState != null && callUid != null
               ? () => _startCall(
-                    context,
-                    appState: appState!,
-                    uid: verifiedUid,
-                    senderName: senderName,
-                    photoUrl: photoUrl,
-                  )
+                  context,
+                  appState: appState!,
+                  uid: callUid,
+                  senderName: callName,
+                  photoUrl: callPhoto,
+                )
               : null),
       onOpenFamilyAlerts: onDetails,
-      onDismiss: onDismiss ??
+      onDismiss:
+          onDismiss ??
           (appState != null
               ? () => appState!.hideEmergencyNotice(alert.id)
               : null),
@@ -258,7 +243,9 @@ class FamilyEmergencyPanel extends StatelessWidget {
       if (session == null) {
         messenger?.showSnackBar(
           const SnackBar(
-            content: Text('Không thể khởi tạo cuộc gọi tới người gửi SOS lúc này'),
+            content: Text(
+              'Không thể khởi tạo cuộc gọi tới người gửi SOS lúc này',
+            ),
           ),
         );
         return;

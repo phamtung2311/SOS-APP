@@ -63,9 +63,7 @@ class SosCompactBanner extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      data.iAmResponding
-                          ? 'Bạn đang đến hỗ trợ'
-                          : data.heading,
+                      data.iAmResponding ? 'Bạn đang đến hỗ trợ' : data.heading,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(

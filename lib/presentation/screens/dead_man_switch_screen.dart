@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:sos_safe_family/core/app_state.dart';
 import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
+import 'package:sos_safe_family/data/services/backend_api_client.dart';
 import 'package:sos_safe_family/data/services/biometric_service.dart';
 import 'package:sos_safe_family/data/services/dead_man_switch_service.dart';
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
@@ -77,6 +78,7 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
   }
 
   Future<void> _armTimer(DeadManSwitchService service) async {
+    if (_isBusy || service.isOperationInFlight) return;
     final minutes = _effectiveMinutes();
     if (minutes == null) {
       setState(() => _error = 'Thời gian tùy chỉnh phải từ 1 đến 1440 phút.');
@@ -96,15 +98,32 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
       _noteCtrl.clear();
       _customMinutesCtrl.clear();
       _showCustomInput = false;
-    } catch (e) {
+    } on DeadManRegistrationException catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Không thể bật hẹn giờ: $e');
+      setState(() => _error = e.message);
+    } on BackendApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.code == 'FAMILY_REQUIRED'
+            ? 'Hãy tạo hoặc tham gia gia đình trước khi bật hẹn giờ Check-in.'
+            : 'Chưa thể đăng ký hẹn giờ với máy chủ. Vui lòng kiểm tra kết nối Internet.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _error = 'Chưa thể đăng ký hẹn giờ với máy chủ. Vui lòng kiểm tra kết nối Internet.',
+      );
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
   }
 
   Future<void> _handleCheckIn(DeadManSwitchService service) async {
+    if (_isBusy || service.isOperationInFlight) return;
+    if (!service.isArmed || service.activeTimer == null) {
+      setState(() => _error = DeadManSwitchService.noActiveTimerMessage);
+      return;
+    }
     setState(() {
       _isBusy = true;
       _error = null;
@@ -126,9 +145,44 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
           ),
         ),
       );
-    } catch (e) {
+    } on DeadManOperationException catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Lỗi xác nhận an toàn: $e');
+      setState(() => _error = e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = DeadManSwitchService.checkInFailedMessage);
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _handleExtend(DeadManSwitchService service) async {
+    if (_isBusy || service.isOperationInFlight) return;
+    setState(() {
+      _isBusy = true;
+      _error = null;
+    });
+    try {
+      final updated = await service.extendTimer(const Duration(minutes: 15));
+      if (!mounted || updated == null) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.accentBlue,
+          content: Row(
+            children: [
+              Icon(Icons.more_time_rounded, color: Colors.white, size: 18),
+              SizedBox(width: 8),
+              Expanded(child: Text('Đã gia hạn hẹn giờ thêm 15 phút.')),
+            ],
+          ),
+        ),
+      );
+    } on DeadManOperationException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = DeadManSwitchService.extendFailedMessage);
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
@@ -136,19 +190,51 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
 
   Future<void> _handleCancel(AppState appState) async {
     final service = appState.deadManSwitchService;
+    if (_isBusy || service.isOperationInFlight) return;
+    if (!service.isArmed || service.activeTimer == null) {
+      setState(() => _error = DeadManSwitchService.noActiveTimerMessage);
+      return;
+    }
+
     final hasPin = await appState.biometricService.hasRegisteredPin();
+    if (!mounted) return;
+    if (!service.isArmed || service.activeTimer == null) {
+      setState(() => _error = DeadManSwitchService.noActiveTimerMessage);
+      return;
+    }
 
     if (!hasPin) {
-      setState(() => _isBusy = true);
+      setState(() {
+        _isBusy = true;
+        _error = null;
+      });
       try {
-        await service.checkInSafe();
+        await service.cancelTimer();
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.safeGreen,
+            content: Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+                SizedBox(width: 8),
+                Expanded(child: Text('Đã hủy hẹn giờ Check-in.')),
+              ],
+            ),
+          ),
+        );
+      } on DeadManOperationException catch (e) {
+        if (!mounted) return;
+        setState(() => _error = e.message);
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _error = DeadManSwitchService.cancelFailedMessage);
       } finally {
         if (mounted) setState(() => _isBusy = false);
       }
       return;
     }
 
-    if (!mounted) return;
     final pin = await showSixDigitPinDialog(
       context,
       title: 'Hủy hẹn giờ Check-in',
@@ -165,19 +251,25 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
       final outcome = await service.cancelTimerWithPin(pin: pin);
       if (!mounted) return;
       if (outcome == PinVerificationOutcome.invalid) {
-        setState(() => _error = 'Mã PIN không đúng. Hẹn giờ vẫn đang hoạt động.');
+        setState(
+          () => _error = 'Mã PIN không đúng. Hẹn giờ vẫn đang hoạt động.',
+        );
       }
       // Khi outcome == PinVerificationOutcome.duress, TUYỆT ĐỐI không hiện SnackBar hay cảnh báo.
-    } catch (e) {
+    } on DeadManOperationException catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Không thể hủy hẹn giờ: $e');
+      setState(() => _error = e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = DeadManSwitchService.cancelFailedMessage);
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
   }
 
   Widget _buildPresetChips() {
-    final isCustomSelected = _showCustomInput || _customMinutesCtrl.text.trim().isNotEmpty;
+    final isCustomSelected =
+        _showCustomInput || _customMinutesCtrl.text.trim().isNotEmpty;
     Widget chip(String label, bool selected, VoidCallback onTap) {
       return Expanded(
         child: GestureDetector(
@@ -269,12 +361,13 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
         final inGrace = dmsService.isInGraceWindow;
         final effectiveMinutes = _effectiveMinutes();
 
-        final bool urgentRed = isArmed && (inGrace || remaining.inSeconds <= 60);
+        final bool urgentRed =
+            isArmed && (inGrace || remaining.inSeconds <= 60);
         final Color ringColor = urgentRed
             ? AppColors.danger
             : (isArmed && remaining.inSeconds <= 180
-                ? AppColors.warningAmber
-                : AppColors.accentBlue);
+                  ? AppColors.warningAmber
+                  : AppColors.accentBlue);
 
         double progress = 1.0;
         if (isArmed && active != null) {
@@ -287,17 +380,23 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
         final String dialDisplay = isArmed
             ? _formatCountdown(remaining)
             : (effectiveMinutes != null
-                ? _formatCountdown(Duration(minutes: effectiveMinutes))
-                : '--:--');
+                  ? _formatCountdown(Duration(minutes: effectiveMinutes))
+                  : '--:--');
 
+        final isServerProtected = active?.isServerProtected ?? false;
+        final isServerVerified = dmsService.isServerVerified;
         final String dialSub = isArmed
             ? (inGrace
-                ? 'SẮP HẾT GIỜ!'
-                : 'Còn lại • Báo động sau ${active?.gracePeriodSec ?? 30}s')
+                  ? 'SẮP HẾT GIỜ!'
+                  : (!isServerProtected
+                        ? 'Chỉ chạy cục bộ • Chưa đồng bộ máy chủ'
+                        : (isServerVerified
+                              ? 'Máy chủ đang bảo vệ • Báo động sau ${active?.gracePeriodSec ?? 30}s'
+                              : 'Chưa xác minh với máy chủ • Cần kết nối để đồng bộ')))
             : _estimatedCheckInLabel();
 
         return Scaffold(
-                    appBar: AppBar(
+          appBar: AppBar(
             title: const Text(
               'Hẹn giờ Check-in an toàn',
               style: TextStyle(
@@ -366,7 +465,9 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                     color: AppColors.surface,
                     boxShadow: [
                       BoxShadow(
-                        color: ringColor.withValues(alpha: isArmed ? 0.16 : 0.08),
+                        color: ringColor.withValues(
+                          alpha: isArmed ? 0.16 : 0.08,
+                        ),
                         blurRadius: 28,
                         offset: const Offset(0, 10),
                       ),
@@ -390,7 +491,13 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                         children: [
                           StatusPill(
                             label: isArmed
-                                ? (inGrace ? 'KHẨN CẤP' : 'ĐANG GIÁM SÁT')
+                                ? (!isServerProtected
+                                      ? 'CHỈ CỤC BỘ'
+                                      : (!isServerVerified
+                                            ? 'CHƯA XÁC MINH'
+                                            : (inGrace
+                                                  ? 'KHẨN CẤP'
+                                                  : 'ĐANG GIÁM SÁT')))
                                 : 'SẴN SÀNG',
                             foregroundColor: isArmed
                                 ? ringColor
@@ -411,7 +518,9 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                               fontSize: 38,
                               fontWeight: FontWeight.w700,
                               letterSpacing: -1.0,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                               color: urgentRed
                                   ? AppColors.sosDark
                                   : AppColors.textPrimary,
@@ -451,18 +560,18 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
-                  onPressed: _isBusy ? null : () => _handleCheckIn(dmsService),
+                  onPressed: (_isBusy || dmsService.isOperationInFlight)
+                      ? null
+                      : () => _handleCheckIn(dmsService),
                 ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _isBusy
+                        onPressed: (_isBusy || dmsService.isOperationInFlight)
                             ? null
-                            : () => dmsService.extendTimer(
-                                  const Duration(minutes: 15),
-                                ),
+                            : () => _handleExtend(dmsService),
                         icon: const Icon(Icons.more_time_rounded, size: 18),
                         label: const Text('+15 phút'),
                       ),
@@ -470,7 +579,9 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _isBusy ? null : () => _handleCancel(appState),
+                        onPressed: (_isBusy || dmsService.isOperationInFlight)
+                            ? null
+                            : () => _handleCancel(appState),
                         icon: const Icon(Icons.cancel_outlined, size: 18),
                         label: const Text('Hủy hẹn giờ'),
                         style: OutlinedButton.styleFrom(
@@ -514,12 +625,14 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                             color: AppColors.accentBlue,
                           ),
                           SizedBox(width: 6),
-                          Text(
-                            'Ghi chú hoàn cảnh (tùy chọn)',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
+                          Expanded(
+                            child: Text(
+                              'Ghi chú hoàn cảnh (tùy chọn)',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
                             ),
                           ),
                         ],
@@ -530,8 +643,7 @@ class _DeadManSwitchScreenState extends State<DeadManSwitchScreen> {
                         maxLines: 2,
                         decoration: const InputDecoration(
                           hintText: 'VD: Đang đi xe ôm về nhà qua đường X...',
-                          helperText:
-                              'Được mã hóa đầu cuối trên thiết bị trước khi gửi',
+                          helperText: 'Được mã hóa đầu cuối trên thiết bị trước khi gửi',
                         ),
                       ),
                     ],

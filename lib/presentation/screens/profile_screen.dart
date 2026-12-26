@@ -1,3 +1,4 @@
+import 'package:sos_safe_family/presentation/screens/guardian_privacy_screen.dart';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
@@ -880,6 +881,13 @@ class ProfileScreen extends StatelessWidget {
                             ),
                           );
                         },
+                ),
+                ListTile(
+                  leading: AppIconBox(icon: Icons.privacy_tip_outlined, iconColor: palette.accent, backgroundColor: palette.accentBg),
+                  title: const Text('Quyền riêng tư & Giám hộ'),
+                  subtitle: Text(state.privacyNotice ?? 'Ngày sinh và chia sẻ vị trí'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GuardianPrivacyScreen())),
                 ),
                 ListTile(
                   leading: AppIconBox(

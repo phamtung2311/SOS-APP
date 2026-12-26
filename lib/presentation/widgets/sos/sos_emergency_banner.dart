@@ -10,6 +10,7 @@ import 'package:sos_safe_family/presentation/widgets/direction_choice_modal.dart
 import 'package:sos_safe_family/presentation/widgets/duress_pin_dialog.dart';
 import 'package:sos_safe_family/presentation/widgets/emergency_panel.dart';
 import 'package:sos_safe_family/presentation/widgets/sos/sos_design_tokens.dart';
+import 'package:sos_safe_family/presentation/widgets/sos/sos_identity_resolver.dart';
 import 'package:sos_safe_family/presentation/widgets/sos/sos_receiver_panel.dart';
 import 'package:sos_safe_family/presentation/widgets/sos_coordinate_share_sheet.dart';
 
@@ -24,6 +25,7 @@ class SosEmergencyBanner extends StatelessWidget {
     this.navigatorKey,
     this.isOnMapScreen,
     this.onStartVoiceCall,
+    this.onOpenDirections,
   });
 
   final AppState appState;
@@ -34,7 +36,14 @@ class SosEmergencyBanner extends StatelessWidget {
     String receiverUid,
     String receiverName,
     String? receiverPhotoUrl,
-  )? onStartVoiceCall;
+  )?
+  onStartVoiceCall;
+  final Future<void> Function(
+    SosEvent event,
+    String? verifiedUid,
+    String resolvedSenderName,
+  )?
+  onOpenDirections;
 
   String _formatTime(DateTime t) => SosEmergencyTokens.formatTimeHHmm(t);
 
@@ -60,30 +69,51 @@ class SosEmergencyBanner extends StatelessWidget {
     }
 
     final verifiedUid = appState.activeSosSenderUid;
-    final verifiedPhoto = appState.findVerifiedPhotoUrlByUid(verifiedUid);
+    final matchedAlert = appState.findMatchingEmergencyAlert(
+      sosId: active.sosId,
+      senderUid: verifiedUid,
+    );
+    final resolvedIdentity = SosIdentityResolver.resolve(
+      sosId: active.sosId,
+      senderUid: verifiedUid,
+      eventSenderName: active.senderName,
+      matchedAlert: matchedAlert,
+      appState: appState,
+    );
+    final classification = SosIdentityResolver.classify(
+      triggerSource: active.triggerSource,
+      familyAlertType: matchedAlert?.type,
+      familyAlertTriggerSource: matchedAlert?.metadata['triggerSource']
+          ?.toString(),
+    );
     final responders = appState.sosResponders
         .map(SosResponderInfo.fromMap)
         .toList(growable: false);
     final activeIncoming = appState.activeIncomingSosEvents;
     final activeCount = activeIncoming.isEmpty ? 1 : activeIncoming.length;
 
+    final capturedEvent = active;
+    final capturedSosId = active.sosId;
+    final capturedUid = resolvedIdentity.verifiedUid;
+    final capturedName = resolvedIdentity.displayName;
+    final capturedPhoto = resolvedIdentity.photoUrl;
+
     final viewData = SosReceiverViewData(
-      sosId: active.sosId,
-      heading: 'SOS KHẨN CẤP',
-      senderName: active.senderName.trim().isEmpty
-          ? 'Thành viên gia đình'
-          : active.senderName.trim(),
-      senderUid: verifiedUid,
-      senderPhotoUrl: verifiedPhoto,
-      statusSubtitle: 'Đang cần trợ giúp',
-      timestamp: active.timestamp,
-      batteryLevel: active.batteryLevel,
-      lat: active.hasValidLocation ? active.lat : null,
-      lng: active.hasValidLocation ? active.lng : null,
-      hasValidLocation: active.hasValidLocation,
-      hasAudio: appState.hasIncomingSosAudio || active.hasAudio,
+      sosId: capturedSosId,
+      heading: classification.heading,
+      senderName: capturedName,
+      senderUid: capturedUid,
+      senderPhotoUrl: capturedPhoto,
+      statusSubtitle: classification.subtitle,
+      timestamp: capturedEvent.timestamp,
+      batteryLevel: capturedEvent.batteryLevel,
+      lat: capturedEvent.hasValidLocation ? capturedEvent.lat : null,
+      lng: capturedEvent.hasValidLocation ? capturedEvent.lng : null,
+      hasValidLocation: capturedEvent.hasValidLocation,
+      hasAudio: appState.hasIncomingSosAudio || capturedEvent.hasAudio,
       audioDurationSec:
-          appState.incomingSosAudioDurationSec ?? active.audioDurationSec,
+          appState.incomingSosAudioDurationSec ??
+          capturedEvent.audioDurationSec,
       isPlayingAudio: appState.isPlayingSosAudio,
       responders: responders,
       currentUserUid: appState.currentUserUid,
@@ -91,6 +121,7 @@ class SosEmergencyBanner extends StatelessWidget {
       canAck: true,
       isOnMapScreen: _resolveIsOnMapScreen(),
       isDetailedSos: true,
+      isSenderIdentityResolved: resolvedIdentity.isResolved,
       activeAlertsCount: activeCount,
       activeAlertIndex: appState.activeIncomingSosIndex,
     );
@@ -98,21 +129,29 @@ class SosEmergencyBanner extends StatelessWidget {
     return SosReceiverPanel(
       data: viewData,
       navigatorKey: navigatorKey,
-      onDirections: active.hasValidLocation
-          ? () => _openSosDirections(context, active, verifiedUid)
+      onDirections: capturedEvent.hasValidLocation
+          ? () => _openSosDirections(
+              context,
+              capturedEvent,
+              capturedUid,
+              capturedName,
+            )
           : null,
       onCall: () => _handleStartCall(
         context,
-        verifiedUid: verifiedUid,
-        senderName: viewData.senderName,
-        senderPhotoUrl: verifiedPhoto,
+        verifiedUid: capturedUid,
+        senderName: capturedName,
+        senderPhotoUrl: capturedPhoto,
       ),
-      onAck: () => appState.ackActiveSos(),
-      onViewOnMap: active.hasValidLocation ? onOpenMap : null,
-      onShareCoordinates: active.hasValidLocation
-          ? () => _openShareCoordinates(context, active)
+      onAck: () => appState.ackActiveSos(sosId: capturedSosId),
+      onViewOnMap: capturedEvent.hasValidLocation ? onOpenMap : null,
+      onShareCoordinates: capturedEvent.hasValidLocation
+          ? () => _openShareCoordinates(
+              context,
+              capturedEvent.copyWith(senderName: capturedName),
+            )
           : null,
-      onToggleAudio: (appState.hasIncomingSosAudio || active.hasAudio)
+      onToggleAudio: (appState.hasIncomingSosAudio || capturedEvent.hasAudio)
           ? () {
               if (appState.isPlayingSosAudio) {
                 appState.stopIncomingSosAudio();
@@ -121,7 +160,7 @@ class SosEmergencyBanner extends StatelessWidget {
               }
             }
           : null,
-      onDismiss: () => appState.dismissIncomingSos(sosId: active.sosId),
+      onDismiss: () => appState.dismissIncomingSos(sosId: capturedSosId),
       onCycleActiveSos: activeCount > 1
           ? () => appState.cycleActiveIncomingSos()
           : null,
@@ -164,7 +203,9 @@ class SosEmergencyBanner extends StatelessWidget {
       if (session == null) {
         messenger?.showSnackBar(
           const SnackBar(
-            content: Text('Không thể khởi tạo cuộc gọi tới người gửi SOS lúc này'),
+            content: Text(
+              'Không thể khởi tạo cuộc gọi tới người gửi SOS lúc này',
+            ),
           ),
         );
         return;
@@ -189,6 +230,7 @@ class SosEmergencyBanner extends StatelessWidget {
     BuildContext context,
     SosEvent active,
     String? verifiedUid,
+    String resolvedSenderName,
   ) async {
     final modalContext = navigatorKey?.currentContext ?? context;
     if (!active.hasValidLocation) {
@@ -202,13 +244,18 @@ class SosEmergencyBanner extends StatelessWidget {
       return;
     }
 
+    if (onOpenDirections != null) {
+      await onOpenDirections!(active, verifiedUid, resolvedSenderName);
+      return;
+    }
+
     final sosLocation = LatLng(active.lat, active.lng);
     final verifiedMember = appState.findVerifiedMemberByUid(verifiedUid);
     final targetMember = verifiedMember != null
         ? verifiedMember.copyWith(location: sosLocation, isSharing: true)
         : FamilyMemberItem(
             id: verifiedUid ?? active.sosId,
-            name: active.senderName,
+            name: resolvedSenderName,
             relation: 'SOS khẩn cấp',
             avatarColor: const Color(0xFFC62828),
             location: sosLocation,
@@ -252,7 +299,7 @@ class SosEmergencyBanner extends StatelessWidget {
           start: myLoc,
           destination: sosLocation,
           targetMemberId: targetMember.id,
-          targetMemberName: active.senderName,
+          targetMemberName: resolvedSenderName,
         );
         appState.setDirectionRoute(route);
       },
@@ -260,7 +307,7 @@ class SosEmergencyBanner extends StatelessWidget {
         DirectionsService().openGoogleMaps(
           destination: sosLocation,
           origin: appState.currentLocation,
-          label: 'SOS: ${active.senderName}',
+          label: 'SOS: $resolvedSenderName',
         );
       },
     );
@@ -393,9 +440,7 @@ class SosEmergencyBanner extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(
-                              'Lỗi cập nhật trạng thái an toàn: $e',
-                            ),
+                            child: Text('Lỗi cập nhật trạng thái an toàn: $e'),
                           ),
                         ],
                       ),

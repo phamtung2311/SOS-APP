@@ -105,6 +105,11 @@ class SosService {
     required EncryptedSosPayload encryptedPayload,
     required SecretKey sharedKey,
     DateTime? receiveTime,
+    String? fallbackSosId,
+    String? fallbackSenderUid,
+    String? fallbackSenderName,
+    String? fallbackTriggerSource,
+    DateTime? fallbackTimestamp,
   }) async {
     final DateTime now = receiveTime ?? DateTime.now();
 
@@ -126,23 +131,88 @@ class SosService {
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Decoded SOS payload is not a JSON object.');
     }
-    final SosEvent event = SosEvent.fromJson(decoded);
+    SosEvent event = SosEvent.fromJson(decoded);
 
-    // (3) Đối chiếu timestamp đã xác thực (nằm trong ciphertext) với thời
-    // điểm nhận — không tin `sentAt` trên wire.
-    if (now.difference(event.timestamp) > _replayGuard.maxAge ||
-        event.timestamp.difference(now) > _replayGuard.maxClockSkew) {
+    // Giải mã vị trí trước để thu thập cả triggerSource trong location ciphertext (nếu có).
+    Map<String, dynamic> location = const <String, dynamic>{};
+    final encLoc = encryptedPayload.encryptedLocation.trim();
+    if (encLoc.isNotEmpty && encLoc != 'E2EE_LOCATION_UNAVAILABLE') {
+      location = await _crypto.decryptLocationPayload(
+        encryptedBase64: encLoc,
+        key: sharedKey,
+      );
+    }
+
+    final decodedSource =
+        (decoded['triggerSource'] ?? decoded['trigger_source'])
+            ?.toString()
+            .trim();
+    final decodedType = decoded['type']?.toString().trim().toLowerCase();
+    final locationSource =
+        (location['triggerSource'] ?? location['trigger_source'])
+            ?.toString()
+            .trim();
+    final cleanFallbackSource = (fallbackTriggerSource ?? '').trim();
+
+    // Ưu tiên nguồn sự kiện có cấu trúc từ server envelope khi là watchdog/duress,
+    // sau đó lấy từ ciphertext sự kiện hoặc vị trí.
+    final String? effectiveTriggerSource =
+        (cleanFallbackSource == 'dead_man_switch' ||
+            cleanFallbackSource == 'duress_pin')
+        ? cleanFallbackSource
+        : (decodedSource != null && decodedSource.isNotEmpty)
+        ? decodedSource
+        : (decodedType == 'dead_man_switch'
+              ? 'dead_man_switch'
+              : (locationSource != null && locationSource.isNotEmpty)
+              ? locationSource
+              : (cleanFallbackSource.isNotEmpty ? cleanFallbackSource : null));
+
+    final isServerWatchdogSource =
+        effectiveTriggerSource == 'dead_man_switch' ||
+        effectiveTriggerSource == 'duress_pin';
+
+    // (3) Đối chiếu timestamp đã xác thực.
+    // Với SOS từ Server Watchdog (Dead Man's Switch / Duress), ciphertext được mã hóa
+    // sẵn từ lúc bật hẹn giờ (có thể 15 phút – 24 giờ trước), nên đối chiếu độ tươi
+    // theo mốc kích hoạt của máy chủ (`fallbackTimestamp`) nếu có.
+    final DateTime freshnessTimestamp =
+        (isServerWatchdogSource && fallbackTimestamp != null)
+        ? fallbackTimestamp
+        : event.timestamp;
+    if (now.difference(freshnessTimestamp) > _replayGuard.maxAge ||
+        freshnessTimestamp.difference(now) > _replayGuard.maxClockSkew) {
       throw const ReplayAttackException(ReplayVerdict.expired);
     }
 
-    // Decrypt location and validate all authenticated payload content before committing.
-    final Map<String, dynamic> location = await _crypto.decryptLocationPayload(
-      encryptedBase64: encryptedPayload.encryptedLocation,
-      key: sharedKey,
-    );
     _replayGuard.commit(encryptedPayload.nonceBase64, now: now);
 
+    final cleanFallbackSosId = (fallbackSosId ?? '').trim();
+    final cleanFallbackUid = (fallbackSenderUid ?? '').trim();
+    final cleanFallbackName = (fallbackSenderName ?? '').trim();
+
+    final effectiveSosId = event.sosId.trim().isNotEmpty
+        ? event.sosId.trim()
+        : cleanFallbackSosId;
+    final effectiveSenderUid = (event.senderUid ?? '').trim().isNotEmpty
+        ? event.senderUid!.trim()
+        : (cleanFallbackUid.isNotEmpty ? cleanFallbackUid : null);
+    final effectiveSenderName = event.senderName.trim().isNotEmpty
+        ? event.senderName.trim()
+        : cleanFallbackName;
+    final effectiveTimestamp =
+        (isServerWatchdogSource && fallbackTimestamp != null)
+        ? fallbackTimestamp
+        : (event.timestamp.millisecondsSinceEpoch > 0
+              ? event.timestamp
+              : (fallbackTimestamp ?? now));
+
     return event.copyWith(
+      sosId: effectiveSosId,
+      senderUid: effectiveSenderUid,
+      senderName: effectiveSenderName,
+      triggerSource: effectiveTriggerSource,
+      timestamp: effectiveTimestamp,
       lat: (location['lat'] as num?)?.toDouble() ?? event.lat,
       lng: (location['lng'] as num?)?.toDouble() ?? event.lng,
     );

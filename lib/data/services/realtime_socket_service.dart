@@ -6,6 +6,7 @@ import 'package:sos_safe_family/core/backend_config.dart';
 
 /// Giao diện đồng bộ realtime qua Socket.IO thay thế Firestore `.snapshots()`.
 abstract interface class RealtimeSocketService {
+  bool? get isConnected;
   Stream<Map<String, dynamic>> events(String name);
   Future<void> connect();
   Future<void> disconnect();
@@ -28,6 +29,16 @@ class SocketIoRealtimeService implements RealtimeSocketService {
   String? _connectedBaseUrl;
   String? _connectedToken;
   bool _isProbing = false;
+  bool _hasEverConnected = false;
+  bool _lastConnectFailed = false;
+
+  @override
+  bool? get isConnected {
+    final sock = _socket;
+    if (sock != null && sock.connected) return true;
+    if (_lastConnectFailed || _hasEverConnected) return false;
+    return null;
+  }
 
   String get _effectiveBaseUrl =>
       _explicitBaseUrl ?? BackendConfig.apiBaseUrl;
@@ -113,6 +124,8 @@ class SocketIoRealtimeService implements RealtimeSocketService {
     _connectedToken = token;
 
     socket.onConnect((_) {
+      _hasEverConnected = true;
+      _lastConnectFailed = false;
       for (final room in _joinedRooms) {
         socket.emit('join', room);
       }
@@ -127,6 +140,13 @@ class SocketIoRealtimeService implements RealtimeSocketService {
       }
     });
 
+    socket.onDisconnect((_) {
+      final connCtrl = _controllers['socket:connected'];
+      if (connCtrl != null && !connCtrl.isClosed) {
+        connCtrl.add(const <String, dynamic>{'connected': false});
+      }
+    });
+
     socket.onAny((String event, dynamic data) {
       if (data is Map) {
         final ctrl = _controllers[event];
@@ -137,6 +157,11 @@ class SocketIoRealtimeService implements RealtimeSocketService {
     });
 
     socket.onConnectError((dynamic err) async {
+      _lastConnectFailed = true;
+      final connCtrl = _controllers['socket:connected'];
+      if (connCtrl != null && !connCtrl.isClosed) {
+        connCtrl.add(const <String, dynamic>{'connected': false});
+      }
       debugPrint(
         '[RealtimeSocketService] Connect error ($_connectedBaseUrl): $err',
       );
@@ -189,5 +214,7 @@ class SocketIoRealtimeService implements RealtimeSocketService {
     _socket?.dispose();
     _socket = null;
     _connectedBaseUrl = null;
+    _hasEverConnected = false;
+    _lastConnectFailed = false;
   }
 }

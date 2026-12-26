@@ -21,6 +21,7 @@ import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
 import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_management_screen.dart';
+import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
 import 'package:sos_safe_family/presentation/screens/grandparent_home_screen.dart';
 import 'package:sos_safe_family/presentation/screens/profile_screen.dart';
 import 'package:sos_safe_family/presentation/screens/safety_map_screen.dart';
@@ -121,11 +122,23 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
           return;
         }
 
-        // 2c. Nhấn thông báo sự kiện gia đình -> mở màn hình Thông báo gia đình.
+        // 2c. Nhấn thông báo sự kiện gia đình -> việc nhà mở FamilyTasksScreen,
+        // các cảnh báo khác mở màn hình Thông báo gia đình.
         if (payload.startsWith('family_alert:')) {
-          navigatorKey.currentState?.push(
-            MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
-          );
+          final alertId = payload.substring('family_alert:'.length).trim();
+          final matched = _state.familyAlerts
+              .where((a) => a.id == alertId)
+              .firstOrNull;
+          if (matched != null &&
+              (matched.isTaskAssigned || matched.isTaskDone)) {
+            navigatorKey.currentState?.push(
+              MaterialPageRoute(builder: (_) => const FamilyTasksScreen()),
+            );
+          } else {
+            navigatorKey.currentState?.push(
+              MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
+            );
+          }
           return;
         }
 
@@ -327,9 +340,7 @@ class _MessengerNotificationOverlayState
       return;
     }
     if (notification.isFamilyAlert) {
-      nav?.push(
-        MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()),
-      );
+      nav?.push(MaterialPageRoute(builder: (_) => const FamilyAlertsScreen()));
       return;
     }
     if (nav != null) {
@@ -1183,10 +1194,7 @@ class _FlatBottomNavBar extends StatelessWidget {
           decoration: BoxDecoration(
             color: palette.navBar,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: palette.border,
-              width: 1.1,
-            ),
+            border: Border.all(color: palette.border, width: 1.1),
             boxShadow: AppColors.dockShadow,
           ),
           child: ClipRRect(
@@ -1465,10 +1473,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                       color: color,
                       height: 1.1,
                     ),
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                    ),
+                    child: Text(widget.label, maxLines: 1),
                   ),
                 ),
               ],
@@ -1479,4 +1484,3 @@ class _BottomNavItemState extends State<_BottomNavItem> {
     );
   }
 }
-

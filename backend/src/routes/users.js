@@ -28,7 +28,19 @@ export function createUsersRouter({
       if (!email) {
         return next(httpError(400, 'BAD_REQUEST', 'email query parameter is required'));
       }
-      const user = await repos.users.getByEmail(email);
+      const rawUser = await repos.users.getByEmail(email);
+      const user = rawUser
+        ? {
+            uid: rawUser.uid,
+            email: rawUser.email,
+            displayName: rawUser.displayName,
+            photoUrl: rawUser.photoUrl ?? null,
+            publicKey: rawUser.publicKey ?? null,
+            fingerprint: rawUser.fingerprint ?? null,
+            publicKeyFingerprint: rawUser.publicKeyFingerprint ?? null,
+            keystoreProtected: Boolean(rawUser.keystoreProtected),
+          }
+        : null;
       res.json({ user });
     } catch (err) {
       next(err);
@@ -38,6 +50,7 @@ export function createUsersRouter({
   router.get('/me', async (req, res, next) => {
     try {
       const dbUser = await repos.users.getByUid(req.uid);
+      const dobProfile = await repos.users.getOwnBirthDateProfile?.(req.uid);
       res.json({
         user: {
           uid: req.uid,
@@ -49,6 +62,10 @@ export function createUsersRouter({
           accountStatus: req.user?.accountStatus ?? dbUser?.accountStatus ?? 'active',
           isGhost: Boolean(dbUser?.isGhost),
           ghostUntil: dbUser?.ghostUntil ?? null,
+          birthDate: dobProfile?.birthDate ?? null,
+          birthDateStatus: dobProfile?.birthDateStatus ?? 'unset',
+          ageGroup: dobProfile?.ageGroup ?? 'unknown',
+          isBirthDateConfirmed: Boolean(dobProfile?.isBirthDateConfirmed),
         },
       });
     } catch (err) {
@@ -59,6 +76,16 @@ export function createUsersRouter({
   router.put('/me', async (req, res, next) => {
     try {
       const body = req.body ?? {};
+      if (body.birthDate !== undefined) {
+        const dobResult = await repos.users.setOwnBirthDate?.(
+          req.uid,
+          req.uid,
+          body.birthDate,
+        );
+        if (dobResult?.error) {
+          return next(httpError(dobResult.status ?? 400, dobResult.code, dobResult.message));
+        }
+      }
       const user = await repos.users.upsertProfile(req.uid, {
         email: body.email ?? req.email ?? undefined,
         displayName: body.displayName,
@@ -67,7 +94,51 @@ export function createUsersRouter({
         fingerprint: body.fingerprint ?? body.publicKeyFingerprint,
         keystoreProtected: body.keystoreProtected,
       });
-      res.json({ user });
+      const dobProfile = await repos.users.getOwnBirthDateProfile?.(req.uid);
+      const {
+        birthDate: _rawDob,
+        birthDateStatus: _rawStatus,
+        birthDateConfirmedByUid: _rawBy,
+        birthDateConfirmedAt: _rawAt,
+        birthDateUpdatedAt: _rawUpd,
+        birthDateChangeCount: _rawCnt,
+        ...safeUser
+      } = user ?? {};
+      res.json({
+        user: {
+          ...safeUser,
+          birthDate: dobProfile?.birthDate ?? null,
+          birthDateStatus: dobProfile?.birthDateStatus ?? 'unset',
+          ageGroup: dobProfile?.ageGroup ?? 'unknown',
+          isBirthDateConfirmed: Boolean(dobProfile?.isBirthDateConfirmed),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Cập nhật ngày sinh có kiểm soát cho CHÍNH chủ tài khoản (không ghi ngày sinh vào log).
+  router.put('/me/birth-date', async (req, res, next) => {
+    try {
+      const result = await repos.users.setOwnBirthDate?.(
+        req.uid,
+        req.uid,
+        req.body?.birthDate,
+      );
+      if (!result) {
+        return next(httpError(501, 'NOT_IMPLEMENTED', 'Birth date policy service unavailable'));
+      }
+      if (result.error) {
+        return next(httpError(result.status ?? 400, result.code, result.message));
+      }
+      const familyId = await repos.families.resolveFamilyId(req.uid);
+      if (familyId) {
+        const members = await repos.families.listForUser(req.uid);
+        const family = members.find(f => f.id === familyId);
+        if (family) realtime?.emitToUsers(family.members.map(m => m.uid), 'family:privacy', { familyId });
+      }
+      res.json({ birthDateProfile: result.profile, unchanged: Boolean(result.unchanged) });
     } catch (err) {
       next(err);
     }
@@ -224,17 +295,32 @@ export function createUsersRouter({
   router.patch('/circle/:memberUid/privacy', async (req, res, next) => {
     try {
       const memberUid = String(req.params.memberUid ?? '').trim();
-      if (!memberUid || memberUid === req.uid || typeof req.body?.canViewLocation !== 'boolean') {
-        return next(httpError(400, 'BAD_REQUEST', 'Valid memberUid and boolean canViewLocation are required'));
+      const hasCanView = typeof req.body?.canViewLocation === 'boolean';
+      const hasEmergencyOnly = typeof req.body?.emergencyOnlySharing === 'boolean';
+      if (!memberUid || memberUid === req.uid || (!hasCanView && !hasEmergencyOnly)) {
+        return next(
+          httpError(
+            400,
+            'BAD_REQUEST',
+            'Valid memberUid and boolean canViewLocation or emergencyOnlySharing are required',
+          ),
+        );
       }
       const result = await repos.users.updateMemberPrivacy(req.uid, memberUid, {
-        canViewLocation: req.body.canViewLocation,
+        canViewLocation: hasCanView ? req.body.canViewLocation : undefined,
+        emergencyOnlySharing: hasEmergencyOnly ? req.body.emergencyOnlySharing : undefined,
       });
       if (result.notFound) {
         return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
       }
       if (result.forbidden) {
-        return next(httpError(403, 'GUARDIAN_LOCKED', 'Không thể tắt chia sẻ vị trí với Phụ huynh đang giám hộ'));
+        return next(
+          httpError(
+            result.status ?? 403,
+            result.reason ?? 'GUARDIAN_LOCKED',
+            result.message ?? 'Không thể tắt chia sẻ vị trí với Phụ huynh đang giám hộ',
+          ),
+        );
       }
       realtime?.emitToUsers([req.uid, memberUid], 'circle:privacy_updated', result.settings);
       res.json({ settings: result.settings });
@@ -249,16 +335,18 @@ export function createUsersRouter({
       }
       const result = await repos.users.requestGuardian(req.uid, targetUid);
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
-      if (result.forbidden && result.reason === 'GUARDIAN_CONFLICT') {
+      if (result.forbidden) {
         return next(
           httpError(
-            409,
-            'GUARDIAN_CONFLICT',
-            'Không thể gửi yêu cầu giám hộ ngược lại cho thành viên đang giám hộ bạn.',
+            result.status ?? (result.reason === 'GUARDIAN_CONFLICT' ? 409 : 403),
+            result.reason ?? 'FORBIDDEN',
+            result.message ??
+              'Không thể thiết lập yêu cầu giám hộ đối với thành viên này.',
           ),
         );
       }
       realtime?.emitToUsers([req.uid, targetUid], 'circle:guardian_request', result);
+      realtime?.emitToUsers([req.uid, targetUid], 'family:privacy', {});
       res.json({ guardian: result });
     } catch (err) { next(err); }
   });
@@ -273,10 +361,15 @@ export function createUsersRouter({
       if (!result) return next(httpError(404, 'NOT_FOUND', 'Family member not found'));
       if (result.forbidden) {
         return next(
-          httpError(403, 'GUARDIAN_LOCKED', 'Không thể tự gỡ quyền giám hộ đang được khóa bởi Phụ huynh'),
+          httpError(
+            result.status ?? 403,
+            result.reason ?? 'GUARDIAN_LOCKED',
+            result.message ?? 'Không thể thay đổi trạng thái giám hộ hiện tại',
+          ),
         );
       }
       realtime?.emitToUsers([req.uid, guardianUid], 'circle:member_updated', result);
+      realtime?.emitToUsers([req.uid, guardianUid], 'family:privacy', {});
       res.json({ guardian: result });
     } catch (err) { next(err); }
   });
@@ -308,6 +401,7 @@ export function createUsersRouter({
         );
       }
       realtime?.emitToUsers([req.uid, targetUid], 'circle:member_updated', result);
+      realtime?.emitToUsers([req.uid, targetUid], 'family:privacy', {});
       for (const zoneId of result.deletedZoneIds ?? []) {
         realtime?.emitToUsers([req.uid, targetUid], 'safe_zone:deleted', {
           zoneId,
@@ -364,6 +458,21 @@ export function createUsersRouter({
     } catch (err) {
       next(err);
     }
+  });
+
+  router.put('/:uid/birth-date', (req, res, next) => {
+    if (req.params.uid !== req.uid) {
+      return next(
+        httpError(
+          403,
+          'BIRTH_DATE_OWNER_ONLY',
+          'Không được phép chỉnh sửa ngày sinh của thành viên khác.',
+        ),
+      );
+    }
+    return next(
+      httpError(400, 'BAD_REQUEST', 'Use PUT /api/users/me/birth-date to update own birth date'),
+    );
   });
 
   router.put('/:uid', (req, res, next) => {

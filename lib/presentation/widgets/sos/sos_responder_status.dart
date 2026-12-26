@@ -24,7 +24,9 @@ class SosResponderStatus extends StatelessWidget {
 
   static const Key ackButtonKey = Key('sos_ack_button');
   static const Key respondingStatusKey = Key('sos_responding_status');
-  static const Key otherRespondersStatusKey = Key('sos_other_responders_status');
+  static const Key otherRespondersStatusKey = Key(
+    'sos_other_responders_status',
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -37,9 +39,7 @@ class SosResponderStatus extends StatelessWidget {
       duration: duration,
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
-      child: iAmResponding
-          ? _buildConfirmedStatus()
-          : _buildPendingSection(),
+      child: iAmResponding ? _buildConfirmedStatus() : _buildPendingSection(),
     );
   }
 

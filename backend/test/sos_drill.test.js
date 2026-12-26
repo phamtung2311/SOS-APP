@@ -87,6 +87,7 @@ test('Monthly SOS Drill isolates from sos_events/evidenceLedger, broadcasts [DI�
     fcmService: fakeFcm,
     tokenVerifier: makeFakeVerifier(),
     enableRateLimit: false,
+    enableSosDrill: true,
   });
 
   // 1. Before any drill, cadence.isDue is true
@@ -270,4 +271,55 @@ test('postgresRepositories.families SOS drill methods execute parameterized SQL 
   assert.equal(acked.receipt.userUid, 'child_uid');
   assert.ok(queries.some((q) => q.sql.includes('INSERT INTO sos_drills')));
   assert.ok(queries.some((q) => q.sql.includes('INSERT INTO sos_drill_receipts')));
+});
+
+test('TEST 10 (Default config disabled): blocks all SOS Drill endpoints and emits zero drill socket/FCM events', async () => {
+  const repos = createMemoryRepositories();
+  const family = await setupThreeMemberFamily(repos);
+
+  const realtimeEmits = [];
+  const fcmCalls = [];
+  const fakeRealtime = {
+    emitToUsers(uids, event, payload) {
+      realtimeEmits.push({ uids, event, payload });
+    },
+    emitToSoc() {},
+  };
+  const fakeFcm = {
+    async sendFamilyAlertNotification(args) {
+      fcmCalls.push(args);
+    },
+  };
+
+  // Default createApp() has enableSosDrill = false
+  const app = createApp({
+    repos,
+    realtime: fakeRealtime,
+    fcmService: fakeFcm,
+    tokenVerifier: makeFakeVerifier(),
+    enableRateLimit: false,
+  });
+
+  const listRes = await request(app)
+    .get(`/api/families/${family.id}/drills`)
+    .set('Authorization', 'Bearer parent-token');
+  assert.equal(listRes.status, 404);
+  assert.equal(listRes.body.error, 'FEATURE_DISABLED');
+
+  const createRes = await request(app)
+    .post(`/api/families/${family.id}/drills`)
+    .set('Authorization', 'Bearer parent-token')
+    .send({ title: 'Diễn tập khi đã tắt' });
+  assert.equal(createRes.status, 404);
+  assert.equal(createRes.body.error, 'FEATURE_DISABLED');
+
+  const ackRes = await request(app)
+    .post(`/api/families/${family.id}/drills/drill_1/ack`)
+    .set('Authorization', 'Bearer child1-token')
+    .send({ ackType: 'delivered' });
+  assert.equal(ackRes.status, 404);
+  assert.equal(ackRes.body.error, 'FEATURE_DISABLED');
+
+  assert.equal(realtimeEmits.length, 0);
+  assert.equal(fcmCalls.length, 0);
 });

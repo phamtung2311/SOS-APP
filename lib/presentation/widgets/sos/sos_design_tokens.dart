@@ -31,16 +31,8 @@ class SosEmergencyTokens {
   );
 
   static const List<BoxShadow> panelShadow = [
-    BoxShadow(
-      color: Color(0x3D4A0716),
-      blurRadius: 16,
-      offset: Offset(0, 6),
-    ),
-    BoxShadow(
-      color: Color(0x1F212142),
-      blurRadius: 4,
-      offset: Offset(0, 2),
-    ),
+    BoxShadow(color: Color(0x3D4A0716), blurRadius: 16, offset: Offset(0, 6)),
+    BoxShadow(color: Color(0x1F212142), blurRadius: 4, offset: Offset(0, 2)),
   ];
 
   static String formatTimeHHmm(DateTime? time) {
@@ -111,6 +103,7 @@ class SosReceiverViewData {
     this.canAck = false,
     this.isOnMapScreen = false,
     this.isDetailedSos = true,
+    this.isSenderIdentityResolved = true,
     this.activeAlertsCount = 1,
     this.activeAlertIndex = 0,
   });
@@ -137,6 +130,7 @@ class SosReceiverViewData {
   final bool canAck;
   final bool isOnMapScreen;
   final bool isDetailedSos;
+  final bool isSenderIdentityResolved;
   final int activeAlertsCount;
   final int activeAlertIndex;
 

@@ -4,7 +4,6 @@ import 'package:sos_safe_family/core/theme/app_colors.dart';
 import 'package:sos_safe_family/core/theme/app_ui_kit.dart';
 import 'package:sos_safe_family/data/services/protection_health_service.dart';
 import 'package:sos_safe_family/presentation/screens/dead_man_switch_screen.dart';
-import 'package:sos_safe_family/presentation/screens/disaster_mode_screen.dart';
 import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_tasks_screen.dart';
 import 'package:sos_safe_family/presentation/screens/location_access_log_screen.dart';
@@ -12,15 +11,13 @@ import 'package:sos_safe_family/presentation/screens/medical_card_screen.dart';
 import 'package:sos_safe_family/presentation/screens/offline_sms_settings_screen.dart';
 import 'package:sos_safe_family/presentation/screens/protection_health_screen.dart';
 import 'package:sos_safe_family/presentation/screens/quick_trigger_settings_screen.dart';
-import 'package:sos_safe_family/presentation/screens/sos_drill_screen.dart';
-import 'package:sos_safe_family/presentation/screens/trust_circle_screen.dart';
 
 /// Mở bảng **Công cụ an toàn** khi người dùng chạm nút SOS hoặc nút mở bảng công cụ.
 ///
-/// Gom toàn bộ hành động khẩn cấp (SOS, Thẻ y tế, Chế độ thiên tai) và toàn bộ
-/// công cụ bản đồ + bảo vệ chủ động (Vùng an toàn, Hẹn giờ Check-in an toàn,
-/// Việc nhà, Ai đã xem vị trí, Xem toàn bộ gia đình, Sức khỏe bảo vệ, SOS ngoài app,
-/// SMS mất mạng, Phát hiện ngã, Vòng tin cậy, Diễn tập SOS).
+/// Gom toàn bộ hành động khẩn cấp (SOS, Thẻ y tế) và toàn bộ công cụ bản đồ +
+/// bảo vệ chủ động (Vùng an toàn, Hẹn giờ Check-in an toàn, Việc nhà,
+/// Ai đã xem vị trí, Xem toàn bộ gia đình, Sức khỏe bảo vệ, SOS ngoài app,
+/// SMS mất mạng, Phát hiện ngã).
 Future<void> showSafetyHubSheet({
   required BuildContext context,
   required AppState appState,
@@ -202,16 +199,13 @@ class SafetyToolsCatalog extends StatelessWidget {
 
   void _openScreen(Widget screen) {
     closeBeforeNavigate?.call();
-    Navigator.of(
-      navigatorContext,
-    ).push(MaterialPageRoute<void>(builder: (_) => screen));
+    Navigator.of(navigatorContext)
+        .push(MaterialPageRoute<void>(builder: (_) => screen));
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final family = appState.myFamily;
-    final disasterActive = appState.activeDisasterSession?.isActive == true;
     final dmsArmed = appState.deadManSwitchService.isArmed;
     final healthStatus =
         appState.protectionHealthSnapshot?.status ??
@@ -237,21 +231,6 @@ class SafetyToolsCatalog extends StatelessWidget {
         label: 'Ai đã xem vị trí',
         subtitle: 'Nhật ký xem vị trí',
         onTap: () => _openScreen(const LocationAccessLogScreen()),
-      ),
-      _SafetyToolSpec(
-        key: const Key('disaster_mode_button'),
-        icon: Icons.thunderstorm_rounded,
-        iconColor: disasterActive ? AppColors.danger : palette.goldText,
-        iconBg: disasterActive ? palette.dangerBg : palette.goldBg,
-        label: 'Chế độ thiên tai',
-        subtitle: disasterActive ? 'Đang bật' : 'Tôi ổn / Điểm hẹn',
-        highlightBorder: disasterActive ? AppColors.danger : null,
-        onTap: () => _openScreen(
-          DisasterModeScreen(
-            familyId: family?.id,
-            isParent: family?.iAmParent ?? true,
-          ),
-        ),
       ),
       if (onOpenSafeZones != null)
         _SafetyToolSpec(
@@ -321,8 +300,7 @@ class SafetyToolsCatalog extends StatelessWidget {
         LayoutBuilder(
           builder: (context, constraints) {
             final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-            final singleColumn =
-                constraints.maxWidth < 310 || textScale >= 1.5;
+            final singleColumn = constraints.maxWidth < 310 || textScale >= 1.5;
             if (singleColumn) {
               return Column(
                 children: [
@@ -442,26 +420,6 @@ class SafetyToolsCatalog extends StatelessWidget {
               title: 'Hẹn giờ Check-in an toàn',
               subtitle: 'Hẹn giờ trên server, quá hạn tự phát SOS',
               onTap: () => _openScreen(DeadManSwitchScreen(appState: appState)),
-            ),
-            _buildToolListTile(
-              context: context,
-              tileKey: const Key('safety_hub_trust_circle_tile'),
-              icon: Icons.volunteer_activism_rounded,
-              iconColor: palette.safe,
-              iconBg: palette.safeBg,
-              title: 'Vòng tin cậy',
-              subtitle: 'Hàng xóm/họ hàng chỉ xem vị trí khi có SOS',
-              onTap: () => _openScreen(const TrustCircleScreen()),
-            ),
-            _buildToolListTile(
-              context: context,
-              tileKey: const Key('safety_hub_sos_drill_tile'),
-              icon: Icons.campaign_rounded,
-              iconColor: palette.isDark ? palette.gold : AppColors.nightBlue,
-              iconBg: palette.isDark ? palette.goldBg : palette.accentBg,
-              title: 'Diễn tập SOS hằng tháng',
-              subtitle: 'Báo động thử để kiểm tra máy cả nhà',
-              onTap: () => _openScreen(const SosDrillScreen()),
             ),
             _buildToolListTile(
               context: context,

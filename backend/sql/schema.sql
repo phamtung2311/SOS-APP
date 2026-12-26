@@ -65,9 +65,32 @@ CREATE TABLE IF NOT EXISTS users (
     CHECK (role IN ('user', 'admin', 'responder')),
   account_status TEXT NOT NULL DEFAULT 'active'
     CHECK (account_status IN ('active', 'locked')),
+  birth_date DATE NULL,
+  birth_date_status VARCHAR(24) NOT NULL DEFAULT 'unset'
+    CHECK (birth_date_status IN ('unset', 'self_declared', 'guardian_confirmed')),
+  birth_date_confirmed_by_uid VARCHAR(128) NULL REFERENCES users(uid) ON DELETE SET NULL,
+  birth_date_confirmed_at TIMESTAMPTZ NULL,
+  birth_date_updated_at TIMESTAMPTZ NULL,
+  birth_date_change_count INTEGER NOT NULL DEFAULT 0
+    CHECK (birth_date_change_count >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT users_birth_date_consistency_check CHECK (
+    (birth_date IS NULL AND birth_date_status = 'unset')
+    OR (
+      birth_date IS NOT NULL
+      AND birth_date >= DATE '1900-01-01'
+      AND birth_date_status IN ('self_declared', 'guardian_confirmed')
+    )
+  )
 );
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS birth_date DATE NULL,
+  ADD COLUMN IF NOT EXISTS birth_date_status VARCHAR(24) NOT NULL DEFAULT 'unset',
+  ADD COLUMN IF NOT EXISTS birth_date_confirmed_by_uid VARCHAR(128) NULL REFERENCES users(uid) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS birth_date_confirmed_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS birth_date_updated_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS birth_date_change_count INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_users_role_status ON users (role, account_status);
 
@@ -126,8 +149,10 @@ CREATE TABLE IF NOT EXISTS family_members (
     CHECK (guardian_status IN ('none', 'pending', 'accepted', 'revoked')),
   guardian_requested_by VARCHAR(128) NULL REFERENCES users(uid) ON DELETE SET NULL,
   guardian_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  location_break JSONB NOT NULL DEFAULT '{}'::jsonb,
   -- Quyền riêng tư & nhận cảnh báo
   can_view_location BOOLEAN NOT NULL DEFAULT TRUE,
+  emergency_only_sharing BOOLEAN NOT NULL DEFAULT FALSE,
   alert_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   status VARCHAR(24) NOT NULL DEFAULT 'active'
     CHECK (status IN ('active', 'muted', 'removed')),
@@ -140,9 +165,12 @@ CREATE TABLE IF NOT EXISTS family_members (
   CHECK (guardian_uid IS NULL OR guardian_uid <> user_uid),
   -- Nếu đã khóa giám hộ thì bắt buộc phải bật chia sẻ vị trí
   CHECK (NOT guardian_locked OR can_view_location = TRUE),
+  CHECK (NOT guardian_locked OR emergency_only_sharing = FALSE),
   -- Đang khóa giám hộ thì tuyệt đối không được ẩn vị trí
   CHECK (ghost_until IS NULL OR guardian_locked = FALSE)
 );
+ALTER TABLE family_members
+  ADD COLUMN IF NOT EXISTS emergency_only_sharing BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_family_members_user_status ON family_members (user_uid, status);
 CREATE INDEX IF NOT EXISTS idx_family_members_family_role ON family_members (family_id, family_role) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_family_members_guardian ON family_members (family_id, guardian_uid) WHERE guardian_uid IS NOT NULL;
@@ -277,9 +305,9 @@ CREATE TABLE IF NOT EXISTS family_tasks (
   FOREIGN KEY (family_id, assignee_uid)
     REFERENCES family_members(family_id, user_uid)
     ON DELETE CASCADE,
-  -- Việc 1 lần cần due_at; việc lặp cần schedule_time
+  -- Việc 1 lần cho phép không có due_at (việc nhà đơn giản); việc lặp cần schedule_time
   CHECK (
-    (recurrence_type = 'once' AND due_at IS NOT NULL)
+    (recurrence_type = 'once')
     OR (recurrence_type <> 'once' AND schedule_time IS NOT NULL)
   )
 );
@@ -299,7 +327,7 @@ CREATE TABLE IF NOT EXISTS task_occurrences (
   family_id VARCHAR(128) NOT NULL REFERENCES families(family_id) ON DELETE CASCADE,
   assignee_uid VARCHAR(128) NOT NULL,
   scheduled_date DATE NOT NULL,
-  due_at TIMESTAMPTZ NOT NULL,
+  due_at TIMESTAMPTZ NULL,
   status VARCHAR(24) NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending', 'in_progress', 'completed', 'verified', 'overdue', 'missed', 'skipped')),
   completed_at TIMESTAMPTZ NULL,
@@ -1058,6 +1086,40 @@ CREATE TRIGGER trg_sos_drill_receipts_updated_at
 -- PHẦN 8: TRIGGER NGHIỆP VỤ & BẢO MẬT CHUYÊN SÂU (DEFENSE-IN-DEPTH)
 -- =============================================================================
 
+-- Trigger 0: Kiểm tra tính hợp lệ của ngày sinh theo múi giờ Asia/Ho_Chi_Minh
+CREATE OR REPLACE FUNCTION fn_validate_user_birth_date()
+RETURNS TRIGGER AS $$
+DECLARE
+  v_today_vn DATE := (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date;
+BEGIN
+  IF NEW.birth_date IS NULL THEN
+    NEW.birth_date_status := 'unset';
+    NEW.birth_date_confirmed_by_uid := NULL;
+    NEW.birth_date_confirmed_at := NULL;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.birth_date < DATE '1900-01-01' THEN
+    RAISE EXCEPTION 'INVALID_BIRTH_DATE: birth_date must not be earlier than 1900-01-01';
+  END IF;
+
+  IF NEW.birth_date > v_today_vn THEN
+    RAISE EXCEPTION 'FUTURE_BIRTH_DATE: birth_date cannot be in the future (Asia/Ho_Chi_Minh)';
+  END IF;
+
+  IF NEW.birth_date_status = 'unset' THEN
+    NEW.birth_date_status := 'self_declared';
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_users_validate_birth_date ON users;
+CREATE TRIGGER trg_users_validate_birth_date
+  BEFORE INSERT OR UPDATE OF birth_date, birth_date_status ON users
+  FOR EACH ROW EXECUTE FUNCTION fn_validate_user_birth_date();
+
 -- Trigger 1: Tự động tạo Chủ hộ (`head`) và 1 Nhóm chat gia đình duy nhất khi tạo `families`
 CREATE OR REPLACE FUNCTION fn_bootstrap_family_defaults()
 RETURNS TRIGGER AS $$
@@ -1072,7 +1134,7 @@ BEGIN
 
   INSERT INTO family_chats (chat_id, family_id, chat_name)
   VALUES ('chat_' || NEW.family_id, NEW.family_id, NEW.family_name)
-  ON CONFLICT (family_id) DO NOTHING;
+  ON CONFLICT (family_id) WHERE chat_type = 'group' DO NOTHING;
 
   RETURN NEW;
 END;

@@ -27,14 +27,19 @@ abstract final class ProtectionIssueCode {
   static const String batteryOptimizationActive = 'battery_optimization_active';
   static const String backgroundServiceStopped = 'background_service_stopped';
 
-  static String label(String code) => switch (code) {
-        gpsDisabled => 'Đã tắt GPS / Định vị',
-        locationPermissionDenied => 'Thiếu quyền truy cập vị trí',
-        backgroundLocationMissing => 'Chưa cấp quyền vị trí "Luôn cho phép"',
-        notificationsDisabled => 'Đã tắt thông báo khẩn cấp',
-        batteryOptimizationActive => 'Pin đang tối ưu hóa / có thể kill nền',
-        backgroundServiceStopped => 'Dịch vụ bảo vệ nền đang dừng',
-        _ => code,
+  static String label(String code) => switch (code.trim()) {
+        gpsDisabled => 'Thiết bị đang tắt dịch vụ định vị vị trí.',
+        locationPermissionDenied =>
+          'Ứng dụng chưa được cấp quyền truy cập vị trí.',
+        backgroundLocationMissing =>
+          'Chưa cho phép ứng dụng truy cập vị trí khi chạy nền.',
+        notificationsDisabled =>
+          'Thông báo khẩn cấp đang bị tắt trên thiết bị.',
+        batteryOptimizationActive =>
+          'Chế độ tiết kiệm pin có thể làm gián đoạn cập nhật vị trí.',
+        backgroundServiceStopped =>
+          'Chức năng cập nhật vị trí chạy nền đang tạm dừng.',
+        _ => 'Cần kiểm tra cài đặt quyền và pin trên thiết bị.',
       };
 }
 

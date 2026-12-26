@@ -56,6 +56,6 @@ server.on('request', app);
 const scheme = useTls ? 'https' : 'http';
 server.listen(env.port, '0.0.0.0', () => {
   console.log(
-    `[SOS Backend] Listening on ${scheme}://0.0.0.0:${env.port} (TLS: ${useTls ? 'enabled' : 'dev-http'}, DemoAuth: ${env.allowDemoAuth ? 'enabled-dev' : 'disabled'}, PostgreSQL: ${env.postgres.host}:${env.postgres.port}/${env.postgres.database})`,
+    `[SOS Backend] Listening on ${scheme}://0.0.0.0:${env.port} (TLS: ${useTls ? 'enabled' : 'dev-http'}, DemoAuth: ${env.allowDemoAuth ? 'enabled-dev' : 'disabled'}, TrustCircle: ${env.features.trustCircle ? 'enabled' : 'disabled'}, SosDrill: ${env.features.sosDrill ? 'enabled' : 'disabled'}, PostgreSQL: ${env.postgres.host}:${env.postgres.port}/${env.postgres.database})`,
   );
 });
