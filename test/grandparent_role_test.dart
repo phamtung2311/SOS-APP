@@ -119,8 +119,22 @@ class _NoopMedicalCardLockTransport implements MedicalCardLockTransport {
   Future<bool> isLockScreenCardActive() async => false;
 
   @override
-  Future<bool> syncLockScreenCard(Map<String, dynamic> cardSummary) async =>
-      true;
+  Future<MedicalCardLockSyncResult> syncLockScreenCard(
+    Map<String, dynamic> cardSummary,
+  ) async => const MedicalCardLockSyncResult(
+    status: MedicalCardLockSyncStatus.posted,
+    cacheSaved: true,
+    notificationPosted: true,
+  );
+
+  @override
+  Future<bool> openNotificationSettings() async => true;
+
+  @override
+  Future<bool> requestNotificationPermission() async => true;
+
+  @override
+  void cancelPendingConfirmation() {}
 }
 
 class _FakeEmergencyDialer implements EmergencyDialer {
@@ -225,45 +239,48 @@ void main() {
   });
 
   group('R4.4: FamilyRole.elder model preservation', () {
-    test('normalizes elder distinctly from parent and marks isMonitoredRole', () {
-      expect(FamilyRole.normalize('elder'), FamilyRole.elder);
-      expect(FamilyRole.normalize('Ông/Bà'), FamilyRole.elder);
-      expect(FamilyRole.label('elder'), 'Ông/Bà');
+    test(
+      'normalizes elder distinctly from parent and marks isMonitoredRole',
+      () {
+        expect(FamilyRole.normalize('elder'), FamilyRole.elder);
+        expect(FamilyRole.normalize('Ông/Bà'), FamilyRole.elder);
+        expect(FamilyRole.label('elder'), 'Ông/Bà');
 
-      final member = FamilyMember.fromJson({
-        'uid': 'elder_1',
-        'displayName': 'Ông Nội',
-        'role': 'elder',
-        'relation': 'Ông',
-      });
-      expect(member.isElder, isTrue);
-      expect(member.isParent, isFalse);
-      expect(member.isChild, isFalse);
-      expect(member.isMonitoredRole, isTrue);
-      expect(member.roleLabel, 'Ông/Bà');
+        final member = FamilyMember.fromJson({
+          'uid': 'elder_1',
+          'displayName': 'Ông Nội',
+          'role': 'elder',
+          'relation': 'Ông',
+        });
+        expect(member.isElder, isTrue);
+        expect(member.isParent, isFalse);
+        expect(member.isChild, isFalse);
+        expect(member.isMonitoredRole, isTrue);
+        expect(member.roleLabel, 'Ông/Bà');
 
-      final family = Family.fromJson({
-        'id': 'fam_1',
-        'name': 'Nhà Họ Phạm',
-        'myRole': 'elder',
-        'members': [
-          {'uid': 'parent_1', 'displayName': 'Bố', 'role': 'parent'},
-          {'uid': 'elder_1', 'displayName': 'Ông Nội', 'role': 'elder'},
-        ],
-      });
-      expect(family.iAmElder, isTrue);
-      expect(family.iAmParent, isFalse);
-      expect(family.iAmMonitoredRole, isTrue);
-      expect(family.elders.map((e) => e.uid), ['elder_1']);
-      expect(
-        FamilyAlert.fromJson({
-          'id': 'a1',
-          'familyId': 'fam_1',
-          'type': 'elder_morning_checkin',
-        }).typeLabel,
-        'Ông/Bà đã check-in buổi sáng',
-      );
-    });
+        final family = Family.fromJson({
+          'id': 'fam_1',
+          'name': 'Nhà Họ Phạm',
+          'myRole': 'elder',
+          'members': [
+            {'uid': 'parent_1', 'displayName': 'Bố', 'role': 'parent'},
+            {'uid': 'elder_1', 'displayName': 'Ông Nội', 'role': 'elder'},
+          ],
+        });
+        expect(family.iAmElder, isTrue);
+        expect(family.iAmParent, isFalse);
+        expect(family.iAmMonitoredRole, isTrue);
+        expect(family.elders.map((e) => e.uid), ['elder_1']);
+        expect(
+          FamilyAlert.fromJson({
+            'id': 'a1',
+            'familyId': 'fam_1',
+            'type': 'elder_morning_checkin',
+          }).typeLabel,
+          'Ông/Bà đã check-in buổi sáng',
+        );
+      },
+    );
   });
 
   group('R4.4: Elder check-in idempotency, medication reminders & GrandparentHomeScreen', () {
@@ -357,140 +374,142 @@ void main() {
       expect(elderState.todayMedicationTasks.first.isDone, isTrue);
     });
 
-    testWidgets('GrandparentHomeScreen enforces >=68dp targets, 1-tap check-in, medicine done, dial & SOS', (tester) async {
-      final store = FakeBackendStore();
-      final parentApi = store.clientFor(
-        uid: 'parent_uid_w1',
-        email: 'parentw1@example.com',
-      );
-      final elderApi = store.clientFor(
-        uid: 'elder_uid_w1',
-        email: 'elderw1@example.com',
-      );
-      final dialer = _FakeEmergencyDialer();
-      final parentDialer = _FakeEmergencyDialer();
-
-      final parentState = await _buildTestAppState(
-        api: parentApi,
-        dialer: parentDialer,
-        uid: 'parent_uid_w1',
-        email: 'parentw1@example.com',
-        displayName: 'Phụ huynh Hoa',
-      );
-      final elderState = await _buildTestAppState(
-        api: elderApi,
-        dialer: dialer,
-        uid: 'elder_uid_w1',
-        email: 'elderw1@example.com',
-        displayName: 'Bà Ngoại Lan',
-      );
-      var disposed = false;
-      addTearDown(() {
-        if (!disposed) {
-          parentState.dispose();
-          elderState.dispose();
-        }
-      });
-
-      final famResp = await parentApi.post('/api/families', {
-        'name': 'Gia đình Hạnh Phúc',
-      });
-      final familyId = (famResp['family'] as Map)['id'].toString();
-      await parentApi.post('/api/families/$familyId/members', {
-        'uid': 'elder_uid_w1',
-        'role': 'elder',
-        'relation': 'Bà ngoại',
-      });
-      await parentApi.post('/api/families/$familyId/medication-reminders', {
-        'targetUid': 'elder_uid_w1',
-        'medicationName': 'Vitamin D3',
-        'dosage': '1 viên',
-        'timeOfDay': '07:30',
-      });
-
-      await elderState.refreshFamilyData();
-      final medTaskId = elderState.todayMedicationTasks.first.id;
-
-      await tester.pumpWidget(
-        AppScope(
-          state: elderState,
-          child: const MaterialApp(
-            home: GrandparentHomeScreen(dryRunDial: true),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Verify >= 68dp touch targets & large readable typography
-      final checkinBtn = find.byKey(const Key('elder_morning_checkin_btn'));
-      final medBtn = find.byKey(Key('elder_med_done_$medTaskId'));
-      final callBtn = find.byKey(const Key('elder_call_family_btn'));
-      final sosBtn = find.byKey(const Key('elder_sos_btn'));
-
-      expect(checkinBtn, findsOneWidget);
-      expect(medBtn, findsOneWidget);
-      expect(callBtn, findsOneWidget);
-      expect(sosBtn, findsOneWidget);
-
-      expect(tester.getSize(checkinBtn).height, greaterThanOrEqualTo(68));
-      expect(tester.getSize(medBtn).height, greaterThanOrEqualTo(68));
-      expect(tester.getSize(callBtn).height, greaterThanOrEqualTo(68));
-      expect(tester.getSize(sosBtn).height, greaterThanOrEqualTo(68));
-
-      final titleText = tester.widget<Text>(
-        find.text('CHÀO BUỔI SÁNG — TÔI ỔN'),
-      );
-      expect(titleText.style?.fontSize ?? 0, greaterThanOrEqualTo(22));
-
-      // 1-tap morning check-in
-      await tester.tap(checkinBtn);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Đã check-in hôm nay'), findsOneWidget);
-
-      // 1-tap medicine completion
-      await tester.ensureVisible(medBtn);
-      await tester.tap(medBtn);
-      await tester.pumpAndSettle();
-      expect(find.text('Đã uống xong'), findsOneWidget);
-      // Dismiss active SnackBar so bottom SOS button isn't obscured
-      ScaffoldMessenger.of(
-        tester.element(find.byType(GrandparentHomeScreen)),
-      ).clearSnackBars();
-      await tester.pumpAndSettle();
-
-      // Call family -> dial 115 via FakeEmergencyDialer (zero real call)
-      await tester.ensureVisible(callBtn);
-      await tester.tap(callBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('elder_dial_115_btn')));
-      await tester.pumpAndSettle();
-      expect(dialer.dialedNumbers, contains('115'));
-
-      // Giant SOS button triggers manual SOS
-      await tester.ensureVisible(sosBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(sosBtn);
-      await tester.pump();
-      for (var i = 0; i < 20 && store.sosEvents.isEmpty; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    testWidgets(
+      'GrandparentHomeScreen enforces >=68dp targets, 1-tap check-in, medicine done, dial & SOS',
+      (tester) async {
+        final store = FakeBackendStore();
+        final parentApi = store.clientFor(
+          uid: 'parent_uid_w1',
+          email: 'parentw1@example.com',
         );
-      }
-      await tester.pumpAndSettle();
-      expect(elderState.isSosActive, isTrue);
-      expect(
-        store.sosEvents.isNotEmpty,
-        isTrue,
-        reason: 'sosError=${elderState.sosError}',
-      );
+        final elderApi = store.clientFor(
+          uid: 'elder_uid_w1',
+          email: 'elderw1@example.com',
+        );
+        final dialer = _FakeEmergencyDialer();
+        final parentDialer = _FakeEmergencyDialer();
 
-      // Unmount widget tree and cancel periodic location timers before _verifyInvariants
-      await tester.pumpWidget(const SizedBox.shrink());
-      disposed = true;
-      parentState.dispose();
-      elderState.dispose();
-      await tester.pump();
-    });
+        final parentState = await _buildTestAppState(
+          api: parentApi,
+          dialer: parentDialer,
+          uid: 'parent_uid_w1',
+          email: 'parentw1@example.com',
+          displayName: 'Phụ huynh Hoa',
+        );
+        final elderState = await _buildTestAppState(
+          api: elderApi,
+          dialer: dialer,
+          uid: 'elder_uid_w1',
+          email: 'elderw1@example.com',
+          displayName: 'Bà Ngoại Lan',
+        );
+        var disposed = false;
+        addTearDown(() {
+          if (!disposed) {
+            parentState.dispose();
+            elderState.dispose();
+          }
+        });
+
+        final famResp = await parentApi.post('/api/families', {
+          'name': 'Gia đình Hạnh Phúc',
+        });
+        final familyId = (famResp['family'] as Map)['id'].toString();
+        await parentApi.post('/api/families/$familyId/members', {
+          'uid': 'elder_uid_w1',
+          'role': 'elder',
+          'relation': 'Bà ngoại',
+        });
+        await parentApi.post('/api/families/$familyId/medication-reminders', {
+          'targetUid': 'elder_uid_w1',
+          'medicationName': 'Vitamin D3',
+          'dosage': '1 viên',
+          'timeOfDay': '07:30',
+        });
+
+        await elderState.refreshFamilyData();
+        final medTaskId = elderState.todayMedicationTasks.first.id;
+
+        await tester.pumpWidget(
+          AppScope(
+            state: elderState,
+            child: const MaterialApp(
+              home: GrandparentHomeScreen(dryRunDial: true),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Verify >= 68dp touch targets & large readable typography
+        final checkinBtn = find.byKey(const Key('elder_morning_checkin_btn'));
+        final medBtn = find.byKey(Key('elder_med_done_$medTaskId'));
+        final callBtn = find.byKey(const Key('elder_call_family_btn'));
+        final sosBtn = find.byKey(const Key('elder_sos_btn'));
+
+        expect(checkinBtn, findsOneWidget);
+        expect(medBtn, findsOneWidget);
+        expect(callBtn, findsOneWidget);
+        expect(sosBtn, findsOneWidget);
+
+        expect(tester.getSize(checkinBtn).height, greaterThanOrEqualTo(68));
+        expect(tester.getSize(medBtn).height, greaterThanOrEqualTo(68));
+        expect(tester.getSize(callBtn).height, greaterThanOrEqualTo(68));
+        expect(tester.getSize(sosBtn).height, greaterThanOrEqualTo(68));
+
+        final titleText = tester.widget<Text>(
+          find.text('CHÀO BUỔI SÁNG — TÔI ỔN'),
+        );
+        expect(titleText.style?.fontSize ?? 0, greaterThanOrEqualTo(22));
+
+        // 1-tap morning check-in
+        await tester.tap(checkinBtn);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Đã check-in hôm nay'), findsOneWidget);
+
+        // 1-tap medicine completion
+        await tester.ensureVisible(medBtn);
+        await tester.tap(medBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Đã uống xong'), findsOneWidget);
+        // Dismiss active SnackBar so bottom SOS button isn't obscured
+        ScaffoldMessenger.of(tester.element(find.byType(GrandparentHomeScreen)))
+            .clearSnackBars();
+        await tester.pumpAndSettle();
+
+        // Call family -> dial 115 via FakeEmergencyDialer (zero real call)
+        await tester.ensureVisible(callBtn);
+        await tester.tap(callBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('elder_dial_115_btn')));
+        await tester.pumpAndSettle();
+        expect(dialer.dialedNumbers, contains('115'));
+
+        // Giant SOS button triggers manual SOS
+        await tester.ensureVisible(sosBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(sosBtn);
+        await tester.pump();
+        for (var i = 0; i < 20 && store.sosEvents.isEmpty; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(elderState.isSosActive, isTrue);
+        expect(
+          store.sosEvents.isNotEmpty,
+          isTrue,
+          reason: 'sosError=${elderState.sosError}',
+        );
+
+        // Unmount widget tree and cancel periodic location timers before _verifyInvariants
+        await tester.pumpWidget(const SizedBox.shrink());
+        disposed = true;
+        parentState.dispose();
+        elderState.dispose();
+        await tester.pump();
+      },
+    );
   });
 }

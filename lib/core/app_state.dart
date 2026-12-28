@@ -1231,6 +1231,7 @@ class AppState extends ChangeNotifier {
     _familyTasks = const [];
     _elderCheckinsToday = const [];
     _locationAccessLogs = const [];
+    _cancelFamilyAlertBannerTimer();
     _lastFamilyAlertBanner = null;
     _lastFamilyTaskNotice = null;
     _clearMedicationReminders();
@@ -3137,6 +3138,7 @@ class AppState extends ChangeNotifier {
   bool _isLoadingFamily = false;
   String? _familyError;
   FamilyAlert? _lastFamilyAlertBanner;
+  Timer? _familyAlertBannerTimer;
   // Family alerts may arrive independently of the detailed SOS event.
   final Map<String, FamilyAlert> _pendingEmergencies = {};
   FamilyAlert? get pendingEmergency => _pendingEmergencies.values.lastOrNull;
@@ -3289,9 +3291,40 @@ class AppState extends ChangeNotifier {
 
   /// Cảnh báo realtime vừa nhận để hiện banner trong app.
   FamilyAlert? get lastFamilyAlertBanner => _lastFamilyAlertBanner;
+
+  /// Đưa [alert] lên banner thông báo gia đình và tự ẩn sau 5 giây.
+  ///
+  /// Chỉ xóa trạng thái banner tạm thời khi hết hạn: thông báo vẫn nằm
+  /// trong lịch sử, không tự đánh dấu đã đọc và không đổi số chưa đọc.
+  /// Thông báo mới thay thông báo cũ và có chu kỳ 5 giây riêng; cùng một
+  /// thông báo nhận lại không khởi động lại chu kỳ đang chạy.
+  void _showFamilyAlertBanner(FamilyAlert alert) {
+    if (_lastFamilyAlertBanner?.id == alert.id &&
+        _familyAlertBannerTimer?.isActive == true) {
+      return;
+    }
+    _cancelFamilyAlertBannerTimer();
+    _lastFamilyAlertBanner = alert;
+    _familyAlertBannerTimer = Timer(const Duration(seconds: 5), () {
+      _familyAlertBannerTimer = null;
+      // Chỉ đóng đúng banner đã lập timer này; banner mới hơn có timer riêng
+      // nên không bị callback cũ đóng nhầm.
+      if (_isDisposed || _lastFamilyAlertBanner?.id != alert.id) return;
+      _lastFamilyAlertBanner = null;
+      notifyListeners();
+    });
+  }
+
+  void _cancelFamilyAlertBannerTimer() {
+    _familyAlertBannerTimer?.cancel();
+    _familyAlertBannerTimer = null;
+  }
+
+  /// Đóng banner ngay (nút X hoặc nhấn vào banner) và hủy timer tự ẩn.
   void clearFamilyAlertBanner() {
+    _cancelFamilyAlertBannerTimer();
     _lastFamilyAlertBanner = null;
-    notifyListeners();
+    if (!_isDisposed) notifyListeners();
   }
 
   /// Thông báo việc nhà realtime vừa nhận (vd con đã làm xong).
@@ -4502,8 +4535,10 @@ class AppState extends ChangeNotifier {
           unawaited(hydrateSenderIdentityIfNeeded(alert.childUid));
         }
       }
-    } else if (enableSosDrill || !alert.isSosDrill) {
-      _lastFamilyAlertBanner = alert;
+    } else if (!alreadyExists && (enableSosDrill || !alert.isSosDrill)) {
+      // !alreadyExists: sự kiện trùng lặp không hiện lại banner đã hết hạn
+      // và không kéo dài thời gian hiển thị của banner đang hiện.
+      _showFamilyAlertBanner(alert);
     }
     if (!alert.isSosDrill || enableSosDrill) {
       HapticFeedback.heavyImpact();
@@ -10059,6 +10094,7 @@ class AppState extends ChangeNotifier {
     unawaited(_sosAudioService.dispose());
     _authSub?.cancel();
     _idTokenSub?.cancel();
+    _cancelFamilyAlertBannerTimer();
     _circleSyncRetryTimer?.cancel();
     _circleSyncRetryTimer = null;
     _locationHeartbeatTimer?.cancel();

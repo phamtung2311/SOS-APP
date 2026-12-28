@@ -19,7 +19,8 @@ class MedicalCardScreen extends StatefulWidget {
   State<MedicalCardScreen> createState() => _MedicalCardScreenState();
 }
 
-class _MedicalCardScreenState extends State<MedicalCardScreen> {
+class _MedicalCardScreenState extends State<MedicalCardScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _dobCtrl = TextEditingController();
   final TextEditingController _allergiesCtrl = TextEditingController();
@@ -50,6 +51,24 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
       widget.service ?? AppScope.maybeOf(context)?.emergencyMedicalCardService;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Sau khi người dùng cấp quyền/bật thông báo trong Cài đặt rồi quay lại,
+    // đồng bộ lại để lối tắt xuất hiện ngay và trạng thái hiển thị đúng.
+    if (state == AppLifecycleState.resumed) {
+      final svc = _resolvedService;
+      if (svc != null && svc.isLockScreenEnabled) {
+        svc.resyncLockScreenCard();
+      }
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final svc = _resolvedService;
@@ -78,6 +97,7 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _nameCtrl.dispose();
     _dobCtrl.dispose();
     _allergiesCtrl.dispose();
@@ -113,14 +133,34 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
   Future<void> _save(EmergencyMedicalCardService svc) async {
     setState(() => _busy = true);
     try {
-      await svc.saveCard(
+      final result = await svc.saveCard(
         _buildCardFromInputs(showOnLockScreen: svc.isLockScreenEnabled),
       );
       if (!mounted) return;
+      final lockOk = !svc.isLockScreenEnabled || result.isPosted;
+      final unconfirmed =
+          result.status == MedicalCardLockSyncStatus.postedUnconfirmed;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          content: Text('Đã lưu Thẻ Y Tế mã hóa cục bộ trên thiết bị.'),
-          backgroundColor: AppColors.safeGreen,
+        SnackBar(
+          content: Text(
+            result.status == MedicalCardLockSyncStatus.saveFailed
+                ? result.userMessage
+                : lockOk
+                ? 'Đã lưu Thẻ Y Tế mã hóa cục bộ trên thiết bị.'
+                : unconfirmed
+                // Chưa xác nhận không phải lỗi đăng thất bại: thông điệp
+                // trung tính khớp userMessage, không báo lỗi giả.
+                ? 'Đã lưu thẻ trên máy. ${result.userMessage}'
+                : 'Đã lưu thẻ trên máy, nhưng thông báo lối tắt chưa đăng '
+                      'được. ${result.userMessage}',
+          ),
+          backgroundColor:
+              lockOk && result.status != MedicalCardLockSyncStatus.saveFailed
+              ? AppColors.safeGreen
+              : unconfirmed
+              ? AppColors.nightBlue
+              : AppColors.danger,
+          duration: Duration(seconds: lockOk ? 4 : 8),
         ),
       );
     } finally {
@@ -134,21 +174,127 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
   ) async {
     setState(() => _busy = true);
     try {
-      await svc.saveCard(_buildCardFromInputs(showOnLockScreen: enabled));
+      final result = await svc.saveCard(
+        _buildCardFromInputs(showOnLockScreen: enabled),
+        // Bật opt-in là thao tác chủ động: được phép xin quyền thông báo
+        // nếu chưa có. Tắt thì không xin quyền.
+        requestNotificationPermissionIfNeeded: enabled,
+      );
       if (!mounted) return;
+      final ok = enabled
+          ? result.isPosted
+          : result.status == MedicalCardLockSyncStatus.cleared;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
-            enabled
-                ? 'Đã bật hiển thị Thẻ Y Tế trên màn hình khóa.'
-                : 'Đã tắt & xóa Thẻ Y Tế khỏi màn hình khóa.',
+            enabled && result.isPosted
+                ? 'Đã tạo lối tắt Thẻ Y tế. Khóa máy để kiểm tra nhé.'
+                : result.userMessage,
           ),
-          backgroundColor: enabled ? AppColors.safeGreen : AppColors.textPrimary,
+          backgroundColor: ok
+              ? (enabled ? AppColors.safeGreen : AppColors.textPrimary)
+              : AppColors.danger,
+          duration: Duration(seconds: ok ? 4 : 8),
         ),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Widget _lockScreenStatus(EmergencyMedicalCardService svc) {
+    final result = svc.lastLockSyncResult;
+    if (!svc.isLockScreenEnabled || result == null) {
+      return const SizedBox.shrink();
+    }
+    final posted = result.isPosted;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Container(
+        key: Key(
+          posted ? 'medical_card_lock_status' : 'medical_card_lock_warning',
+        ),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: posted ? AppColors.safeBg : AppColors.warningBg,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  posted
+                      ? Icons.check_circle_rounded
+                      : Icons.warning_amber_rounded,
+                  color: posted
+                      ? AppColors.safeGreen
+                      : AppColors.lanternGoldText,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    result.userMessage,
+                    style: const TextStyle(fontSize: 12.5, height: 1.35),
+                  ),
+                ),
+              ],
+            ),
+            if (posted)
+              Material(
+                color: Colors.transparent,
+                child: ExpansionTile(
+                  key: const Key('medical_card_lock_guidance_tile'),
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 4),
+                  title: const Text(
+                    'Không thấy trên màn hình khóa?',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _lockScreenSettingsGuidance(result),
+                        style: const TextStyle(fontSize: 12.5, height: 1.35),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            // Luôn có đường dẫn cài đặt khi đã opt-in, kể cả khi thông báo
+            // đã đăng: cài đặt màn hình khóa của thiết bị/hãng máy vẫn có
+            // thể ẩn thông báo mà ứng dụng không đọc được.
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const Key('medical_card_open_notification_settings_btn'),
+              onPressed: () => svc.openLockScreenNotificationSettings(),
+              icon: const Icon(Icons.notifications_active_rounded),
+              label: const Text('Mở cài đặt thông báo'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _lockScreenSettingsGuidance(MedicalCardLockSyncResult result) {
+    if (result.isMiuiFamilyDevice) {
+      return 'Trên máy Xiaomi/Redmi, kiểm tra Cài đặt > Thông báo > '
+          'Thông báo màn hình khóa. Trong phần thông báo của ứng dụng này, '
+          'bật "Hiển thị trên màn hình khóa" và "Thông báo cố định" nếu có. '
+          'Ở mục Thẻ Y tế, chọn hiển thị tất cả thông báo và nội dung trên '
+          'màn hình khóa. Ứng dụng không đọc được các công tắc riêng này.';
+    }
+    return 'Kiểm tra Cài đặt > Thông báo > Thông báo trên màn hình khóa '
+        'của thiết bị và chọn hiển thị thông báo của ứng dụng này. '
+        'Ứng dụng không đọc được đầy đủ cài đặt này.';
   }
 
   void _addContact() {
@@ -181,8 +327,11 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
     }
 
     return Scaffold(
-            appBar: AppBar(
-        title: const SafetyTitle('Thẻ Y Tế Khẩn Cấp', Icons.medical_services_rounded),
+      appBar: AppBar(
+        title: const SafetyTitle(
+          'Thẻ Y Tế Khẩn Cấp',
+          Icons.medical_services_rounded,
+        ),
         elevation: 0,
       ),
       body: ListenableBuilder(
@@ -270,6 +419,7 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
                   ),
                 ],
               ),
+              _lockScreenStatus(svc),
               const SizedBox(height: 18),
 
               // 3. Thông tin y tế
@@ -319,7 +469,8 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
                                   label: Text(bt),
                                   selected: _bloodType == bt,
                                   onSelected: (_) => setState(
-                                    () => _bloodType = _bloodType == bt ? '' : bt,
+                                    () =>
+                                        _bloodType = _bloodType == bt ? '' : bt,
                                   ),
                                 ),
                               )
@@ -401,7 +552,9 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: TextField(
-                                key: const Key('medical_contact_relation_field'),
+                                key: const Key(
+                                  'medical_contact_relation_field',
+                                ),
                                 controller: _contactRelationCtrl,
                                 decoration: const InputDecoration(
                                   labelText: 'Quan hệ',
@@ -463,9 +616,8 @@ class _MedicalCardScreenState extends State<MedicalCardScreen> {
                                       Icons.delete_outline_rounded,
                                       color: AppColors.danger,
                                     ),
-                                    onPressed: () => setState(
-                                      () => _contacts.removeAt(idx),
-                                    ),
+                                    onPressed: () =>
+                                        setState(() => _contacts.removeAt(idx)),
                                   ),
                                 ],
                               ),
