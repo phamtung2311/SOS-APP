@@ -21,7 +21,8 @@ class FamilyAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final hasPhoto = photoUrl != null && photoUrl!.trim().isNotEmpty;
+    final resolvedPhoto = BackendConfig.resolvePhotoUrl(photoUrl);
+    final hasPhoto = resolvedPhoto.isNotEmpty;
     final color = isChild
         ? palette.safe
         : (palette.isDark ? AppColors.lanternGold : AppColors.nightBlue);
@@ -29,9 +30,7 @@ class FamilyAvatar extends StatelessWidget {
       radius: size / 2,
       backgroundColor: color.withValues(alpha: palette.isDark ? 0.22 : 0.14),
       foregroundColor: color,
-      backgroundImage: hasPhoto
-          ? NetworkImage(BackendConfig.resolvePhotoUrl(photoUrl!.trim()))
-          : null,
+      backgroundImage: hasPhoto ? NetworkImage(resolvedPhoto) : null,
       onBackgroundImageError: hasPhoto ? (_, _) {} : null,
       child: hasPhoto
           ? null

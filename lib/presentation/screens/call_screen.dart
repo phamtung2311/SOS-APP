@@ -321,7 +321,8 @@ class _AvatarBlockState extends State<_AvatarBlock>
     final peerName = widget.isIncoming
         ? widget.session.callerName
         : widget.session.receiverName;
-    final hasPhoto = peerPhotoUrl != null && peerPhotoUrl.isNotEmpty;
+    final resolvedPeerPhoto = BackendConfig.resolvePhotoUrl(peerPhotoUrl);
+    final hasPhoto = resolvedPeerPhoto.isNotEmpty;
 
     return SizedBox(
       width: 200,
@@ -372,7 +373,7 @@ class _AvatarBlockState extends State<_AvatarBlock>
               radius: 55,
               backgroundColor: const Color(0xFF272745),
               foregroundColor: Colors.white,
-              backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(peerPhotoUrl)) : null,
+              backgroundImage: hasPhoto ? NetworkImage(resolvedPeerPhoto) : null,
               onBackgroundImageError: hasPhoto ? (e, s) {} : null,
               child: hasPhoto
                   ? null

@@ -197,29 +197,34 @@ class _CupertinoMemberHeader extends StatelessWidget {
                   ),
                 ],
               ),
-              child: CircleAvatar(
-                radius: 28,
-                backgroundColor: member.avatarColor,
-                foregroundColor: Colors.white,
-                backgroundImage:
-                    (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                    ? NetworkImage(
-                        BackendConfig.resolvePhotoUrl(member.photoUrl!),
-                      )
-                    : null,
-                onBackgroundImageError:
-                    (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                    ? (e, s) {}
-                    : null,
-                child: (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                    ? null
-                    : Text(
-                        member.initial,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 24,
-                        ),
-                      ),
+              child: Builder(
+                builder: (context) {
+                  final resolvedMemberPhoto = BackendConfig.resolvePhotoUrl(
+                    member.photoUrl,
+                  );
+                  final hasMemberPhoto = resolvedMemberPhoto.isNotEmpty;
+                  return CircleAvatar(
+                    radius: 28,
+                    backgroundColor: member.avatarColor,
+                    foregroundColor: Colors.white,
+                    backgroundImage:
+                        hasMemberPhoto
+                            ? NetworkImage(resolvedMemberPhoto)
+                            : null,
+                    onBackgroundImageError:
+                        hasMemberPhoto ? (e, s) {} : null,
+                    child:
+                        hasMemberPhoto
+                            ? null
+                            : Text(
+                              member.initial,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 24,
+                              ),
+                            ),
+                  );
+                },
               ),
             ),
             Positioned(

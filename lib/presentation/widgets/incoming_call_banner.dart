@@ -20,8 +20,10 @@ class IncomingCallBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final photoUrl = session.callerPhotoUrl;
-    final hasPhoto = photoUrl != null && photoUrl.isNotEmpty;
+    final resolvedPhotoUrl = BackendConfig.resolvePhotoUrl(
+      session.callerPhotoUrl,
+    );
+    final hasPhoto = resolvedPhotoUrl.isNotEmpty;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
@@ -45,7 +47,7 @@ class IncomingCallBanner extends StatelessWidget {
             radius: 22,
             backgroundColor: const Color(0xFF393957),
             foregroundColor: Colors.white,
-            backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(photoUrl)) : null,
+            backgroundImage: hasPhoto ? NetworkImage(resolvedPhotoUrl) : null,
             onBackgroundImageError: hasPhoto ? (e, s) {} : null,
             child: hasPhoto
                 ? null

@@ -3,44 +3,122 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:sos_safe_family/core/backend_config.dart';
+import 'package:sos_safe_family/data/services/certificate_pinning_service.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
 
 /// Dịch vụ tạo và kiểm chứng liên kết chia sẻ hành trình E2EE cho Web Guest
 /// (`/track/<shareCode>#key=<base64url>`).
 ///
 /// Theo chuẩn RFC 3986, phần URL fragment (`#key=...`) không bao giờ được
-/// trình duyệt gửi lên Backend. Khóa 32-byte AES-256-GCM khớp 100% với
-/// `webCryptoService.ts` trên `web-portal/`.
+/// trình duyệt gửi lên Backend. Tuy nhiên nếu trang Web Portal tải qua HTTP
+/// không mã hóa, kẻ tấn công MITM có thể chèn mã JavaScript vào trang để đọc
+/// `window.location.hash`. Do đó bản Release bắt buộc `WEB_PORTAL_URL` phải là
+/// URL `https://` từ xa hợp lệ theo nguyên tắc Fail-Closed.
 class JourneyShareLinkService {
   JourneyShareLinkService({
     String? webPortalBaseUrl,
+    bool isReleaseMode = kReleaseMode,
     Random? random,
     AesGcm? aesGcm,
-  })  : _webPortalBaseUrl = _normalizeBaseUrl(
-          webPortalBaseUrl ?? defaultWebPortalBaseUrl,
-        ),
-        _random = random ?? Random.secure(),
-        _aesGcm = aesGcm ?? AesGcm.with256bits();
+  }) : _isReleaseMode = isReleaseMode,
+       _webPortalBaseUrl = resolveWebPortalBaseUrl(
+         webPortalBaseUrl: webPortalBaseUrl,
+         isRelease: isReleaseMode,
+       ),
+       _random = random ?? Random.secure(),
+       _aesGcm = aesGcm ?? AesGcm.with256bits();
 
-  static const String defaultWebPortalBaseUrl = String.fromEnvironment(
+  static const String _envWebPortalBaseUrl = String.fromEnvironment(
     'WEB_PORTAL_URL',
-    defaultValue: 'http://localhost:5173',
   );
+  static const String _debugFallbackWebPortalUrl = 'http://localhost:5173';
+
+  static String get defaultWebPortalBaseUrl =>
+      resolveWebPortalBaseUrl(isRelease: kReleaseMode);
 
   static const int keyLengthBytes = 32;
   static const int nonceLengthBytes = 12;
   static const int macLengthBytes = 16;
 
+  final bool _isReleaseMode;
   final String _webPortalBaseUrl;
   final Random _random;
   final AesGcm _aesGcm;
 
   String get webPortalBaseUrl => _webPortalBaseUrl;
 
-  static String _normalizeBaseUrl(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return 'http://localhost:5173';
-    return trimmed.replaceFirst(RegExp(r'/+$'), '');
+  /// Giải quyết và kiểm định `WEB_PORTAL_URL` theo nguyên tắc Fail-Closed:
+  /// - **Release**: Bắt buộc cấu hình `WEB_PORTAL_URL` với scheme `https://` và
+  ///   domain thực tế (không được mặc định hoặc trỏ về `localhost` / `127.0.0.1` / `10.0.2.2`).
+  /// - **Debug/Non-Release**: Mặc định `http://localhost:5173` cho dev cục bộ;
+  ///   nếu trỏ ra host từ xa vẫn bắt buộc `https://`.
+  static String resolveWebPortalBaseUrl({
+    String? webPortalBaseUrl,
+    bool isRelease = kReleaseMode,
+  }) {
+    final rawCandidate = (webPortalBaseUrl ?? _envWebPortalBaseUrl).trim();
+    final cleaned = rawCandidate.replaceFirst(RegExp(r'/+$'), '');
+
+    if (isRelease) {
+      if (cleaned.isEmpty) {
+        throw const BackendConfigurationException(
+          'Thiếu cấu hình WEB_PORTAL_URL cho tính năng chia sẻ hành trình trong bản Release. '
+          'Vui lòng truyền --dart-define=WEB_PORTAL_URL=https://<portal-domain>.',
+          code: 'MISSING_PRODUCTION_WEB_PORTAL_URL',
+        );
+      }
+      final uri = Uri.tryParse(cleaned);
+      if (uri == null || !uri.hasAuthority || uri.host.trim().isEmpty) {
+        throw BackendConfigurationException(
+          'Giá trị WEB_PORTAL_URL không hợp lệ trong bản Release: "$cleaned".',
+          code: 'INVALID_PRODUCTION_WEB_PORTAL_URL',
+        );
+      }
+      if (uri.scheme.toLowerCase() != 'https') {
+        throw InsecureTransportException(
+          uri,
+          'Liên kết chia sẻ hành trình E2EE trong bản Release bắt buộc dùng HTTPS ("$cleaned").',
+          code: 'RELEASE_WEB_PORTAL_HTTPS_REQUIRED',
+        );
+      }
+      if (CertificatePinConfig.defaultLocalDevHosts.contains(
+        uri.host.trim().toLowerCase(),
+      )) {
+        throw BackendConfigurationException(
+          'WEB_PORTAL_URL trong bản Release không được trỏ về địa chỉ cục bộ ("${uri.host}").',
+          code: 'INVALID_PRODUCTION_WEB_PORTAL_HOST',
+        );
+      }
+      return cleaned;
+    }
+
+    if (cleaned.isEmpty) {
+      return _debugFallbackWebPortalUrl;
+    }
+    final uri = Uri.tryParse(cleaned);
+    if (uri == null || !uri.hasAuthority || uri.host.trim().isEmpty) {
+      throw BackendConfigurationException(
+        'Giá trị WEB_PORTAL_URL không hợp lệ: "$cleaned".',
+        code: 'INVALID_WEB_PORTAL_URL',
+      );
+    }
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'https') {
+      return cleaned;
+    }
+    if (scheme == 'http' &&
+        CertificatePinConfig.defaultLocalDevHosts.contains(
+          uri.host.trim().toLowerCase(),
+        )) {
+      return cleaned;
+    }
+    throw InsecureTransportException(
+      uri,
+      'Không cho phép tạo liên kết chia sẻ hành trình qua HTTP tới host từ xa ("${uri.host}").',
+      code: 'REMOTE_CLEARTEXT_WEB_PORTAL_FORBIDDEN',
+    );
   }
 
   /// Sinh khóa đối xứng AES-256 (32 bytes) bằng CSPRNG của hệ điều hành.
@@ -98,9 +176,13 @@ class JourneyShareLinkService {
     if (!RegExp(r'^\d{6}$').hasMatch(cleanCode)) {
       throw ArgumentError('shareCode must be a 6-digit numeric string.');
     }
-    final base = webPortalBaseUrl != null
-        ? _normalizeBaseUrl(webPortalBaseUrl)
-        : _webPortalBaseUrl;
+    final base =
+        webPortalBaseUrl != null
+            ? resolveWebPortalBaseUrl(
+              webPortalBaseUrl: webPortalBaseUrl,
+              isRelease: _isReleaseMode,
+            )
+            : _webPortalBaseUrl;
     final keyParam = encodeKeyBase64Url(rawKeyBytes);
     return '$base/track/$cleanCode#key=$keyParam';
   }

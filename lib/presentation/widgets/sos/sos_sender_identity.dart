@@ -185,7 +185,7 @@ class _SenderAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cleanUrl = (photoUrl ?? '').trim();
+    final resolvedUrl = BackendConfig.resolvePhotoUrl(photoUrl);
     return Container(
       width: 48,
       height: 48,
@@ -197,9 +197,9 @@ class _SenderAvatar extends StatelessWidget {
         ),
       ),
       child: ClipOval(
-        child: cleanUrl.isNotEmpty
+        child: resolvedUrl.isNotEmpty
             ? Image.network(
-                BackendConfig.resolvePhotoUrl(cleanUrl),
+                resolvedUrl,
                 width: 48,
                 height: 48,
                 fit: BoxFit.cover,

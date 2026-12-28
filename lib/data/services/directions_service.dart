@@ -4,6 +4,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:sos_safe_family/data/models/direction_route.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
+import 'package:sos_safe_family/data/services/pinned_http_client.dart';
 
 typedef LaunchUrlFunction = Future<bool> Function(Uri uri, {LaunchMode mode});
 
@@ -25,9 +26,9 @@ class DirectionsService {
     required String targetMemberId,
     required String targetMemberName,
   }) async {
-    // 1. Thử gọi OSRM Driving API
+    // 1. Thử gọi OSRM Driving API (qua PinnedHttpClient để cưỡng chế HTTPS)
     try {
-      final httpClient = client ?? http.Client();
+      final httpClient = client ?? createPinnedHttpClient();
       final url = Uri.parse(
         'https://router.project-osrm.org/route/v1/driving/'
         '${start.longitude},${start.latitude};'

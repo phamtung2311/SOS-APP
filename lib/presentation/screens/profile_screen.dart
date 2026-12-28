@@ -201,7 +201,8 @@ class _ProfileAvatarEditorState extends State<ProfileAvatarEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final hasPhoto = widget.photoUrl != null && widget.photoUrl!.isNotEmpty;
+    final resolvedPhotoUrl = BackendConfig.resolvePhotoUrl(widget.photoUrl);
+    final hasPhoto = resolvedPhotoUrl.isNotEmpty;
     return Semantics(
       button: true,
       label: 'Đổi ảnh đại diện',
@@ -224,7 +225,7 @@ class _ProfileAvatarEditorState extends State<ProfileAvatarEditor> {
                   height: widget.radius * 2,
                   child: hasPhoto
                       ? Image.network(
-                          BackendConfig.resolvePhotoUrl(widget.photoUrl!),
+                          resolvedPhotoUrl,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => _initial(),
                         )

@@ -203,20 +203,26 @@ class BumpAvatar extends StatelessWidget {
             child: ClipOval(
               child: Container(
                 color: member.avatarColor,
-                child: (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                    ? Image.network(
-                        BackendConfig.resolvePhotoUrl(member.photoUrl!),
-                        fit: BoxFit.cover,
-                        loadingBuilder: (_, child, progress) =>
-                            progress == null ? child : _initial(),
-                        frameBuilder:
-                            (_, child, frame, wasSynchronouslyLoaded) =>
-                                wasSynchronouslyLoaded || frame != null
-                                ? child
-                                : _initial(),
-                        errorBuilder: (_, _, _) => _initial(),
-                      )
-                    : _initial(),
+                child: Builder(
+                  builder: (context) {
+                    final resolvedPhoto = BackendConfig.resolvePhotoUrl(
+                      member.photoUrl,
+                    );
+                    if (resolvedPhoto.isEmpty) return _initial();
+                    return Image.network(
+                      resolvedPhoto,
+                      fit: BoxFit.cover,
+                      loadingBuilder: (_, child, progress) =>
+                          progress == null ? child : _initial(),
+                      frameBuilder:
+                          (_, child, frame, wasSynchronouslyLoaded) =>
+                              wasSynchronouslyLoaded || frame != null
+                              ? child
+                              : _initial(),
+                      errorBuilder: (_, _, _) => _initial(),
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -429,15 +435,21 @@ class BumpOwnMarker extends StatelessWidget {
                 boxShadow: BumpStyle.floatShadow,
               ),
               child: ClipOval(
-                child: (photoUrl != null && photoUrl!.isNotEmpty)
-                    ? Image.network(
-                        BackendConfig.resolvePhotoUrl(photoUrl!),
-                        fit: BoxFit.cover,
-                        loadingBuilder: (_, child, progress) =>
-                            progress == null ? child : _fallback(),
-                        errorBuilder: (_, _, _) => _fallback(),
-                      )
-                    : _fallback(),
+                child: Builder(
+                  builder: (context) {
+                    final resolvedPhoto = BackendConfig.resolvePhotoUrl(
+                      photoUrl,
+                    );
+                    if (resolvedPhoto.isEmpty) return _fallback();
+                    return Image.network(
+                      resolvedPhoto,
+                      fit: BoxFit.cover,
+                      loadingBuilder: (_, child, progress) =>
+                          progress == null ? child : _fallback(),
+                      errorBuilder: (_, _, _) => _fallback(),
+                    );
+                  },
+                ),
               ),
             ),
           ],

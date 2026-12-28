@@ -260,30 +260,31 @@ class _MapScreenState extends State<MapScreen> {
             const SizedBox(height: 18),
             Row(
               children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: member.avatarColor,
-                  foregroundColor: Colors.white,
-                  backgroundImage:
-                      (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                      ? NetworkImage(
-                          BackendConfig.resolvePhotoUrl(member.photoUrl!),
-                        )
-                      : null,
-                  onBackgroundImageError:
-                      (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                      ? (e, s) {}
-                      : null,
-                  child:
-                      (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                      ? null
-                      : Text(
-                          member.initial,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 22,
-                          ),
-                        ),
+                Builder(
+                  builder: (context) {
+                    final resolvedPhoto = BackendConfig.resolvePhotoUrl(
+                      member.photoUrl,
+                    );
+                    final hasPhoto = resolvedPhoto.isNotEmpty;
+                    return CircleAvatar(
+                      radius: 28,
+                      backgroundColor: member.avatarColor,
+                      foregroundColor: Colors.white,
+                      backgroundImage:
+                          hasPhoto ? NetworkImage(resolvedPhoto) : null,
+                      onBackgroundImageError: hasPhoto ? (e, s) {} : null,
+                      child:
+                          hasPhoto
+                              ? null
+                              : Text(
+                                member.initial,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 22,
+                                ),
+                              ),
+                    );
+                  },
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -2208,24 +2209,32 @@ class _ActiveRouteHUD extends StatelessWidget {
                 Row(
                   children: [
                     if (member != null) ...[
-                      CircleAvatar(
-                        radius: 16,
-                        backgroundColor: member.avatarColor,
-                        backgroundImage: member.photoUrl?.isNotEmpty == true
-                            ? NetworkImage(
-                                BackendConfig.resolvePhotoUrl(member.photoUrl!),
-                              )
-                            : null,
-                        child: member.photoUrl?.isNotEmpty == true
-                            ? null
-                            : Text(
-                                member.initial,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12,
-                                ),
-                              ),
+                      Builder(
+                        builder: (context) {
+                          final resolvedPhoto = BackendConfig.resolvePhotoUrl(
+                            member.photoUrl,
+                          );
+                          final hasPhoto = resolvedPhoto.isNotEmpty;
+                          return CircleAvatar(
+                            radius: 16,
+                            backgroundColor: member.avatarColor,
+                            backgroundImage:
+                                hasPhoto ? NetworkImage(resolvedPhoto) : null,
+                            onBackgroundImageError:
+                                hasPhoto ? (e, s) {} : null,
+                            child:
+                                hasPhoto
+                                    ? null
+                                    : Text(
+                                      member.initial,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                          );
+                        },
                       ),
                       const SizedBox(width: 8),
                     ],
@@ -2406,24 +2415,31 @@ class SingleMemberMapCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 24,
-                    backgroundColor: member.avatarColor,
-                    backgroundImage: member.photoUrl?.isNotEmpty == true
-                        ? NetworkImage(
-                            BackendConfig.resolvePhotoUrl(member.photoUrl!),
-                          )
-                        : null,
-                    child: member.photoUrl?.isNotEmpty == true
-                        ? null
-                        : Text(
-                            member.initial,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 18,
-                            ),
-                          ),
+                  Builder(
+                    builder: (context) {
+                      final resolvedPhoto = BackendConfig.resolvePhotoUrl(
+                        member.photoUrl,
+                      );
+                      final hasPhoto = resolvedPhoto.isNotEmpty;
+                      return CircleAvatar(
+                        radius: 24,
+                        backgroundColor: member.avatarColor,
+                        backgroundImage:
+                            hasPhoto ? NetworkImage(resolvedPhoto) : null,
+                        onBackgroundImageError: hasPhoto ? (e, s) {} : null,
+                        child:
+                            hasPhoto
+                                ? null
+                                : Text(
+                                  member.initial,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 18,
+                                  ),
+                                ),
+                      );
+                    },
                   ),
                   const SizedBox(width: 12),
                   Expanded(

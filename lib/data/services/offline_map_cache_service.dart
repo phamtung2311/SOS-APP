@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'package:sos_safe_family/data/services/pinned_http_client.dart';
 
 /// Kết quả tải vùng bản đồ ngoại tuyến (giới hạn tối đa 350 tile).
 @immutable
@@ -84,7 +85,7 @@ class OfflineMapCacheService extends ChangeNotifier {
     this.maxCachedTiles = maxTileCap,
   })  : _storageChannel =
             storageChannel ?? const MethodChannel('vn.atbm.sos/storage'),
-        _httpClient = httpClient ?? http.Client(),
+        _httpClient = httpClient ?? createPinnedHttpClient(),
         _ownsHttpClient = httpClient == null,
         _customStorage = storage;
 

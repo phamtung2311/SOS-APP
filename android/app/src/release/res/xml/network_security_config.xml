@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Cấu hình Bảo mật Mạng bản RELEASE (Task 4.2 — Production Hardening)
+  Cấu hình Bảo mật Mạng bản RELEASE (Production Hardening)
   - Cấm tuyệt đối lưu lượng HTTP không mã hóa (cleartextTrafficPermitted="false") trên MỌI domain.
   - Chỉ tin cậy System CA (chặn chứng chỉ người dùng cài / MITM proxy).
-  - Ghim chứng chỉ SHA-256 SPKI (Primary + Backup Pin) cho Firebase/Google và Backend HTTPS.
+  - Không chứa domain mẫu hay pin mẫu chưa xác minh; tầng Flutter cưỡng chế Fail-Closed
+    yêu cầu HTTPS + Primary/Backup SPKI SHA-256 Pin thực tế qua `API_BASE_URL` & `TLS_CERT_PINS`.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
@@ -19,15 +20,6 @@
         <pin-set expiration="2028-12-31">
             <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>
             <pin digest="SHA-256">K87oWBWM9UZfyddvDfoxL+8lpNyoUB2ptGtn0fv6G2Q=</pin>
-        </pin-set>
-    </domain-config>
-
-    <!-- Ghim chứng chỉ cho Backend HTTPS production (ISRG Root X1 + GTS Root R1 backup) -->
-    <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="true">sos-api.atbm.vn</domain>
-        <pin-set expiration="2028-12-31">
-            <pin digest="SHA-256">C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</pin>
-            <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>
         </pin-set>
     </domain-config>
 </network-security-config>

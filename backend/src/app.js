@@ -3,6 +3,11 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { createPostgresDb } from './config/db.js';
 import { env, resolveCorsOriginOption } from './config/env.js';
+import {
+  compileTrustedProxyPolicy,
+  isRequestSecureViaTrustedProxy,
+  resolvePeerTrustEvaluator,
+} from './config/proxyTrust.js';
 import { createPostgresRepositories } from './repositories/index.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { apiRateLimit } from './middleware/rateLimit.js';
@@ -49,6 +54,8 @@ export function createApp({
   sosRateLimitOptions,
   guestLookupRateLimitOptions,
   avatarRateLimitOptions,
+  trustProxySetting,
+  enforceHttps,
   nowProvider,
 } = {}) {
   const activeRepos =
@@ -73,6 +80,24 @@ export function createApp({
 
   const app = express();
   app.disable('x-powered-by');
+  const activeTrustProxyTls =
+    enforceHttps !== undefined ? Boolean(enforceHttps) : env.tls.trustProxyTls;
+
+  let peerTrustEvaluator = null;
+  if (trustProxySetting !== undefined) {
+    if (trustProxySetting !== false && trustProxySetting !== null) {
+      peerTrustEvaluator = resolvePeerTrustEvaluator(trustProxySetting);
+      app.set('trust proxy', peerTrustEvaluator.expressTrustFn);
+    }
+  } else if (activeTrustProxyTls) {
+    const compiled = compileTrustedProxyPolicy({
+      rawTrustProxy: env.tls.trustProxy,
+      rawBindHost: env.bindHost || '127.0.0.1',
+    });
+    peerTrustEvaluator = compiled;
+    app.set('trust proxy', compiled.expressTrustFn);
+  }
+
   app.use(
     helmet({
       xContentTypeOptions: true,
@@ -85,6 +110,18 @@ export function createApp({
       },
     }),
   );
+
+  if (activeTrustProxyTls) {
+    app.use((req, res, next) => {
+      if (!isRequestSecureViaTrustedProxy(req, peerTrustEvaluator)) {
+        return res.status(426).json({
+          error: 'HTTPS_REQUIRED',
+          message: 'HTTPS transport via trusted TLS endpoint is strictly required.',
+        });
+      }
+      return next();
+    });
+  }
   app.use(cors({ origin: resolveCorsOriginOption(), credentials: true }));
   app.use(express.json({ limit: '6mb' }));
   if (enableRateLimit) {

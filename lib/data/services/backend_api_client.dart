@@ -352,21 +352,29 @@ class HttpBackendApiClient implements BackendApiClient {
     FirebaseAuth? auth,
     String? baseUrl,
     CertificatePinningService? pinningService,
+    bool? isReleaseMode,
     this.timeout = const Duration(seconds: 10),
   }) : _ownsClient = client == null,
+       _isReleaseMode = isReleaseMode ?? kReleaseMode,
        _pinningService =
            pinningService ??
-           CertificatePinningService(
-             config: CertificatePinConfig.fromEnvironment(),
+           BackendConfig.createBackendPinningService(
+             isReleaseMode: isReleaseMode ?? kReleaseMode,
+             apiBaseUrlOverride: baseUrl,
            ),
        _client =
            client ??
            createPinnedHttpClient(
              pinningService:
                  pinningService ??
-                 CertificatePinningService(
-                   config: CertificatePinConfig.fromEnvironment(),
+                 BackendConfig.createBackendPinningService(
+                   isReleaseMode: isReleaseMode ?? kReleaseMode,
+                   apiBaseUrlOverride: baseUrl,
                  ),
+             requirePinForHttps:
+                 (isReleaseMode ?? kReleaseMode) ||
+                 (pinningService?.config.requirePinsForAllHttpsHosts ?? false),
+             allowCrossOriginRedirects: false,
            ),
        _customAuth = auth,
        _explicitBaseUrl = baseUrl;
@@ -374,17 +382,34 @@ class HttpBackendApiClient implements BackendApiClient {
   static final HttpBackendApiClient shared = HttpBackendApiClient();
 
   final bool _ownsClient;
+  final bool _isReleaseMode;
   final CertificatePinningService _pinningService;
-  http.Client _client;
+  final http.Client _client;
   final FirebaseAuth? _customAuth;
   final String? _explicitBaseUrl;
   final Duration timeout;
   String? _demoToken;
   void Function(String message)? onAccountLocked;
 
-  String get _effectiveBaseUrl => _explicitBaseUrl ?? BackendConfig.apiBaseUrl;
+  bool get _requirePinForBackend =>
+      _isReleaseMode || _pinningService.config.requirePinsForAllHttpsHosts;
+
+  String _resolveValidatedBaseUrl() {
+    if (_explicitBaseUrl != null) {
+      return BackendConfig.resolveApiBaseUrl(
+        isRelease: _isReleaseMode,
+        envApiBaseUrl: _explicitBaseUrl,
+        pinConfig: _pinningService.config,
+      );
+    }
+    return BackendConfig.resolveApiBaseUrl(
+      isRelease: _isReleaseMode,
+      pinConfig: _pinningService.config,
+    );
+  }
 
   bool get _canFallbackDynamically =>
+      !_isReleaseMode &&
       _ownsClient &&
       _explicitBaseUrl == null &&
       BackendConfig.hasDynamicCandidates;
@@ -392,7 +417,7 @@ class HttpBackendApiClient implements BackendApiClient {
   bool get hasDemoToken => _demoToken != null;
 
   void setDemoToken(String? token) {
-    if (kReleaseMode) {
+    if (_isReleaseMode || kReleaseMode) {
       _demoToken = null;
       return;
     }
@@ -454,41 +479,96 @@ class HttpBackendApiClient implements BackendApiClient {
     return future.timeout(timeout);
   }
 
+  static bool _isSecurityOrTlsFailure(Object error) {
+    if (error is CertificatePinningException ||
+        error is InsecureTransportException ||
+        error is BackendConfigurationException) {
+      return true;
+    }
+    final typeName = error.runtimeType.toString();
+    if (typeName.contains('HandshakeException') ||
+        typeName.contains('TlsException') ||
+        typeName.contains('CertificateException')) {
+      return true;
+    }
+    final msg = error.toString();
+    return msg.contains('CertificatePinningException') ||
+        msg.contains('InsecureTransportException') ||
+        msg.contains('HandshakeException') ||
+        msg.contains('CERTIFICATE_VERIFY_FAILED');
+  }
+
   Future<http.Response> _request(
     String method,
     String path, [
     Map<String, dynamic>? body,
     bool refresh = false,
   ]) async {
+    // 1. Xác minh cấu hình HTTPS & Certificate Pinning TRƯỚC KHI đọc token / tạo header xác thực.
+    String activeBase = _resolveValidatedBaseUrl();
+    final initialUri = _uri(activeBase, path);
+    _pinningService.validateEndpointUri(
+      initialUri,
+      requirePin: _requirePinForBackend,
+    );
+
+    final isInitialHttps = initialUri.scheme.toLowerCase() == 'https';
+    final canProbeLocalHttp = _canFallbackDynamically && !isInitialHttps;
+    // A lost response does not mean a write failed. Discover the debug host
+    // with GET /health before the first write, never by replaying that write.
+    final canRetry = method == 'GET' && _ownsClient;
+    if (!canRetry && canProbeLocalHttp && BackendConfig.needsLocalProbe) {
+      activeBase = await BackendConfig.probeReachableBaseUrl(
+        isRelease: _isReleaseMode,
+        pinConfig: _pinningService.config,
+      );
+    }
     final headers = await _headers(refresh: refresh);
     final encoded = body == null ? null : jsonEncode(body);
-    String activeBase = _effectiveBaseUrl;
-    final maxAttempts = _canFallbackDynamically ? 3 : (_ownsClient ? 2 : 1);
+    final maxAttempts = canRetry ? (canProbeLocalHttp ? 3 : 2) : 1;
     bool probed = false;
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       final uri = _uri(activeBase, path);
+      // Cấm tuyệt đối hạ cấp từ HTTPS xuống HTTP trong mọi vòng thử lại.
+      if (isInitialHttps && uri.scheme.toLowerCase() != 'https') {
+        throw InsecureTransportException(
+          uri,
+          'Blocked HTTPS-to-HTTP fallback downgrade for "$uri".',
+          code: 'HTTPS_DOWNGRADE_BLOCKED',
+        );
+      }
+      _pinningService.validateEndpointUri(
+        uri,
+        requirePin: _requirePinForBackend,
+      );
       try {
         final reqHeaders = attempt == 0
             ? headers
             : <String, String>{...headers, 'Connection': 'close'};
         final response = await _sendOnce(method, uri, reqHeaders, encoded);
-        if (_canFallbackDynamically) {
+        if (canProbeLocalHttp) {
           BackendConfig.setResolvedBaseUrl(activeBase);
         }
         return response;
       } catch (e) {
+        // Lỗi bảo mật TLS / Certificate Pinning / Cấu hình Fail-Closed: ném ngay lập tức,
+        // KHÔNG thử lại và KHÔNG bao giờ fallback sang ứng viên HTTP.
+        if (_isSecurityOrTlsFailure(e)) {
+          rethrow;
+        }
         final isLast = attempt + 1 >= maxAttempts;
         final isTransientTransport =
             e is http.ClientException ||
             e is TimeoutException ||
             e.runtimeType.toString().contains('SocketException');
         if (isLast || !isTransientTransport) rethrow;
-        // Reset socket pool khi Android Emulator / keep-alive ngắt giữa chừng trước header.
-        _client.close();
-        _client = createPinnedHttpClient(pinningService: _pinningService);
-        if (_canFallbackDynamically && !probed) {
+        // Other requests may still be using this client. Keep its pool open.
+        if (canProbeLocalHttp && !probed) {
           probed = true;
-          activeBase = await BackendConfig.probeReachableBaseUrl();
+          activeBase = await BackendConfig.probeReachableBaseUrl(
+            isRelease: _isReleaseMode,
+            pinConfig: _pinningService.config,
+          );
         } else {
           await Future<void>.delayed(const Duration(milliseconds: 120));
         }

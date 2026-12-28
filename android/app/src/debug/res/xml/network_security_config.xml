@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cấu hình Bảo mật Mạng CHỈ DÀNH CHO BẢN DEBUG (src/debug)
+  - Giữ mặc định cấm cleartext HTTP đối với toàn bộ máy chủ từ xa.
+  - Chỉ mở ngoại lệ hẹp cho loopback / Android Emulator / LAN phục vụ chạy demo HTTP cục bộ.
+  - Vẫn chỉ tin cậy System CA ở tầng Android (không tự động mở user CA cho proxy MITM).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">googleapis.com</domain>
+        <domain includeSubdomains="true">firebaseapp.com</domain>
+        <pin-set expiration="2028-12-31">
+            <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>
+            <pin digest="SHA-256">K87oWBWM9UZfyddvDfoxL+8lpNyoUB2ptGtn0fv6G2Q=</pin>
+        </pin-set>
+    </domain-config>
+
+    <!-- Ngoại lệ hẹp CHỈ trong buildType debug cho adb reverse và Android Emulator NAT -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

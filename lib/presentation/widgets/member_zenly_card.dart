@@ -402,7 +402,8 @@ class _Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasPhoto = member.photoUrl != null && member.photoUrl!.isNotEmpty;
+    final resolvedPhoto = BackendConfig.resolvePhotoUrl(member.photoUrl);
+    final hasPhoto = resolvedPhoto.isNotEmpty;
 
     return Stack(
       clipBehavior: Clip.none,
@@ -411,7 +412,7 @@ class _Avatar extends StatelessWidget {
           radius: radius,
           backgroundColor: member.avatarColor,
           foregroundColor: Colors.white,
-          backgroundImage: hasPhoto ? NetworkImage(BackendConfig.resolvePhotoUrl(member.photoUrl!)) : null,
+          backgroundImage: hasPhoto ? NetworkImage(resolvedPhoto) : null,
           onBackgroundImageError: hasPhoto ? (e, s) {} : null,
           child: hasPhoto
               ? null

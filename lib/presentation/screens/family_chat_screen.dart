@@ -1013,27 +1013,32 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          CircleAvatar(
-            radius: 14,
-            backgroundColor: const Color(0xFF7E57C2),
-            foregroundColor: Colors.white,
-            backgroundImage:
-                (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                ? NetworkImage(BackendConfig.resolvePhotoUrl(_peerPhotoUrl!))
-                : null,
-            onBackgroundImageError:
-                (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                ? (e, s) {}
-                : null,
-            child: (_peerPhotoUrl == null || _peerPhotoUrl!.isEmpty)
-                ? Text(
-                    _titleName.characters.firstOrNull?.toUpperCase() ?? '?',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  )
-                : null,
+          Builder(
+            builder: (context) {
+              final resolvedPeerUrl = BackendConfig.resolvePhotoUrl(
+                _peerPhotoUrl,
+              );
+              final hasPeerPhoto = resolvedPeerUrl.isNotEmpty;
+              return CircleAvatar(
+                radius: 14,
+                backgroundColor: const Color(0xFF7E57C2),
+                foregroundColor: Colors.white,
+                backgroundImage:
+                    hasPeerPhoto ? NetworkImage(resolvedPeerUrl) : null,
+                onBackgroundImageError: hasPeerPhoto ? (e, s) {} : null,
+                child:
+                    hasPeerPhoto
+                        ? null
+                        : Text(
+                          _titleName.characters.firstOrNull?.toUpperCase() ??
+                              '?',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+              );
+            },
           ),
           const SizedBox(width: 8),
           Container(
@@ -1932,28 +1937,32 @@ class _FamilyChatScreenState extends State<FamilyChatScreen> {
           children: [
             Stack(
               children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: AppColors.nightBlue,
-                  foregroundColor: AppColors.lanternGold,
-                  backgroundImage:
-                      (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                      ? NetworkImage(
-                          BackendConfig.resolvePhotoUrl(_peerPhotoUrl!),
-                        )
-                      : null,
-                  onBackgroundImageError:
-                      (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                      ? (e, s) {}
-                      : null,
-                  child: (_peerPhotoUrl != null && _peerPhotoUrl!.isNotEmpty)
-                      ? null
-                      : Text(
-                          _peerTitleName.characters.firstOrNull
-                                  ?.toUpperCase() ??
-                              '?',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
+                Builder(
+                  builder: (context) {
+                    final resolvedPeerUrl = BackendConfig.resolvePhotoUrl(
+                      _peerPhotoUrl,
+                    );
+                    final hasPeerPhoto = resolvedPeerUrl.isNotEmpty;
+                    return CircleAvatar(
+                      radius: 20,
+                      backgroundColor: AppColors.nightBlue,
+                      foregroundColor: AppColors.lanternGold,
+                      backgroundImage:
+                          hasPeerPhoto ? NetworkImage(resolvedPeerUrl) : null,
+                      onBackgroundImageError: hasPeerPhoto ? (e, s) {} : null,
+                      child:
+                          hasPeerPhoto
+                              ? null
+                              : Text(
+                                _peerTitleName.characters.firstOrNull
+                                        ?.toUpperCase() ??
+                                    '?',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                    );
+                  },
                 ),
                 Positioned(
                   right: 0,
@@ -2645,9 +2654,11 @@ class _MessageBubbleState extends State<_MessageBubble> {
             DateTime.now().isAfter(message.ephemeralUntil!));
 
     final textColor = isMine ? Colors.white : AppColors.textPrimary;
-    final avatarUrl = !isMine
+    final rawAvatarUrl = !isMine
         ? (message.senderPhotoUrl ?? widget.peerPhotoUrl)
         : (message.senderPhotoUrl ?? widget.myPhotoUrl);
+    final resolvedAvatarUrl = BackendConfig.resolvePhotoUrl(rawAvatarUrl);
+    final hasValidAvatar = resolvedAvatarUrl.isNotEmpty;
 
     int? remainingSeconds;
     if (message.isEphemeral && message.ephemeralUntil != null && !isExpired) {
@@ -2687,24 +2698,21 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   radius: 16,
                   backgroundColor: const Color(0xFF7E57C2),
                   foregroundColor: Colors.white,
-                  backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
-                      ? NetworkImage(avatarUrl)
-                      : null,
-                  onBackgroundImageError:
-                      (avatarUrl != null && avatarUrl.isNotEmpty)
-                      ? (e, s) {}
-                      : null,
-                  child: (avatarUrl != null && avatarUrl.isNotEmpty)
-                      ? null
-                      : Text(
-                          message.senderName.characters.firstOrNull
-                                  ?.toUpperCase() ??
-                              '?',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
+                  backgroundImage:
+                      hasValidAvatar ? NetworkImage(resolvedAvatarUrl) : null,
+                  onBackgroundImageError: hasValidAvatar ? (e, s) {} : null,
+                  child:
+                      hasValidAvatar
+                          ? null
+                          : Text(
+                            message.senderName.characters.firstOrNull
+                                    ?.toUpperCase() ??
+                                '?',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
                 ),
                 const SizedBox(width: 8),
               ],

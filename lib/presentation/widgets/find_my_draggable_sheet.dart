@@ -1453,26 +1453,31 @@ class _FindMyDraggableSheetState extends State<FindMyDraggableSheet> {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  CircleAvatar(
-                    radius: 22,
-                    backgroundColor: member.avatarColor,
-                    backgroundImage:
-                        (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                        ? NetworkImage(
-                            BackendConfig.resolvePhotoUrl(member.photoUrl!),
-                          )
-                        : null,
-                    child:
-                        (member.photoUrl != null && member.photoUrl!.isNotEmpty)
-                        ? null
-                        : Text(
-                            member.initial,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16,
-                            ),
-                          ),
+                  Builder(
+                    builder: (context) {
+                      final resolvedPhoto = BackendConfig.resolvePhotoUrl(
+                        member.photoUrl,
+                      );
+                      final hasPhoto = resolvedPhoto.isNotEmpty;
+                      return CircleAvatar(
+                        radius: 22,
+                        backgroundColor: member.avatarColor,
+                        backgroundImage:
+                            hasPhoto ? NetworkImage(resolvedPhoto) : null,
+                        onBackgroundImageError: hasPhoto ? (e, s) {} : null,
+                        child:
+                            hasPhoto
+                                ? null
+                                : Text(
+                                  member.initial,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                      );
+                    },
                   ),
                   Positioned(
                     right: -1,

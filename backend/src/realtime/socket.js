@@ -1,5 +1,10 @@
 import { Server } from 'socket.io';
-import { resolveCorsOriginOption } from '../config/env.js';
+import { env, resolveCorsOriginOption } from '../config/env.js';
+import {
+  compileTrustedProxyPolicy,
+  isRequestSecureViaTrustedProxy,
+  resolvePeerTrustEvaluator,
+} from '../config/proxyTrust.js';
 import { resolveUserAuthContext, verifyIdToken } from '../middleware/auth.js';
 import {
   buildPublicGuestJourneyResponse,
@@ -14,13 +19,75 @@ export function createRealtimeHub({
   telemetry = null,
   guestJoinMaxAttempts = 10,
   guestJoinWindowMs = 15 * 60 * 1000,
+  enforceHttps,
+  trustProxySetting,
 } = {}) {
+  const activeEnforceHttps =
+    enforceHttps !== undefined ? Boolean(enforceHttps) : env.tls.trustProxyTls;
+
+  let peerTrustEvaluator = null;
+  if (trustProxySetting !== undefined) {
+    if (trustProxySetting !== false && trustProxySetting !== null) {
+      peerTrustEvaluator = resolvePeerTrustEvaluator(trustProxySetting);
+    }
+  } else if (activeEnforceHttps) {
+    peerTrustEvaluator = compileTrustedProxyPolicy({
+      rawTrustProxy: env.tls.trustProxy,
+      rawBindHost: env.bindHost || '127.0.0.1',
+    });
+  }
+
   const io = server
     ? new Server(server, {
         cors: { origin: resolveCorsOriginOption(), credentials: true },
         transports: ['websocket', 'polling'],
+        allowRequest: (req, callback) => {
+          if (
+            activeEnforceHttps &&
+            !isRequestSecureViaTrustedProxy(req, peerTrustEvaluator)
+          ) {
+            return callback('HTTPS_REQUIRED', false);
+          }
+          return callback(null, true);
+        },
       })
     : null;
+
+  // Áp dụng cùng chính sách xác minh peer + X-Forwarded-Proto cho MỌI request Engine.IO
+  // (bao gồm cả các polling GET/POST tiếp theo mang `sid` đã cấp và WebSocket Upgrade).
+  if (io && activeEnforceHttps) {
+    const rawHandleRequest = io.engine.handleRequest.bind(io.engine);
+    io.engine.handleRequest = (req, res) => {
+      if (!isRequestSecureViaTrustedProxy(req, peerTrustEvaluator)) {
+        res.statusCode = 426;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            error: 'HTTPS_REQUIRED',
+            message: 'HTTPS transport via trusted TLS endpoint is strictly required.',
+          }),
+        );
+        return;
+      }
+      rawHandleRequest(req, res);
+    };
+
+    const rawHandleUpgrade = io.engine.handleUpgrade.bind(io.engine);
+    io.engine.handleUpgrade = (req, socket, head) => {
+      if (!isRequestSecureViaTrustedProxy(req, peerTrustEvaluator)) {
+        try {
+          socket.write(
+            'HTTP/1.1 426 Upgrade Required\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nHTTPS_REQUIRED',
+          );
+        } catch {
+          // ignore write error on closing socket
+        }
+        socket.destroy();
+        return;
+      }
+      rawHandleUpgrade(req, socket, head);
+    };
+  }
 
   const guestJoinAttemptsByIp = new Map();
 
@@ -42,6 +109,13 @@ export function createRealtimeHub({
   if (io) {
     io.use(async (socket, next) => {
       try {
+        if (
+          activeEnforceHttps &&
+          !isRequestSecureViaTrustedProxy(socket.request, peerTrustEvaluator)
+        ) {
+          return next(new Error('HTTPS_REQUIRED'));
+        }
+
         const authToken =
           socket.handshake.auth?.token ??
           socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '');

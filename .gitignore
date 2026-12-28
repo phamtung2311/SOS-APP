@@ -56,3 +56,22 @@ android/key.properties
 **/key.properties
 **/*.jks
 **/*.keystore
+
+# TLS / HTTPS Local Demo, Private Keys, Firebase Admin Credentials & Environment Secrets (NEVER commit)
+backend/.tls-demo/
+.tls-demo/
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*firebase-adminsdk*.json
+**/*service-account*.json
+**/service-account*.json
+.env
+.env.*
+!.env.example
+!.env.*.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+!backend/.env.*.example

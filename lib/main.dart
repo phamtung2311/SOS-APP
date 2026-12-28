@@ -15,6 +15,7 @@ import 'package:sos_safe_family/data/models/call_session.dart';
 import 'package:sos_safe_family/data/models/chat_notification.dart';
 import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
+import 'package:sos_safe_family/data/services/pinned_http_client.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
@@ -41,12 +42,80 @@ final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installPinnedBackendHttpOverrides(
+    pinningServiceProvider: BackendConfig.createBackendPinningService,
+  );
+  final productionConfigError = BackendConfig.checkProductionReadiness();
+  if (productionConfigError != null) {
+    runApp(
+      ProductionSecurityConfigBlockedApp(message: productionConfigError),
+    );
+    return;
+  }
   try {
     await Firebase.initializeApp();
   } catch (e) {
     debugPrint('[Firebase] Khởi tạo bỏ qua hoặc ngoại lệ: $e');
   }
   runApp(const SOSFamilyApp());
+}
+
+/// Màn hình khóa bảo mật Fail-Closed khi bản Release thiếu cấu hình HTTPS hoặc
+/// Certificate Pinning bắt buộc, thay vì âm thầm fallback sang HTTP.
+class ProductionSecurityConfigBlockedApp extends StatelessWidget {
+  const ProductionSecurityConfigBlockedApp({
+    super.key,
+    required this.message,
+  });
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        backgroundColor: const Color(0xFF121826),
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Icon(
+                    Icons.gpp_bad_rounded,
+                    color: Color(0xFFEF4444),
+                    size: 64,
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Chặn Khởi Động Bảo Mật (Fail-Closed)',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFD1D5DB),
+                      fontSize: 14,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class SOSFamilyApp extends StatefulWidget {
@@ -542,13 +611,14 @@ class _MessengerBannerCard extends StatelessWidget {
                       shape: BoxShape.circle,
                       color: const Color(0xFF0084FF).withValues(alpha: 0.15),
                     ),
-                    child:
-                        (notification.senderPhotoUrl != null &&
-                            notification.senderPhotoUrl!.isNotEmpty)
-                        ? Image.network(
-                            BackendConfig.resolvePhotoUrl(
-                              notification.senderPhotoUrl!,
-                            ),
+                    child: Builder(
+                      builder: (context) {
+                        final resolvedSenderUrl = BackendConfig.resolvePhotoUrl(
+                          notification.senderPhotoUrl,
+                        );
+                        if (resolvedSenderUrl.isNotEmpty) {
+                          return Image.network(
+                            resolvedSenderUrl,
                             width: 46,
                             height: 46,
                             fit: BoxFit.cover,
@@ -581,32 +651,35 @@ class _MessengerBannerCard extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                          )
-                        : Center(
-                            child: notification.isFamilyInvitation
-                                ? const Icon(
-                                    Icons.mark_email_unread_rounded,
+                          );
+                        }
+                        return Center(
+                          child: notification.isFamilyInvitation
+                              ? const Icon(
+                                  Icons.mark_email_unread_rounded,
+                                  color: Color(0xFF0084FF),
+                                  size: 22,
+                                )
+                              : notification.isFamilyAlert
+                              ? const Icon(
+                                  Icons.notifications_active_rounded,
+                                  color: Color(0xFF0084FF),
+                                  size: 22,
+                                )
+                              : Text(
+                                  notification.senderName.isNotEmpty
+                                      ? notification.senderName[0]
+                                            .toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
                                     color: Color(0xFF0084FF),
-                                    size: 22,
-                                  )
-                                : notification.isFamilyAlert
-                                ? const Icon(
-                                    Icons.notifications_active_rounded,
-                                    color: Color(0xFF0084FF),
-                                    size: 22,
-                                  )
-                                : Text(
-                                    notification.senderName.isNotEmpty
-                                        ? notification.senderName[0]
-                                              .toUpperCase()
-                                        : '?',
-                                    style: const TextStyle(
-                                      color: Color(0xFF0084FF),
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 19,
-                                    ),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 19,
                                   ),
-                          ),
+                                ),
+                        );
+                      },
+                    ),
                   ),
                   Positioned(
                     right: -2,
