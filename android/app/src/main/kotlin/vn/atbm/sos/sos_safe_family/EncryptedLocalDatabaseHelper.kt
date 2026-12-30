@@ -2,8 +2,7 @@ package vn.atbm.sos.sos_safe_family
 
 import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 
 /**
  * Cơ sở dữ liệu SQLite cục bộ được mã hóa (Encrypted Local Database).
@@ -15,21 +14,24 @@ import android.database.sqlite.SQLiteOpenHelper
  * - Trong tệp SQLite vật lý không bao giờ tồn tại tọa độ, nội dung SOS hay nhật ký plaintext.
  * - Hỗ trợ cô lập và xóa sạch dữ liệu theo từng `owner_uid` khi đăng xuất.
  */
-class EncryptedLocalDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
+class EncryptedLocalDatabaseHelper(context: Context) : java.io.Closeable {
+    private val store = CipherStore(context.applicationContext, ::createSchema)
+    private val writableDatabase get() = store.database()
+    private val readableDatabase get() = writableDatabase
+    @Synchronized override fun close() = store.close()
 
     companion object {
         const val DB_NAME = "sos_safe_family_encrypted.db"
         const val DB_VERSION = 1
 
-        private val ALLOWED_TABLES = setOf(
+        internal val ALLOWED_TABLES = setOf(
             "encrypted_sos_history",
             "encrypted_location_cache",
             "encrypted_security_logs"
         )
     }
 
-    override fun onCreate(db: SQLiteDatabase) {
+    private fun createSchema(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS encrypted_sos_history (
@@ -73,10 +75,6 @@ class EncryptedLocalDatabaseHelper(context: Context) :
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Phiên bản khởi tạo v1; bảo toàn schema khi nâng cấp tương lai.
-    }
-
     private fun validateTable(table: String): String {
         require(ALLOWED_TABLES.contains(table)) {
             "Unsupported encrypted local table: $table"
@@ -84,7 +82,7 @@ class EncryptedLocalDatabaseHelper(context: Context) :
         return table
     }
 
-    fun upsertRecord(
+    @Synchronized fun upsertRecord(
         table: String,
         recordId: String,
         ownerUid: String,
@@ -98,15 +96,15 @@ class EncryptedLocalDatabaseHelper(context: Context) :
             put("encrypted_blob", encryptedBlob)
             put("updated_at", updatedAt)
         }
-        writableDatabase.insertWithOnConflict(
+        check(writableDatabase.insertWithOnConflict(
             safeTable,
             null,
             values,
             SQLiteDatabase.CONFLICT_REPLACE
-        )
+        ) != -1L)
     }
 
-    fun queryRecords(
+    @Synchronized fun queryRecords(
         table: String,
         ownerUid: String,
         limit: Int = 100
@@ -139,7 +137,7 @@ class EncryptedLocalDatabaseHelper(context: Context) :
         return result
     }
 
-    fun getRawBlob(table: String, recordId: String): String? {
+    @Synchronized fun getRawBlob(table: String, recordId: String): String? {
         val safeTable = validateTable(table)
         readableDatabase.query(
             safeTable,
@@ -155,7 +153,7 @@ class EncryptedLocalDatabaseHelper(context: Context) :
         }
     }
 
-    fun deleteOwnerData(ownerUid: String): Int {
+    @Synchronized fun deleteOwnerData(ownerUid: String): Int {
         var total = 0
         for (table in ALLOWED_TABLES) {
             total += writableDatabase.delete(table, "owner_uid = ?", arrayOf(ownerUid))
@@ -163,23 +161,23 @@ class EncryptedLocalDatabaseHelper(context: Context) :
         return total
     }
 
-    fun wipeAll() {
+    @Synchronized fun wipeAll() {
         for (table in ALLOWED_TABLES) {
             writableDatabase.delete(table, null, null)
         }
     }
 
-    fun getStats(context: Context): Map<String, Any> {
+    @Synchronized fun getStats(context: Context): Map<String, Any> {
         val counts = mutableMapOf<String, Int>()
         for (table in ALLOWED_TABLES) {
-            readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { cursor ->
+            readableDatabase.rawQuery("SELECT COUNT(*) FROM $table").use { cursor ->
                 counts[table] = if (cursor.moveToFirst()) cursor.getInt(0) else 0
             }
         }
         val dbFile = context.getDatabasePath(DB_NAME)
         return mapOf(
             "databaseName" to DB_NAME,
-            "encryption" to "AES-256-GCM (Keystore DEK)",
+            "encryption" to "SQLCipher + AES-256-GCM (Android Keystore)",
             "fileExists" to dbFile.exists(),
             "fileSizeBytes" to (if (dbFile.exists()) dbFile.length() else 0L),
             "tableCounts" to counts

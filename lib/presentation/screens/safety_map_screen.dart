@@ -17,6 +17,7 @@ import 'package:sos_safe_family/data/models/geofence.dart';
 import 'package:sos_safe_family/data/models/journey_session.dart';
 import 'package:sos_safe_family/data/services/directions_service.dart';
 import 'package:sos_safe_family/data/services/geofence_service.dart';
+import 'package:sos_safe_family/data/services/backend_api_client.dart';
 import 'package:sos_safe_family/data/services/trip_share_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/family_chat_screen.dart';
@@ -867,7 +868,7 @@ class _MapScreenState extends State<MapScreen> {
     final appState = AppScope.read(context);
     final lookupCode = await showDialog<String>(
       context: context,
-      builder: (_) => _TripShareDialog(appState: appState),
+      builder: (_) => TripShareDialog(appState: appState),
     );
     if (lookupCode == null || !mounted) return;
     try {
@@ -1878,16 +1879,36 @@ class _InfoRow extends StatelessWidget {
   }
 }
 
-class _TripShareDialog extends StatefulWidget {
-  const _TripShareDialog({this.appState});
-
-  final AppState? appState;
-
-  @override
-  State<_TripShareDialog> createState() => _TripShareDialogState();
+enum TripSharePublishState {
+  loading,
+  published,
+  publishedLinkFailed,
+  definiteFailure,
+  unknownOutcome,
 }
 
-class _TripShareDialogState extends State<_TripShareDialog> {
+class TripShareDialog extends StatefulWidget {
+  const TripShareDialog({
+    super.key,
+    this.appState,
+    this.publishOverride,
+    this.linkOverride,
+    this.verifyOverride,
+    this.revokeOverride,
+  });
+
+  final AppState? appState;
+  // Hook kiểm thử widget cho các nhánh publish/link/unknown.
+  final Future<TripShare> Function(TripShare share)? publishOverride;
+  final Future<String?> Function(String code)? linkOverride;
+  final Future<TripShareVerifyResult> Function(TripShare share)? verifyOverride;
+  final Future<void> Function(String? journeyId, String? codeHash)? revokeOverride;
+
+  @override
+  State<TripShareDialog> createState() => _TripShareDialogState();
+}
+
+class _TripShareDialogState extends State<TripShareDialog> {
   final TripShareService _service = TripShareService();
   final TextEditingController _lookupCtrl = TextEditingController();
   String? _code;
@@ -1898,6 +1919,9 @@ class _TripShareDialogState extends State<_TripShareDialog> {
   bool _isLoading = true;
   bool _persistedToBackend = false;
   String? _lookupError;
+  String? _publishError;
+  bool _revoked = false;
+  TripSharePublishState _publishState = TripSharePublishState.loading;
 
   @override
   void initState() {
@@ -1907,29 +1931,170 @@ class _TripShareDialogState extends State<_TripShareDialog> {
 
   Future<void> _initTrip() async {
     final (code, share) = await _service.createTripShare();
-    TripShare savedShare = share;
-    bool persisted = false;
+    _code = code;
+    _share = share;
     final appState = widget.appState;
+    TripShare savedShare;
+    try {
+      savedShare = widget.publishOverride != null
+          ? await widget.publishOverride!(share)
+          : await appState!.publishTripShare(share: share);
+    } catch (e) {
+      debugPrint('[TripShareDialog] publishTripShare failed: $e');
+      if (!mounted) return;
+      // Server đã phản hồi từ chối (BackendApiException/StateError chưa kết
+      // nối cấu hình) = thất bại chắc chắn, được tạo mã mới khi thử lại.
+      // Mất phản hồi/timeout = chưa xác định: server có thể đã ghi, không tự
+      // tạo mã mới, chỉ kiểm tra/truy hồi hoặc thu hồi đúng phiên này.
+      // Chỉ 4xx (server phản hồi từ chối) mới là thất bại chắc chắn.
+      // 5xx có thể xảy ra SAU khi server đã ghi -> unknownOutcome.
+      // Definite chỉ khi status + mã nghiệp vụ chứng minh request bị từ
+      // chối trước khi ghi. 422/409 không rõ mã, 408/429/5xx/timeout đều
+      // là unknownOutcome, không cho tạo lại mã.
+      const definiteCodes = {
+        'SHARE_EXPIRY_REQUIRED',
+        'SHARE_EXPIRY_INVALID',
+        'SHARE_EXPIRY_IN_PAST',
+        'SHARE_EXPIRY_TOO_LONG',
+        'SHARE_CODE_EXPIRED_ROTATE_REQUIRED',
+        'SHARE_CODE_IN_USE',
+        'JOURNEY_SHARE_CONFLICT',
+        'FAMILY_REQUIRED',
+      };
+      final definite = e is StateError ||
+          (e is BackendApiException &&
+              e.code != null &&
+              definiteCodes.contains(e.code) &&
+              e.statusCode >= 400 &&
+              e.statusCode < 500);
+      setState(() {
+        _publishState = definite
+            ? TripSharePublishState.definiteFailure
+            : TripSharePublishState.unknownOutcome;
+        _publishError = definite
+            ? 'Máy chủ chưa chấp nhận chia sẻ hành trình. Mã chưa có hiệu lực, vui lòng thử lại.'
+            : 'Chưa xác định được kết quả do mất phản hồi. Mã có thể đã được tạo trên máy chủ; hãy kiểm tra lại hoặc thu hồi phiên này, không tạo mã mới.';
+        _isLoading = false;
+      });
+      return;
+    }
+    // Đã tạo trên server. Tạo link lỗi riêng không phủ nhận mã đã hiệu lực.
     String? guestShareLink;
-    if (appState != null) {
-      try {
-        savedShare = await appState.publishTripShare(share: share);
-        persisted = true;
-        guestShareLink = await appState.buildCurrentJourneyGuestShareLink(code);
-      } catch (e) {
-        debugPrint('[TripShareDialog] publishTripShare skipped: $e');
-      }
+    var linkFailed = false;
+    try {
+      guestShareLink = widget.linkOverride != null
+          ? await widget.linkOverride!(code)
+          : await appState!.buildCurrentJourneyGuestShareLink(code);
+    } catch (e) {
+      debugPrint('[TripShareDialog] build link failed: $e');
+      linkFailed = true;
     }
     if (mounted) {
       setState(() {
-        _code = code;
         _share = savedShare;
         _guestShareLink = guestShareLink;
-        _persistedToBackend = persisted;
+        _persistedToBackend = true;
+        _publishState = linkFailed
+            ? TripSharePublishState.publishedLinkFailed
+            : TripSharePublishState.published;
         _remainingSeconds = savedShare.remainingSecondsAt(DateTime.now());
         _isLoading = false;
       });
       _startTimer();
+    }
+  }
+
+  Future<void> _verifyUnknownOutcome() async {
+    final share = _share;
+    if (share == null) return;
+    setState(() => _isLoading = true);
+    try {
+      final result = widget.verifyOverride != null
+          ? await widget.verifyOverride!(share)
+          : await widget.appState!.verifyTripSharePublished(share);
+      if (!mounted) return;
+      if (result.status == TripShareVerifyStatus.unknown) {
+        // Chưa thể xác minh: giữ UNKNOWN, không tạo mã mới.
+        setState(() => _isLoading = false);
+        return;
+      }
+      if (result.status == TripShareVerifyStatus.notFound) {
+        setState(() {
+          _publishState = TripSharePublishState.definiteFailure;
+          _publishError =
+              'Máy chủ không có mã này. Mã chưa có hiệu lực, vui lòng thử lại.';
+          _isLoading = false;
+        });
+        return;
+      }
+      final verified = result.share!;
+      setState(() {
+        _share = verified;
+        _persistedToBackend = true;
+        _publishState = TripSharePublishState.published;
+        _publishError = null;
+        _remainingSeconds = verified.remainingSecondsAt(DateTime.now());
+        _isLoading = false;
+      });
+      _startTimer();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _revokeShare() async {
+    try {
+      // Phiên unknown chưa biết journeyId: truy hồi đúng phiên trước khi
+      // thu hồi, tuyệt đối không fallback hành trình hiện tại khác.
+      if (_share?.tripId == null) {
+        final result = widget.verifyOverride != null
+            ? await widget.verifyOverride!(_share!)
+            : await widget.appState!.verifyTripSharePublished(_share!);
+        if (!mounted) return;
+        if (result.status == TripShareVerifyStatus.unknown) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  'Chưa xác minh được phiên chia sẻ, chưa thu hồi. Vui lòng kiểm tra lại khi có kết nối.'),
+            ),
+          );
+          return;
+        }
+        if (result.status == TripShareVerifyStatus.notFound) {
+          setState(() {
+            _publishState = TripSharePublishState.definiteFailure;
+            _publishError =
+                'Máy chủ không có mã này. Mã chưa có hiệu lực, vui lòng thử lại.';
+          });
+          return;
+        }
+        _share = result.share;
+      }
+      if (widget.revokeOverride != null) {
+        await widget.revokeOverride!(_share?.tripId, _share?.codeHash);
+      } else {
+        await widget.appState?.revokeTripShare(
+          journeyId: _share?.tripId,
+          codeHash: _share?.codeHash,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _revoked = true;
+        _persistedToBackend = false;
+        _guestShareLink = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đã thu hồi mã khách. Hành trình gia đình vẫn tiếp tục.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chưa thu hồi được mã, vui lòng thử lại.')),
+      );
     }
   }
 
@@ -1992,7 +2157,40 @@ class _TripShareDialogState extends State<_TripShareDialog> {
               height: 120,
               child: Center(child: CircularProgressIndicator()),
             )
-          : SingleChildScrollView(
+          : _publishError != null
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline_rounded,
+                        color: Colors.red, size: 36),
+                    const SizedBox(height: 10),
+                    Text(_publishError!, textAlign: TextAlign.center),
+                    const SizedBox(height: 14),
+                    if (_publishState ==
+                        TripSharePublishState.unknownOutcome) ...[
+                      FilledButton(
+                        onPressed: _verifyUnknownOutcome,
+                        child: const Text('Kiểm tra lại kết quả'),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: _revokeShare,
+                        child: const Text('Thu hồi phiên này'),
+                      ),
+                    ] else
+                      FilledButton(
+                        onPressed: () {
+                          setState(() {
+                            _publishError = null;
+                            _isLoading = true;
+                          });
+                          _initTrip();
+                        },
+                        child: const Text('Thử lại'),
+                      ),
+                  ],
+                )
+              : SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,
@@ -2067,6 +2265,34 @@ class _TripShareDialogState extends State<_TripShareDialog> {
                           ),
                         ),
                       ],
+                    ),
+                  ],
+                  if (_publishState ==
+                      TripSharePublishState.publishedLinkFailed) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Mã đã có hiệu lực trên máy chủ, nhưng chưa tạo được liên kết theo dõi. Hãy dùng mã 6 số ở trên.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.orange),
+                    ),
+                  ],
+                  if (_persistedToBackend && !_revoked) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.block_rounded, size: 18),
+                        label: const Text('Thu hồi mã khách'),
+                        onPressed: _revokeShare,
+                      ),
+                    ),
+                  ],
+                  if (_revoked) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Mã khách đã bị thu hồi. Hành trình gia đình vẫn tiếp tục.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.red),
                     ),
                   ],
                   if (_guestShareLink != null) ...[

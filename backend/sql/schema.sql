@@ -754,6 +754,10 @@ CREATE TABLE IF NOT EXISTS journeys (
   recipient_keys_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   share_code_hash CHAR(64) NULL CHECK (share_code_hash IS NULL OR share_code_hash ~ '^[a-f0-9]{64}$'),
   expires_at TIMESTAMPTZ NULL,
+  -- Đợt 2.1: có mã chia sẻ thì bắt buộc có thời hạn hữu hạn (backend đặt
+  -- mặc định 60 phút, trần 24 giờ; DB chặn bản ghi mã không hạn).
+  CONSTRAINT chk_journeys_share_code_requires_expiry
+    CHECK (share_code_hash IS NULL OR expires_at IS NOT NULL),
   cancel_reason TEXT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -799,10 +803,22 @@ CREATE TRIGGER trg_user_key_backups_updated_at
 
 -- 21. FCM Push Token thiết bị — Owner only
 CREATE TABLE IF NOT EXISTS user_fcm_tokens (
-  uid VARCHAR(128) PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+  uid VARCHAR(128) NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+  device_id VARCHAR(128) NOT NULL,
   fcm_token TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (uid, device_id),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- initDb runs this file before migrations on existing installations as well.
+-- On the original single-device table migration 007 creates the index instead.
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='user_fcm_tokens'::regclass
+             AND attname='enabled' AND NOT attisdropped) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_fcm_live_token ON user_fcm_tokens(fcm_token) WHERE enabled;
+  END IF;
+END $$;
 
 DROP TRIGGER IF EXISTS trg_user_fcm_tokens_updated_at ON user_fcm_tokens;
 CREATE TRIGGER trg_user_fcm_tokens_updated_at
@@ -1266,9 +1282,16 @@ BEGIN
   WHERE is_ephemeral = TRUE AND ephemeral_until IS NOT NULL AND ephemeral_until < CURRENT_TIMESTAMP;
   GET DIAGNOSTICS v_msg = ROW_COUNT;
 
+  -- Bản ghi cũ có mã nhưng không hạn: chỉ thu hồi quyền guest (gỡ mã),
+  -- bảo toàn hành trình gốc, không tự kết thúc hành trình gia đình.
+  UPDATE journeys
+  SET share_code_hash = NULL
+  WHERE share_code_hash IS NOT NULL AND expires_at IS NULL;
+
   UPDATE journeys
   SET status = 'expired'
-  WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP;
+  WHERE status = 'active'
+    AND expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP;
   GET DIAGNOSTICS v_jny = ROW_COUNT;
 
   RETURN QUERY SELECT v_inv, v_msg, v_jny;

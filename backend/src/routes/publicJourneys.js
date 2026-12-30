@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
-import { createGuestLookupRateLimit } from '../middleware/rateLimit.js';
+import { createGuestCodeAttemptLimiter } from '../middleware/rateLimit.js';
 import {
   buildPublicGuestJourneyResponse,
   hashShareCode,
@@ -12,22 +12,41 @@ export function createPublicJourneysRouter({
   telemetry = null,
   enableRateLimit = true,
   guestLookupRateLimitOptions = {},
+  guestCodeAttemptLimiter = null,
 }) {
   const router = Router();
   const failedAttemptsByIp = new Map();
   const FAIL_WINDOW_MS = 15 * 60 * 1000;
   const BRUTE_FORCE_THRESHOLD = guestLookupRateLimitOptions.bruteForceThreshold ?? 5;
 
-  const lookupLimiter = enableRateLimit
-    ? createGuestLookupRateLimit({
-        ...guestLookupRateLimitOptions,
-        telemetry,
-      })
-    : null;
+  // Quota dùng chung với Socket.IO guest:join_journey khi app truyền
+  // limiter của realtime hub; đứng riêng thì tự tạo store riêng.
+  const activeGuestLimiter = guestCodeAttemptLimiter ??
+    createGuestCodeAttemptLimiter({
+      telemetry,
+      windowMs: guestLookupRateLimitOptions.windowMs,
+      maxFailures:
+        guestLookupRateLimitOptions.maxFailures ?? guestLookupRateLimitOptions.max,
+      maxTotal: guestLookupRateLimitOptions.maxTotal,
+    });
+  const lookupLimiter = enableRateLimit ? activeGuestLimiter.middleware : null;
+
+  const MAX_TRACKED_IPS = 10000;
+
+  function pruneFailedAttempts(now) {
+    for (const [key, record] of failedAttemptsByIp.entries()) {
+      if (now - record.firstAt > FAIL_WINDOW_MS) failedAttemptsByIp.delete(key);
+    }
+    // Trần cứng chống Map tăng vô hạn khi bị quét từ nhiều IP giả.
+    while (failedAttemptsByIp.size > MAX_TRACKED_IPS) {
+      failedAttemptsByIp.delete(failedAttemptsByIp.keys().next().value);
+    }
+  }
 
   function recordFailedAttempt(ip) {
     const key = ip || 'anonymous';
     const now = Date.now();
+    pruneFailedAttempts(now);
     const existing = failedAttemptsByIp.get(key);
     if (!existing || now - existing.firstAt > FAIL_WINDOW_MS) {
       failedAttemptsByIp.set(key, { count: 1, firstAt: now });

@@ -10,7 +10,12 @@ import {
 } from './config/proxyTrust.js';
 import { createPostgresRepositories } from './repositories/index.js';
 import { createAuthMiddleware } from './middleware/auth.js';
-import { apiRateLimit } from './middleware/rateLimit.js';
+import {
+  createAntiSpamRateLimit,
+  createApiRateLimit,
+  createGuestCodeAttemptLimiter,
+  createMemoryRateLimitStore,
+} from './middleware/rateLimit.js';
 import { errorHandler, httpError } from './middleware/errorHandler.js';
 import { createHealthRouter } from './routes/health.js';
 import { createUsersRouter } from './routes/users.js';
@@ -42,7 +47,7 @@ export function createApp({
   repos,
   db,
   realtime = null,
-  fcmService = createFcmService(),
+  fcmService,
   telemetryService = null,
   deadManWatchdog = null,
   familyWatchdog = null,
@@ -54,17 +59,32 @@ export function createApp({
   sosRateLimitOptions,
   guestLookupRateLimitOptions,
   avatarRateLimitOptions,
+  byCodeRateLimitOptions,
+  familyJoinRateLimitOptions,
+  antiSpamRateLimitOptions = {},
+  healthRateLimitOptions = {},
+  rateLimitStore,
   trustProxySetting,
   enforceHttps,
   nowProvider,
 } = {}) {
   const activeRepos =
     repos ?? createPostgresRepositories(db ?? createPostgresDb(), { nowProvider });
+  if (fcmService === undefined) fcmService = createFcmService({ users: activeRepos.users });
   const activeAuth =
     authMiddleware ?? createAuthMiddleware(tokenVerifier, { repos: activeRepos });
   const activeTelemetry =
     telemetryService ??
     createSecurityTelemetryService({ repos: activeRepos, realtime });
+  // Một quota store cho REST + Socket.IO: ưu tiên store của realtime hub
+  // (server tạo hub trước app) để guest lookup/join và chống spam không
+  // tách quota theo transport.
+  const activeRateLimitStore =
+    rateLimitStore ??
+    realtime?.rateLimitStore ??
+    createMemoryRateLimitStore({
+      nowProvider: antiSpamRateLimitOptions.nowProvider,
+    });
   const activeWatchdog =
     deadManWatchdog ??
     createDeadManWatchdogService({
@@ -125,9 +145,19 @@ export function createApp({
   app.use(cors({ origin: resolveCorsOriginOption(), credentials: true }));
   app.use(express.json({ limit: '6mb' }));
   if (enableRateLimit) {
-    app.use('/api', apiRateLimit);
+    app.use('/api', createApiRateLimit({ telemetry: activeTelemetry }));
   }
 
+  if (enableRateLimit) {
+    // /health ping database và không có auth: giới hạn theo IP tin cậy.
+    // 300/phút/IP đủ cho health-check + nhiều thiết bị debug cùng NAT dò
+    // backend; Release không probe /health trước SOS.
+    app.use('/health', createApiRateLimit({
+      telemetry: activeTelemetry,
+      windowMs: healthRateLimitOptions.windowMs ?? 60_000,
+      max: healthRateLimitOptions.max ?? 300,
+    }));
+  }
   app.use(createHealthRouter({ repos: activeRepos }));
 
   // Ảnh đại diện công khai (không auth, xem giải thích riêng tư trong
@@ -142,11 +172,30 @@ export function createApp({
       telemetry: activeTelemetry,
       enableRateLimit,
       guestLookupRateLimitOptions,
+      guestCodeAttemptLimiter:
+        realtime?.guestCodeAttemptLimiter ??
+        createGuestCodeAttemptLimiter({
+          store: activeRateLimitStore,
+          telemetry: activeTelemetry,
+          windowMs: guestLookupRateLimitOptions?.windowMs,
+          maxFailures:
+            guestLookupRateLimitOptions?.maxFailures ??
+            guestLookupRateLimitOptions?.max,
+          maxTotal: guestLookupRateLimitOptions?.maxTotal,
+        }),
     }),
   );
 
   const api = express.Router();
   api.use(activeAuth);
+  if (enableRateLimit) {
+    // Sau auth: khóa quota theo UID đã xác thực, đặt chỗ trước handler.
+    api.use(createAntiSpamRateLimit({
+      store: activeRateLimitStore,
+      telemetry: activeTelemetry,
+      options: antiSpamRateLimitOptions,
+    }));
+  }
   api.use(createProtectionHealthRouter({ repos: activeRepos, realtime, fcmService }));
   api.use(createDisasterModeRouter({ repos: activeRepos, realtime, fcmService }));
   if (enableSosDrill) {
@@ -191,13 +240,29 @@ export function createApp({
       sosRateLimitOptions,
     }),
   );
-  api.use('/journeys', createJourneysRouter({ repos: activeRepos, realtime }));
+  api.use(
+    '/journeys',
+    createJourneysRouter({
+      repos: activeRepos,
+      realtime,
+      telemetry: activeTelemetry,
+      enableRateLimit,
+      byCodeRateLimitOptions,
+    }),
+  );
   api.use(
     '/families',
-    createFamiliesRouter({ repos: activeRepos, realtime, fcmService }),
+    createFamiliesRouter({
+      repos: activeRepos,
+      realtime,
+      fcmService,
+      telemetry: activeTelemetry,
+      enableRateLimit,
+      joinRateLimitOptions: familyJoinRateLimitOptions,
+    }),
   );
-  api.use('/chats', createChatsRouter({ repos: activeRepos, realtime }));
-  api.use('/calls', createCallsRouter({ repos: activeRepos, realtime }));
+  api.use('/chats', createChatsRouter({ repos: activeRepos, realtime, fcmService }));
+  api.use('/calls', createCallsRouter({ repos: activeRepos, realtime, fcmService }));
   api.use('/devices', createDevicesRouter({ repos: activeRepos, telemetry: activeTelemetry }));
   api.use(
     '/dead-man-switches',
@@ -241,6 +306,7 @@ export function createApp({
   app.use('/api', api);
   app.use(errorHandler);
   app.locals.familyWatchdog = activeFamilyWatchdog;
+  app.locals.rateLimitStore = activeRateLimitStore;
 
   return app;
 }

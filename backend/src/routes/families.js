@@ -1,8 +1,10 @@
 import { breakDecision, publicBreak } from '../services/locationBreak.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { notifyRecipients } from '../services/fcmService.js';
 import { httpError } from '../middleware/errorHandler.js';
 import { createFamilyAlert } from '../services/familyAlerts.js';
+import { createCodeAttemptRateLimit } from '../middleware/rateLimit.js';
 
 const ROLES = new Set(['parent', 'child', 'elder']);
 const REPEATS = new Set(['none', 'daily', 'weekly']);
@@ -25,7 +27,14 @@ function todayVietnamDateString(now = new Date()) {
  * việc nhà (occurrence + reminder). Phụ huynh (parent) quản trị; con (child)
  * nhận việc/cảnh báo. Ngoài gia đình bị 403 ở mọi endpoint theo familyId.
  */
-export function createFamiliesRouter({ repos, realtime = null, fcmService = null } = {}) {
+export function createFamiliesRouter({
+  repos,
+  realtime = null,
+  fcmService = null,
+  telemetry = null,
+  enableRateLimit = true,
+  joinRateLimitOptions = {},
+} = {}) {
   const router = Router();
 
   const badRequest = (msg) => httpError(400, 'BAD_REQUEST', msg);
@@ -216,7 +225,15 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
   });
 
   // Tham gia bằng mã mời 6 số (dùng 1 lần, TTL 10 phút).
-  router.post('/join', async (req, res, next) => {
+  // Limiter riêng chống brute-force: chỉ tính lần nhập sai/thất bại theo UID+IP.
+  const joinLimiter = enableRateLimit
+    ? createCodeAttemptRateLimit({
+        limiterName: 'family_join_code',
+        telemetry,
+        ...joinRateLimitOptions,
+      })
+    : null;
+  router.post('/join', ...(joinLimiter ?? []), async (req, res, next) => {
     try {
       const code = String(req.body?.code ?? '').trim();
       if (!/^\d{6}$/.test(code)) return next(badRequest('code must be a 6-digit string'));
@@ -1275,6 +1292,8 @@ export function createFamiliesRouter({ repos, realtime = null, fcmService = null
       });
       realtime?.emitToRoom?.(`chat:${chat.chatId}`, 'chat:message', message);
       realtime?.emitToUsers(chat.members, 'chat:message', message);
+      void notifyRecipients(repos.users, chat.members, req.uid, fcmService?.sendChatNotification,
+        { chatId: chat.chatId, messageId: message.id, familyId: family.id });
       res.status(201).json({ chat, message });
     } catch (err) { next(err); }
   });

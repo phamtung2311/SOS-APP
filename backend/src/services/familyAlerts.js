@@ -20,6 +20,7 @@ export async function createFamilyAlert({
   recipientUids = null,
   createdAt = null,
   skipFcm = false,
+  excludePushUids = null,
 }) {
   const alert = await repos.families.createAlert({
     id: `falert_${crypto.randomUUID()}`,
@@ -43,8 +44,9 @@ export async function createFamilyAlert({
     realtime?.emitToUsers(targets, 'family:alert', alert);
   }
   try {
-    const tokenRows = !skipFcm && targets.length
-      ? await repos.users?.getFcmTokensByUids?.(targets)
+    const pushTargets = targets.filter(uid => !excludePushUids?.has(uid));
+    const tokenRows = !skipFcm && pushTargets.length
+      ? await repos.users?.getFcmTokensByUids?.(pushTargets)
       : [];
     const tokens = (Array.isArray(tokenRows) ? tokenRows : [])
       .map((row) => (typeof row === 'string' ? row : row.fcmToken ?? row.fcm_token))

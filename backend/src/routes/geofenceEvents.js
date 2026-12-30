@@ -93,6 +93,7 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
       }
       realtime?.emitToUsers([...targets], 'geofence:event', event);
 
+      const notifiedGuardians = new Set();
       if (isGuardianExit && fcmService?.sendGeofenceExitNotification) {
         try {
           const recipientUids = [...targets].filter((uid) => uid && uid !== req.uid);
@@ -108,11 +109,14 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
             .filter((t) => typeof t === 'string' && t.trim().length > 0);
 
           if (targetTokens.length > 0) {
-            await fcmService.sendGeofenceExitNotification({
+            const delivery = await fcmService.sendGeofenceExitNotification({
               tokens: targetTokens,
               event,
               senderUid: req.uid,
             });
+            if (delivery?.sent > 0 && !delivery.failed) {
+              for (const uid of recipientUids) notifiedGuardians.add(uid);
+            }
           }
         } catch (fcmErr) {
           console.warn(
@@ -155,6 +159,7 @@ export function createGeofenceEventsRouter({ repos, realtime, fcmService }) {
             familyId: m.familyId,
             childUid: req.uid,
             type: alertType,
+            excludePushUids: notifiedGuardians,
             title:
               alertType === 'safe_zone_exit'
                 ? 'Con đã rời vùng an toàn'

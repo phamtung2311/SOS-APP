@@ -4,8 +4,13 @@ import {
   compileTrustedProxyPolicy,
   isRequestSecureViaTrustedProxy,
   resolvePeerTrustEvaluator,
+  resolveTrustedClientIp,
 } from '../config/proxyTrust.js';
 import { resolveUserAuthContext, verifyIdToken } from '../middleware/auth.js';
+import {
+  createGuestCodeAttemptLimiter,
+  createMemoryRateLimitStore,
+} from '../middleware/rateLimit.js';
 import {
   buildPublicGuestJourneyResponse,
   hashShareCode,
@@ -19,6 +24,11 @@ export function createRealtimeHub({
   telemetry = null,
   guestJoinMaxAttempts = 10,
   guestJoinWindowMs = 15 * 60 * 1000,
+  guestJoinMaxTotalAttempts = 120,
+  socketJoinMaxPerMinute = 60,
+  socketConnectMaxPerMinute = 300,
+  rateLimitStore = null,
+  rateLimitNowProvider,
   enforceHttps,
   trustProxySetting,
 } = {}) {
@@ -37,6 +47,9 @@ export function createRealtimeHub({
     });
   }
 
+  const activeRateLimitStore = rateLimitStore ??
+    createMemoryRateLimitStore({ nowProvider: rateLimitNowProvider });
+
   const io = server
     ? new Server(server, {
         cors: { origin: resolveCorsOriginOption(), credentials: true },
@@ -48,6 +61,14 @@ export function createRealtimeHub({
           ) {
             return callback('HTTPS_REQUIRED', false);
           }
+          const clientIp = resolveTrustedClientIp(req, peerTrustEvaluator);
+          const reservation = activeRateLimitStore.reserve([{
+            scope: 'ip',
+            windowMs: 60_000,
+            max: socketConnectMaxPerMinute,
+            key: `socket_connect:ip:${clientIp}`,
+          }]);
+          if (!reservation.ok) return callback('RATE_LIMITED', false);
           return callback(null, true);
         },
       })
@@ -89,21 +110,69 @@ export function createRealtimeHub({
     };
   }
 
-  const guestJoinAttemptsByIp = new Map();
+  // Quota mã guest dùng chung REST public lookup + Socket guest join theo
+  // IP tin cậy. Chính sách tính thất bại giữ như 2.1.5: join không thành
+  // công (sai định dạng, mã không tồn tại, hết hạn, bị thu hồi, hành trình
+  // đã kết thúc) đều tính; join đúng mã còn hiệu lực hoàn chỗ thất bại.
+  // Lượt đang xử lý được đặt chỗ đồng bộ trước await repository nên
+  // concurrent không vượt giới hạn. Tổng lượt guest cũng có trần chống spam.
+  const guestCodeAttemptLimiter = createGuestCodeAttemptLimiter({
+    store: activeRateLimitStore,
+    telemetry,
+    windowMs: guestJoinWindowMs,
+    maxFailures: guestJoinMaxAttempts,
+    maxTotal: guestJoinMaxTotalAttempts,
+  });
+  const reserveGuestJoinAttempt = (ip) => guestCodeAttemptLimiter.reserve(ip);
 
-  function checkAndRecordGuestAttempt(ip) {
-    const key = ip || 'anonymous';
-    const now = Date.now();
-    const record = guestJoinAttemptsByIp.get(key);
-    if (!record || now - record.windowStart > guestJoinWindowMs) {
-      guestJoinAttemptsByIp.set(key, { count: 1, windowStart: now });
-      return { allowed: true, count: 1 };
+  // Thế hệ phòng guest theo hành trình: tăng mỗi lần đóng phòng (thu hồi/đổi
+  // mã/kết thúc/hết hạn) để join đang await repository phát hiện trạng thái
+  // đã đổi và xác thực lại thay vì vào phòng bằng quyền cũ.
+  const journeyGuestGeneration = new Map();
+  const guestGenerationOf = (journeyId) => journeyGuestGeneration.get(journeyId) ?? 0;
+
+  function clearGuestTimer(socket) {
+    if (socket.data.guestExpiryTimer) {
+      clearTimeout(socket.data.guestExpiryTimer);
+      socket.data.guestExpiryTimer = null;
     }
-    record.count += 1;
-    if (record.count > guestJoinMaxAttempts) {
-      return { allowed: false, count: record.count };
+  }
+
+  function scheduleGuestExpiry(socket, journeyId, codeHash, expiresAt) {
+    clearGuestTimer(socket);
+    socket.data.guestJourneyId = journeyId;
+    socket.data.guestCodeHash = codeHash;
+    const expiresMs = expiresAt ? new Date(expiresAt).getTime() : NaN;
+    if (!Number.isFinite(expiresMs)) return;
+    const delayMs = Math.max(0, expiresMs - Date.now());
+    socket.data.guestExpiryTimer = setTimeout(() => {
+      socket.data.guestExpiryTimer = null;
+      if (socket.data.guestJourneyId !== journeyId ||
+          socket.data.guestCodeHash !== codeHash) {
+        return;
+      }
+      socket.data.guestJourneyId = null;
+      socket.data.guestCodeHash = null;
+      socket.emit('journey:ended', {
+        journeyId,
+        status: 'expired',
+        expiresAt,
+        endedAt: expiresAt,
+        updatedAt: new Date().toISOString(),
+      });
+      socket.leave(`journey:${journeyId}`);
+    }, delayMs);
+    socket.data.guestExpiryTimer.unref?.();
+  }
+
+  function evictGuestSocket(socket, journeyId, payload) {
+    clearGuestTimer(socket);
+    if (socket.data.guestJourneyId === journeyId) {
+      socket.data.guestJourneyId = null;
+      socket.data.guestCodeHash = null;
     }
-    return { allowed: true, count: record.count };
+    if (payload) socket.emit('journey:ended', payload);
+    socket.leave(`journey:${journeyId}`);
   }
 
   if (io) {
@@ -154,6 +223,9 @@ export function createRealtimeHub({
         });
 
         socket.on('guest:leave_journey', () => {
+          clearGuestTimer(socket);
+          socket.data.guestJourneyId = null;
+          socket.data.guestCodeHash = null;
           for (const room of socket.rooms) {
             if (room.startsWith('journey:')) {
               socket.leave(room);
@@ -162,12 +234,31 @@ export function createRealtimeHub({
         });
 
         socket.on('guest:join_journey', async (payload, ack) => {
+          const clientIp = resolveTrustedClientIp(socket.request, peerTrustEvaluator);
+          // Đặt chỗ quota đồng bộ TRƯỚC mọi await: concurrent join không
+          // vượt giới hạn dù repository chậm.
+          const reservation = reserveGuestJoinAttempt(clientIp);
+          if (!reservation.ok) {
+            await telemetry?.recordEvent?.({
+              uid: null,
+              eventType: 'RATE_LIMIT_HIT',
+              severity: 'HIGH',
+              ipAddress: clientIp,
+              metadata: {
+                limiter: 'guest_socket_join_journey',
+                scope: reservation.blockedScope,
+              },
+            });
+            ack?.({
+              ok: false,
+              error: 'RATE_LIMITED',
+              code: 'GUEST_CODE_RATE_LIMITED',
+              retryAfterSeconds: reservation.retryAfterSeconds,
+            });
+            return;
+          }
+          let success = false;
           try {
-            const clientIp =
-              socket.handshake.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
-              socket.handshake.address ||
-              'anonymous';
-
             if (
               payload &&
               typeof payload === 'object' &&
@@ -177,39 +268,29 @@ export function createRealtimeHub({
               ack?.({ ok: false, error: 'ZERO_KNOWLEDGE_VIOLATION' });
               return;
             }
-
-            const rateCheck = checkAndRecordGuestAttempt(clientIp);
-            if (!rateCheck.allowed) {
-              await telemetry?.recordEvent?.({
-                uid: null,
-                eventType: 'RATE_LIMIT_HIT',
-                severity: 'HIGH',
-                ipAddress: clientIp,
-                metadata: {
-                  limiter: 'guest_socket_join_journey',
-                  attempts: rateCheck.count,
-                },
-              });
-              ack?.({ ok: false, error: 'RATE_LIMITED' });
-              return;
-            }
-
             const shareCode = String(payload?.shareCode ?? '').trim();
             if (!SHARE_CODE_RE.test(shareCode)) {
               ack?.({ ok: false, error: 'INVALID_SHARE_CODE' });
               return;
             }
-
             const codeHash = hashShareCode(shareCode);
-            const found = repos?.journeys?.getPublicGuestViewByCodeHash
-              ? await repos.journeys.getPublicGuestViewByCodeHash(codeHash)
-              : null;
-
+            const lookup = () => (repos?.journeys?.getPublicGuestViewByCodeHash
+              ? repos.journeys.getPublicGuestViewByCodeHash(codeHash)
+              : null);
+            const generationSnapshot = new Map(journeyGuestGeneration);
+            let found = await lookup();
+            const journeyId = found?.journey?.journeyId;
+            if (journeyId &&
+                (journeyGuestGeneration.get(journeyId) ?? 0) !==
+                  (generationSnapshot.get(journeyId) ?? 0)) {
+              // Phòng guest vừa bị đóng (revoke/rotate/complete) trong lúc
+              // await: tra lại để không vào phòng bằng quyền đã mất.
+              found = await lookup();
+            }
             if (!found) {
               ack?.({ ok: false, error: 'JOURNEY_NOT_FOUND' });
               return;
             }
-
             const guestPayload = buildPublicGuestJourneyResponse(found);
             if (!guestPayload || guestPayload.status !== 'active') {
               ack?.({
@@ -220,19 +301,26 @@ export function createRealtimeHub({
               });
               return;
             }
-
             for (const room of socket.rooms) {
-              if (room.startsWith('journey:')) {
-                socket.leave(room);
-              }
+              if (room.startsWith('journey:')) socket.leave(room);
             }
-
-            const targetRoom = `journey:${guestPayload.journeyId}`;
-            socket.join(targetRoom);
+            socket.join(`journey:${guestPayload.journeyId}`);
+            scheduleGuestExpiry(
+              socket, guestPayload.journeyId, codeHash, guestPayload.expiresAt,
+            );
+            success = true;
             ack?.({ ok: true, journey: guestPayload });
           } catch {
             ack?.({ ok: false, error: 'INTERNAL_ERROR' });
+          } finally {
+            reservation.release(success);
           }
+        });
+
+        socket.on('disconnect', () => {
+          clearGuestTimer(socket);
+          socket.data.guestJourneyId = null;
+          socket.data.guestCodeHash = null;
         });
 
         return;
@@ -246,6 +334,23 @@ export function createRealtimeHub({
       }
 
       socket.on('join', async (room, ack) => {
+        // Đặt chỗ quota đồng bộ trước kiểm tra thành viên async; leave
+        // không bị giới hạn để luôn rời phòng được.
+        const joinReservation = activeRateLimitStore.reserve([{
+          scope: 'uid',
+          windowMs: 60_000,
+          max: socketJoinMaxPerMinute,
+          key: `socket_join:uid:${uid}`,
+        }]);
+        if (!joinReservation.ok) {
+          ack?.({
+            ok: false,
+            error: 'RATE_LIMITED',
+            code: 'SOCKET_JOIN_RATE_LIMITED',
+            retryAfterSeconds: joinReservation.retryAfterSeconds,
+          });
+          return;
+        }
         try {
           if (typeof room !== 'string') {
             ack?.({ ok: false, error: 'INVALID_ROOM' });
@@ -303,6 +408,8 @@ export function createRealtimeHub({
 
   return {
     io,
+    rateLimitStore: activeRateLimitStore,
+    guestCodeAttemptLimiter,
     emitToUser(uid, event, payload) {
       if (!io || !uid) return;
       io.to(`user:${uid}`).emit(event, payload);
@@ -326,15 +433,101 @@ export function createRealtimeHub({
       if (!io || !targetUid) return;
       io.to(`user:${targetUid}`).emit('device:command', command);
     },
-    emitJourneyGuestUpdate(journeyId, guestPayload) {
+    async emitJourneyGuestUpdate(journeyId, guestPayload, session = {}) {
       if (!io || !journeyId || !guestPayload) return;
-      io.to(`journey:${journeyId}`).emit('journey:update', guestPayload);
-    },
-    emitJourneyGuestEnded(journeyId, guestPayload) {
-      if (!io || !journeyId) return;
+      if (guestPayload.journeyId !== journeyId) return;
+      const expectedShareCodeHash = session.expectedShareCodeHash ?? null;
+      if (!expectedShareCodeHash) return;
+      // Xác minh quyền/phiên hiện hành TRƯỚC cả update lẫn kết thúc:
+      // payload phiên cũ (kể cả đã hết hạn) không được đóng phiên mới.
+      const generationAtStart = guestGenerationOf(journeyId);
+      let current = null;
+      try {
+        current = await repos?.journeys?.getById?.(journeyId);
+        if (guestGenerationOf(journeyId) !== generationAtStart) return;
+      } catch {
+        return;
+      }
+      if (!current) return;
+      if (current.shareCodeHash !== expectedShareCodeHash) {
+        // Phiên đã rotate/revoke sang mã khác: payload cũ bị loại bỏ,
+        // không phát update và không phát ended cho guest phiên mới.
+        return;
+      }
+      const currentValid = current.status === 'active' &&
+        current.expiresAt &&
+        Date.now() < new Date(current.expiresAt).getTime();
+      if (!currentValid) {
+        // Expiry/revoke/kết thúc hợp lệ của đúng phiên này.
+        this.emitJourneyGuestEnded(journeyId, {
+          journeyId,
+          status: current.status === 'active' ? 'expired' : current.status,
+          expiresAt: current.expiresAt ?? null,
+          endedAt: new Date().toISOString(),
+          updatedAt: current.updatedAt ?? null,
+        }, { expectedShareCodeHash });
+        return;
+      }
+      // Phiên hiện hành còn hợp lệ: payload cũ hết hạn không đóng phiên,
+      // chỉ bỏ qua payload đó; update hợp lệ kế tiếp vẫn phát bình thường.
+      const payloadExpiresMs = guestPayload.expiresAt
+        ? new Date(guestPayload.expiresAt).getTime()
+        : NaN;
+      if (guestPayload.status !== 'active' ||
+          !Number.isFinite(payloadExpiresMs) ||
+          payloadExpiresMs <= Date.now()) {
+        return;
+      }
       const room = `journey:${journeyId}`;
-      io.to(room).emit('journey:ended', guestPayload ?? { journeyId, status: 'ended' });
-      io.in(room).socketsLeave(room);
+      for (const guestSocketId of [...(io.sockets.adapter.rooms.get(room) ?? [])]) {
+        const target = io.sockets.sockets.get(guestSocketId);
+        if (!target?.data?.isGuest || target.data.guestJourneyId !== journeyId) {
+          continue;
+        }
+        if (target.data.guestCodeHash !== current.shareCodeHash ||
+            target.data.guestCodeHash !== expectedShareCodeHash) {
+          evictGuestSocket(target, journeyId, {
+            journeyId, status: 'revoked',
+            expiresAt: current.expiresAt,
+            endedAt: new Date().toISOString(),
+            updatedAt: current.updatedAt ?? null,
+          });
+          continue;
+        }
+        scheduleGuestExpiry(
+          target, journeyId, target.data.guestCodeHash, current.expiresAt,
+        );
+        target.emit('journey:update', {
+          ...guestPayload,
+          expiresAt: current.expiresAt,
+        });
+      }
+    },
+    emitJourneyGuestEnded(journeyId, guestPayload, session = {}) {
+      if (!io || !journeyId) return;
+      journeyGuestGeneration.set(journeyId, guestGenerationOf(journeyId) + 1);
+      const room = `journey:${journeyId}`;
+      const payload = guestPayload ?? { journeyId, status: 'ended' };
+      for (const guestSocketId of [...(io.sockets.adapter.rooms.get(room) ?? [])]) {
+        const target = io.sockets.sockets.get(guestSocketId);
+        if (!target) continue;
+        // Ended ràng buộc phiên: chỉ đẩy guest của đúng mã bị kết thúc,
+        // guest phiên mới cùng journeyId không bị đóng nhầm.
+        if (session.expectedShareCodeHash &&
+            target.data?.guestCodeHash !== session.expectedShareCodeHash) {
+          continue;
+        }
+        evictGuestSocket(target, journeyId, payload);
+      }
+      // Dọn generation an toàn: chỉ xóa sau 60s nếu không có đóng phòng mới,
+      // đủ cho join/update đang chờ phát hiện thay đổi.
+      const generation = guestGenerationOf(journeyId);
+      const cleanup = setTimeout(() => {
+        if (guestGenerationOf(journeyId) === generation) {
+          journeyGuestGeneration.delete(journeyId);
+        }
+      }, 60 * 1000);
+      cleanup.unref?.();
     },
   };
 }

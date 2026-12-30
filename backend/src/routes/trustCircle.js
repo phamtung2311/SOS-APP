@@ -87,10 +87,10 @@ export function createTrustCircleRouter({
 
       realtime?.emitToUsers?.([targetUser.uid], 'trust_circle:invite', { contact });
       try {
-        const tokenRow = await repos.users?.getFcmToken?.(targetUser.uid);
-        if (tokenRow?.fcmToken) {
+        const rows = await repos.users?.getFcmTokensByUids?.([targetUser.uid]);
+        if (rows?.length) {
           await fcmService?.sendFamilyAlertNotification?.({
-            tokens: [tokenRow.fcmToken],
+            tokens: rows.map(row => row.fcmToken),
             title: 'Lời mời Vòng Tin Cậy',
             body: `${contact.ownerDisplayName ?? 'Người dùng'} muốn thêm bạn vào Vòng Tin Cậy khẩn cấp.`,
             data: { type: 'trust_circle_invite', contactId: contact.contactId },

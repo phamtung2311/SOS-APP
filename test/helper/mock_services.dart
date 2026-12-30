@@ -14,6 +14,19 @@ class FakeSecureStorageService extends SecureStorageService {
   @override
   bool get isKeystoreBacked => false;
 
+  @override
+  Future<String?> getLocalDbKey() async => memory['local_db_dek_v1'];
+
+  @override
+  Future<void> saveLocalDbKey(String base64Key) async {
+    memory['local_db_dek_v1'] = base64Key;
+  }
+
+  @override
+  Future<void> deleteLocalDbKey() async {
+    memory.remove('local_db_dek_v1');
+  }
+
   // --- X25519 Keys per UID ---
 
   @override

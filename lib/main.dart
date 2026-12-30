@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -17,6 +18,8 @@ import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
 import 'package:sos_safe_family/data/services/pinned_http_client.dart';
 import 'package:sos_safe_family/data/services/ringtone_service.dart';
+import 'package:sos_safe_family/data/services/native_security_service.dart';
+import 'package:sos_safe_family/data/services/secure_storage_service.dart';
 import 'package:sos_safe_family/presentation/screens/call_screen.dart';
 import 'package:sos_safe_family/presentation/screens/chat_list_screen.dart';
 import 'package:sos_safe_family/presentation/screens/fall_crash_countdown_screen.dart';
@@ -40,6 +43,12 @@ export 'package:sos_safe_family/presentation/widgets/sos/sos_emergency_banner.da
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
+@pragma('vm:entry-point')
+Future<void> handleBackgroundPush(RemoteMessage message) async {
+  // Android already displays the push. Do not create a second notification.
+  await NotificationService.instance.reconcile(message.notification?.android?.tag);
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   installPinnedBackendHttpOverrides(
@@ -54,9 +63,17 @@ void main() async {
   }
   try {
     await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(handleBackgroundPush);
   } catch (e) {
     debugPrint('[Firebase] Khởi tạo bỏ qua hoặc ngoại lệ: $e');
   }
+  try {
+    final desired = await SecureStorageService()
+            .getFlagSecureEnabled()
+            .timeout(const Duration(seconds: 3)) ??
+        kReleaseMode;
+    await const NativeSecurityService().setFlagSecure(desired);
+  } catch (_) {}
   runApp(const SOSFamilyApp());
 }
 
@@ -147,6 +164,12 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
             _isFallCrashScreenOpen = false;
           });
     };
+    _state.onPushTabRequested = () {
+      if (mounted && !_isFallCrashScreenOpen && _state.isSensitiveSessionUnlocked &&
+          _state.activeCallSession == null && _state.activeSos == null) {
+        navigatorKey.currentState?.popUntil((route) => route.isFirst);
+      }
+    };
     NotificationService.instance.initialize(
       onSelectNotification: (payload) {
         if (payload == null || payload.isEmpty) return;
@@ -223,11 +246,7 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
         );
       },
     );
-    // Kích hoạt cờ chống chụp màn hình nếu được cấu hình mặc định (bật trên Release mode để bảo vệ dữ liệu, cho phép chụp ảnh kiểm thử trên Debug mode)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (kReleaseMode && _state.flagSecureEnabled) {
-        _state.setFlagSecure(true);
-      }
       _state.initForegroundTask();
     });
   }
@@ -235,6 +254,7 @@ class _SOSFamilyAppState extends State<SOSFamilyApp> {
   @override
   void dispose() {
     _state.onFallCrashCountdownRequested = null;
+    _state.onPushTabRequested = null;
     _state.dispose();
     super.dispose();
   }

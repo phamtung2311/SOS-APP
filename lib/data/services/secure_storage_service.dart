@@ -64,7 +64,12 @@ class SecureStorageService {
   }
 
   /// Lấy hoặc sinh 1 lần UUID v4 bằng `Random.secure()` và lưu vào Keystore.
-  Future<String> getOrCreateDeviceId() async {
+  Future<String>? _pendingDeviceId;
+
+  Future<String> getOrCreateDeviceId() => _pendingDeviceId ??=
+      _resolveDeviceId().whenComplete(() => _pendingDeviceId = null);
+
+  Future<String> _resolveDeviceId() async {
     final existing = await getDeviceId();
     if (existing != null && existing.isNotEmpty) {
       return existing;
@@ -338,6 +343,25 @@ class SecureStorageService {
     }
   }
 
+  static const _flagSecureKey = 'flag_secure_enabled_v1';
+
+  Future<bool?> getFlagSecureEnabled() async {
+    try {
+      final raw = await _storage.read(key: _flagSecureKey);
+      if (raw == null) return null;
+      return raw == 'true';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveFlagSecureEnabled(bool enabled) async {
+    await _storage.write(
+      key: _flagSecureKey,
+      value: enabled ? 'true' : 'false',
+    );
+  }
+
   Future<void> saveSensitiveDataLockEnabled(bool enabled) async {
     try {
       await _storage.write(
@@ -357,13 +381,8 @@ class SecureStorageService {
     await _storage.write(key: _localDbDekKey, value: base64Key);
   }
 
-  Future<String?> getLocalDbKey() async {
-    try {
-      return await _storage.read(key: _localDbDekKey);
-    } catch (_) {
-      return null;
-    }
-  }
+  // A failed read must never be mistaken for an uninitialized database.
+  Future<String?> getLocalDbKey() => _storage.read(key: _localDbDekKey);
 
   Future<void> deleteLocalDbKey() async {
     try {

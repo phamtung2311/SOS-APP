@@ -644,17 +644,28 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
       };
     },
 
-    async saveFcmToken(uid, fcmToken) {
+    async saveFcmToken(uid, fcmToken, deviceId = 'legacy') {
       await ensureUserExists(db, uid);
-      await db.query(
-        `INSERT INTO user_fcm_tokens (uid, fcm_token) VALUES ($1, $2)
-         ON CONFLICT (uid) DO UPDATE SET fcm_token = EXCLUDED.fcm_token`,
-        [uid, fcmToken],
-      );
+      await db.withTransaction(async (tx) => {
+        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [fcmToken]);
+        await tx.query('DELETE FROM user_fcm_tokens WHERE fcm_token=$1 AND (uid<>$2 OR device_id<>$3)',
+          [fcmToken, uid, deviceId]);
+        await tx.query(
+          `INSERT INTO user_fcm_tokens(uid, device_id, fcm_token) VALUES ($1,$2,$3)
+           ON CONFLICT (uid, device_id) DO UPDATE SET fcm_token=EXCLUDED.fcm_token, enabled=TRUE`,
+          [uid, deviceId, fcmToken]);
+      });
+    },
+    async revokeFcmToken(uid, deviceId, token) {
+      await db.query('DELETE FROM user_fcm_tokens WHERE uid=$1 AND device_id=$2 AND fcm_token=$3',
+        [uid, deviceId, token]);
+    },
+    async removeInvalidFcmTokens(tokens) {
+      await db.query('DELETE FROM user_fcm_tokens WHERE fcm_token = ANY($1)', [tokens]);
     },
     async getFcmToken(uid) {
       const rows = await db.query(
-        'SELECT fcm_token, updated_at FROM user_fcm_tokens WHERE uid = $1 LIMIT 1',
+        'SELECT fcm_token, updated_at FROM user_fcm_tokens WHERE uid = $1 AND enabled ORDER BY updated_at DESC LIMIT 1',
         [uid],
       );
       return rows.length
@@ -667,7 +678,7 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
         : [];
       if (!uniqueUids.length) return [];
       const rows = await db.query(
-        'SELECT uid, fcm_token FROM user_fcm_tokens WHERE uid = ANY($1)',
+        'SELECT uid, fcm_token FROM user_fcm_tokens WHERE uid = ANY($1) AND enabled',
         [uniqueUids],
       );
       return rows.map((r) => ({ uid: r.uid, fcmToken: r.fcm_token }));
@@ -1103,6 +1114,27 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
     },
   };
 
+
+  const shareCodeConflictError = () => {
+    const err = new Error('Share code is already in use by an active journey');
+    err.code = 'SHARE_CODE_IN_USE';
+    return err;
+  };
+  // Khóa advisory theo hash trong transaction: tạo/đổi mã đồng thời cùng mã
+  // hiệu lực được tuần tự hóa, kiểm tra xung đột + ghi là nguyên tử.
+  async function lockAndAssertShareCodeUnique(tx, hash, exceptJourneyId = null) {
+    if (!hash) return;
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [hash]);
+    const rows = await tx.query(
+      `SELECT journey_id FROM journeys
+       WHERE share_code_hash = $1 AND status = 'active'
+         AND expires_at IS NOT NULL AND expires_at > CURRENT_TIMESTAMP
+         AND ($2::text IS NULL OR journey_id <> $2)
+       LIMIT 1`,
+      [hash, exceptJourneyId],
+    );
+    if (rows.length) throw shareCodeConflictError();
+  }
   const journeys = {
     async ensureSchema() { return true; },
     async create(j) {
@@ -1110,7 +1142,12 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
       const familyId = j.familyId ?? await families.resolveFamilyId(j.userId, null);
       if (!familyId) throw familyRequiredError();
       const storedDestinationName = j.encryptedDestination ? null : (j.destinationName ?? null);
-      const rows = await db.query(
+      const insert = async (tx) => {
+        if (j.shareCodeHash && (j.status ?? 'active') === 'active' &&
+            j.expiresAt && Date.now() < new Date(j.expiresAt).getTime()) {
+          await lockAndAssertShareCodeUnique(tx, j.shareCodeHash);
+        }
+        return tx.query(
         `INSERT INTO journeys
            (journey_id, family_id, user_id, destination_name, encrypted_destination,
             start_time, status, adaptive_interval_seconds, estimated_arrival,
@@ -1127,7 +1164,11 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
           j.encryptedLatestLocation ?? null, JSON.stringify(j.recipientKeys ?? {}),
           j.shareCodeHash ?? null, toIso(j.expiresAt),
         ],
-      );
+        );
+      };
+      const rows = (j.shareCodeHash && db.withTransaction)
+        ? await db.withTransaction(insert)
+        : await insert(db);
       return mapJourneyRow(rows[0]);
     },
     async getById(journeyId) {
@@ -1139,13 +1180,16 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
     async getByShareCodeHash(codeHash, callerUid = null) {
       const rows = await db.query(
         `SELECT * FROM journeys WHERE share_code_hash = $1
-         ORDER BY created_at DESC LIMIT 20`,
+         ORDER BY (status = 'active' AND expires_at IS NOT NULL
+                   AND expires_at > CURRENT_TIMESTAMP) DESC,
+                  created_at DESC LIMIT 20`,
         [codeHash],
       );
       if (!rows.length) return null;
       const pick = async (candidates) => {
+        // Fail-closed: bản ghi cũ có mã mà expires_at NULL không còn hiệu lực.
         const active = candidates.find(
-          (r) => !r.expires_at || Date.now() < new Date(r.expires_at).getTime(),
+          (r) => r.expires_at && Date.now() < new Date(r.expires_at).getTime(),
         );
         return active ?? candidates[0];
       };
@@ -1158,24 +1202,24 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
           const chosen = await pick(authorized);
           return {
             journey: mapJourneyRow(chosen),
-            isExpired: Boolean(chosen.expires_at
-              && Date.now() >= new Date(chosen.expires_at).getTime()),
+            isExpired: Boolean(!chosen.expires_at
+              || Date.now() >= new Date(chosen.expires_at).getTime()),
             authorized: true,
           };
         }
         const first = rows[0];
         return {
           journey: mapJourneyRow(first),
-          isExpired: Boolean(first.expires_at
-            && Date.now() >= new Date(first.expires_at).getTime()),
+          isExpired: Boolean(!first.expires_at
+            || Date.now() >= new Date(first.expires_at).getTime()),
           authorized: false,
         };
       }
       const latest = rows[0];
       return {
         journey: mapJourneyRow(latest),
-        isExpired: Boolean(latest.expires_at
-          && Date.now() >= new Date(latest.expires_at).getTime()),
+        isExpired: Boolean(!latest.expires_at
+          || Date.now() >= new Date(latest.expires_at).getTime()),
       };
     },
     async getPublicGuestViewByCodeHash(codeHash) {
@@ -1183,12 +1227,14 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
         `SELECT j.*, u.display_name AS owner_display_name, l.battery AS owner_battery_level,
            EXISTS (SELECT 1 FROM sos_events s
                    WHERE s.sender_uid = j.user_id AND s.status = 'active') AS has_active_sos,
-           (j.expires_at IS NOT NULL AND j.expires_at <= CURRENT_TIMESTAMP) AS is_expired
+           (j.expires_at IS NULL OR j.expires_at <= CURRENT_TIMESTAMP) AS is_expired
          FROM journeys j
          INNER JOIN users u ON u.uid = j.user_id
          LEFT JOIN locations l ON l.uid = j.user_id
          WHERE j.share_code_hash = $1
-         ORDER BY j.created_at DESC LIMIT 1`,
+         ORDER BY (j.status = 'active' AND j.expires_at IS NOT NULL
+                   AND j.expires_at > CURRENT_TIMESTAMP) DESC,
+                  j.created_at DESC LIMIT 1`,
         [codeHash],
       );
       if (!rows.length) return null;
@@ -1205,13 +1251,14 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
       const rows = await db.query(
         `SELECT * FROM journeys
          WHERE user_id = $1 AND status = 'active' AND share_code_hash IS NOT NULL
-           AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+           AND expires_at IS NOT NULL AND expires_at > CURRENT_TIMESTAMP
          ORDER BY created_at DESC`,
         [userId],
       );
       return rows.map(mapJourneyRow);
     },
-    async update(journeyId, patch) {
+    async update(journeyId, patch, guard = undefined) {
+      const run = async (tx) => {
       const cols = {
         status: 'status', adaptiveIntervalSeconds: 'adaptive_interval_seconds',
         estimatedArrival: 'estimated_arrival', latestSpeed: 'latest_speed',
@@ -1239,12 +1286,57 @@ export function createPostgresRepositories(db, { nowProvider = () => new Date() 
       if (patch.status === 'cancelled') sets.push('cancelled_at = CURRENT_TIMESTAMP');
       if (sets.length) {
         vals.push(journeyId);
-        await db.query(
-          `UPDATE journeys SET ${sets.join(', ')} WHERE journey_id = $${vals.length}`,
+        let where = `journey_id = $${vals.length}`;
+        if (guard) {
+          // Điều kiện nguyên tử chống PATCH đồng thời thu hồi/đổi mã.
+          vals.push(guard.expectedShareCodeHash ?? null);
+          where += ` AND share_code_hash IS NOT DISTINCT FROM $${vals.length}`;
+          vals.push(guard.expectedExpiresAt ?? null);
+          where += ` AND date_trunc('milliseconds', expires_at) IS NOT DISTINCT FROM date_trunc('milliseconds', $${vals.length}::timestamptz)`;
+        }
+        const rows = await tx.query(
+          `UPDATE journeys SET ${sets.join(', ')} WHERE ${where} RETURNING journey_id`,
           vals,
         );
+        if (guard && !rows.length) return null;
+      } else if (guard) {
+        const currentRows = await tx.query(
+          'SELECT * FROM journeys WHERE journey_id = $1 LIMIT 1', [journeyId],
+        );
+        const current = currentRows.length ? mapJourneyRow(currentRows[0]) : null;
+        if (!current) return null;
+        const sameHash = (current.shareCodeHash ?? null) === (guard.expectedShareCodeHash ?? null);
+        const curExpiry = current.expiresAt ? new Date(current.expiresAt).getTime() : null;
+        const guardExpiry = guard.expectedExpiresAt
+          ? new Date(guard.expectedExpiresAt).getTime()
+          : null;
+        if (!sameHash || curExpiry !== guardExpiry) return null;
+        return current;
       }
-      return journeys.getById(journeyId);
+      const finalRows = await tx.query(
+        'SELECT * FROM journeys WHERE journey_id = $1 LIMIT 1', [journeyId],
+      );
+      return finalRows.length ? mapJourneyRow(finalRows[0]) : null;
+      };
+      const touchesCode = patch.shareCodeHash !== undefined || guard;
+      if (!touchesCode || !db.withTransaction) return run(db);
+      return db.withTransaction(async (tx) => {
+        const curRows = await tx.query(
+          'SELECT * FROM journeys WHERE journey_id = $1 FOR UPDATE', [journeyId],
+        );
+        if (!curRows.length) return null;
+        const cur = mapJourneyRow(curRows[0]);
+        const finalHash = patch.shareCodeHash !== undefined
+          ? patch.shareCodeHash : cur.shareCodeHash;
+        const finalStatus = patch.status !== undefined ? patch.status : cur.status;
+        const finalExpiry = patch.expiresAt !== undefined
+          ? patch.expiresAt : cur.expiresAt;
+        if (finalHash && finalStatus === 'active' && finalExpiry &&
+            Date.now() < new Date(finalExpiry).getTime()) {
+          await lockAndAssertShareCodeUnique(tx, finalHash, journeyId);
+        }
+        return run(tx);
+      });
     },
     async listAccessible(requesterUid) {
       const rows = await db.query(

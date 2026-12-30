@@ -1571,6 +1571,12 @@ class _SecurityScreenState extends State<SecurityScreen> {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
             children: [
+              if (appState.localStorageFailed)
+                const ListTile(
+                  leading: Icon(Icons.warning_amber_rounded),
+                  title: Text('Lỗi lưu trữ trên thiết bị'),
+                  subtitle: Text('Một số thay đổi chưa được lưu. Hãy mở lại ứng dụng. Không xóa dữ liệu ứng dụng.'),
+                ),
               // 1. Quyền riêng tư
               const SectionHeader('QUYỀN RIÊNG TƯ'),
               GroupedSurfaceCard(
@@ -1588,8 +1594,12 @@ class _SecurityScreenState extends State<SecurityScreen> {
                         color: AppColors.textPrimary,
                       ),
                     ),
-                    subtitle: const Text(
-                      'Ngăn ứng dụng khác chụp hoặc quay màn hình',
+                    subtitle: Text(
+                      appState.flagSecureError ??
+                          (appState.flagSecureEnabled &&
+                                  !appState.flagSecureApplied
+                              ? 'Chưa xác thực được FLAG_SECURE; trạng thái bảo vệ chưa rõ'
+                              : 'Ngăn ứng dụng khác chụp hoặc quay màn hình'),
                       style: TextStyle(
                         fontSize: 12.5,
                         color: AppColors.textSecondary,

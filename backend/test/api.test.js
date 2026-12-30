@@ -466,21 +466,30 @@ test('Journeys enforce Zero-Knowledge destination stripping, shareCodeHash valid
     .set('Authorization', 'Bearer token-bob');
   assert.equal(missingLookup.status, 404);
 
-  // PATCH updates shareCodeHash + expiresAt; expired journey returns 410 for Bob and 403 for Eve
+  // Đợt 2.1: PATCH đặt expiresAt vào quá khứ bị backend từ chối.
   const expiredIso = new Date(Date.now() - 60 * 1000).toISOString();
   const rotatedHash = 'c'.repeat(64);
-  const patchRes = await request(app)
+  const patchPastRes = await request(app)
     .patch('/api/journeys/j-share-1')
     .set('Authorization', 'Bearer token-alice')
     .send({ shareCodeHash: rotatedHash, expiresAt: expiredIso });
+  assert.equal(patchPastRes.status, 400);
+  assert.equal(patchPastRes.body.error, 'SHARE_EXPIRY_IN_PAST');
+
+  // Đổi mã hợp lệ rồi ép hết hạn ở repository: Bob nhận 410, Eve nhận 403.
+  const patchRes = await request(app)
+    .patch('/api/journeys/j-share-1')
+    .set('Authorization', 'Bearer token-alice')
+    .send({ shareCodeHash: rotatedHash, expiresAt: futureIso });
   assert.equal(patchRes.status, 200);
   assert.equal(patchRes.body.journey.shareCodeHash, rotatedHash);
+  await repos.journeys.update('j-share-1', { expiresAt: expiredIso });
 
   const bobExpired = await request(app)
     .get(`/api/journeys/by-code/${rotatedHash}`)
     .set('Authorization', 'Bearer token-bob');
   assert.equal(bobExpired.status, 410);
-  assert.equal(bobExpired.body.error, 'JOURNEY_EXPIRED');
+  assert.equal(bobExpired.body.error, 'SHARE_CODE_EXPIRED');
 
   const eveExpired = await request(app)
     .get(`/api/journeys/by-code/${rotatedHash}`)
@@ -616,8 +625,8 @@ test('Journeys persist, return, and emit recipientKeys, and resist cross-user sh
     ),
   );
 
-  // Eve (ngoài gia đình Alice) tạo hành trình mới hơn với CÙNG shareCodeHash
-  // trong gia đình riêng của Eve.
+  // Đợt 2.1.2: Eve tạo hành trình với CÙNG shareCodeHash đang hiệu lực bị
+  // từ chối 409 SHARE_CODE_IN_USE (mã hiệu lực duy nhất toàn hệ thống).
   await makeFamily(repos, 'EveUid0000000000000003', []);
   await new Promise((r) => setTimeout(r, 5));
   const eveShadow = await request(app)
@@ -629,7 +638,8 @@ test('Journeys persist, return, and emit recipientKeys, and resist cross-user sh
       shareCodeHash: sharedHash,
       expiresAt: futureIso,
     });
-  assert.equal(eveShadow.status, 201);
+  assert.equal(eveShadow.status, 409);
+  assert.equal(eveShadow.body.error, 'SHARE_CODE_IN_USE');
 
   // Bob (Alice's circle member) MUST still resolve Alice's journey instead of getting shadowed by Eve's 403
   const bobResolve = await request(app)

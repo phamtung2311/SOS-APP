@@ -347,18 +347,29 @@ export function createMemoryRepositories({ nowProvider = () => new Date() } = {}
     async revokeGuardian(guardianUid, targetUid) {
       return families.revokeGuardian(guardianUid, targetUid);
     },
-    async saveFcmToken(uid, fcmToken) {
+    async saveFcmToken(uid, fcmToken, deviceId = 'legacy') {
       ensureUser(uid);
-      fcmTokensMap.set(uid, { fcmToken, updatedAt: new Date().toISOString() });
+      for (const [token, row] of fcmTokensMap) {
+        if (row.uid === uid && row.deviceId === deviceId) fcmTokensMap.delete(token);
+      }
+      fcmTokensMap.set(fcmToken, { uid, deviceId, fcmToken, updatedAt: new Date().toISOString() });
     },
-    async getFcmToken(uid) { return fcmTokensMap.get(uid) ?? null; },
+    async revokeFcmToken(uid, deviceId, token) {
+      const row = fcmTokensMap.get(token);
+      if (row?.uid === uid && row.deviceId === deviceId) fcmTokensMap.delete(token);
+    },
+    async removeInvalidFcmTokens(tokens) {
+      for (const token of tokens) fcmTokensMap.delete(token);
+    },
+    async getFcmToken(uid) {
+      return [...fcmTokensMap.values()].reverse().find(row => row.uid === uid) ?? null;
+    },
     async getFcmTokensByUids(uids) {
       const uniqueUids = Array.isArray(uids)
         ? [...new Set(uids.map((u) => String(u ?? '').trim()).filter(Boolean))]
         : [];
-      return uniqueUids
-        .filter((uid) => fcmTokensMap.get(uid)?.fcmToken)
-        .map((uid) => ({ uid, fcmToken: fcmTokensMap.get(uid).fcmToken }));
+      return [...fcmTokensMap.values()].filter(row => uniqueUids.includes(row.uid))
+        .map(({ uid, fcmToken }) => ({ uid, fcmToken }));
     },
   };
 
@@ -688,6 +699,27 @@ export function createMemoryRepositories({ nowProvider = () => new Date() } = {}
     },
   };
 
+
+  const shareCodeConflictError = () => {
+    const err = new Error('Share code is already in use by an active journey');
+    err.code = 'SHARE_CODE_IN_USE';
+    return err;
+  };
+  const hasEffectiveShareCode = (j) => Boolean(
+    j.shareCodeHash && j.status === 'active' && j.expiresAt &&
+      Date.now() < new Date(j.expiresAt).getTime(),
+  );
+  const assertShareCodeUnique = (candidate, exceptJourneyId = null) => {
+    if (!hasEffectiveShareCode(candidate)) return;
+    for (const other of journeysMap.values()) {
+      if (other.journeyId !== exceptJourneyId &&
+          other.shareCodeHash === candidate.shareCodeHash &&
+          hasEffectiveShareCode(other)) {
+        throw shareCodeConflictError();
+      }
+    }
+  };
+
   const journeys = {
     async ensureSchema() { return true; },
     async create(j) {
@@ -721,6 +753,9 @@ export function createMemoryRepositories({ nowProvider = () => new Date() } = {}
         completedAt: null,
         cancelledAt: null,
       };
+      // Kiểm tra + ghi đồng bộ (không await ở giữa): tạo đồng thời cùng mã
+      // hiệu lực chỉ một bản thắng, bản còn lại nhận SHARE_CODE_IN_USE.
+      assertShareCodeUnique(record);
       journeysMap.set(record.journeyId, record);
       return structuredClone(record);
     },
@@ -728,12 +763,19 @@ export function createMemoryRepositories({ nowProvider = () => new Date() } = {}
       return journeysMap.get(journeyId) ? structuredClone(journeysMap.get(journeyId)) : null;
     },
     async getByShareCodeHash(codeHash, callerUid = null) {
+      // Ưu tiên bản ghi hiệu lực (active + còn hạn), sau đó mới nhất: mã tái
+      // sử dụng sau hết hạn không bị bản cũ hết hạn che mất.
+      const effectiveRank = (j) => (j.status === 'active' && j.expiresAt &&
+        Date.now() < new Date(j.expiresAt).getTime() ? 0 : 1);
       const matches = [...journeysMap.values()]
         .filter((j) => j.shareCodeHash === codeHash)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        .sort((a, b) => effectiveRank(a) - effectiveRank(b) ||
+          b.createdAt.localeCompare(a.createdAt));
       if (!matches.length) return null;
+      // Fail-closed: có mã mà thiếu expiresAt (bản ghi cũ) = đã hết hạn.
       const isExpiredOf = (j) => Boolean(
-        j.expiresAt && Date.now() >= new Date(j.expiresAt).getTime(),
+        j.shareCodeHash &&
+          (!j.expiresAt || Date.now() >= new Date(j.expiresAt).getTime()),
       );
       if (callerUid) {
         const authorized = [];
@@ -741,7 +783,7 @@ export function createMemoryRepositories({ nowProvider = () => new Date() } = {}
           if (await families.isCoMember(j.userId, callerUid)) authorized.push(j);
         }
         if (authorized.length) {
-          const chosen = authorized.find((j) => !isExpiredOf(j)) ?? authorized[0];
+          const chosen = authorized.find((j) => effectiveRank(j) === 0) ?? authorized[0];
           return { journey: structuredClone(chosen), isExpired: isExpiredOf(chosen), authorized: true };
         }
         return { journey: structuredClone(matches[0]), isExpired: isExpiredOf(matches[0]), authorized: false };
@@ -749,9 +791,14 @@ export function createMemoryRepositories({ nowProvider = () => new Date() } = {}
       return { journey: structuredClone(matches[0]), isExpired: isExpiredOf(matches[0]) };
     },
     async getPublicGuestViewByCodeHash(codeHash) {
+      // Ưu tiên bản ghi hiệu lực (active + còn hạn), sau đó mới nhất: mã tái
+      // sử dụng sau hết hạn không bị bản cũ hết hạn che mất.
+      const effectiveRank = (j) => (j.status === 'active' && j.expiresAt &&
+        Date.now() < new Date(j.expiresAt).getTime() ? 0 : 1);
       const matches = [...journeysMap.values()]
         .filter((j) => j.shareCodeHash === codeHash)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        .sort((a, b) => effectiveRank(a) - effectiveRank(b) ||
+          b.createdAt.localeCompare(a.createdAt));
       if (!matches.length) return null;
       const latest = matches[0];
       return {
@@ -761,25 +808,38 @@ export function createMemoryRepositories({ nowProvider = () => new Date() } = {}
         hasActiveSos: [...sosEventsMap.values()].some(
           (s) => s.senderUid === latest.userId && s.status === 'active',
         ),
-        isExpired: Boolean(latest.expiresAt && Date.now() >= new Date(latest.expiresAt).getTime()),
+        isExpired: Boolean(!latest.expiresAt || Date.now() >= new Date(latest.expiresAt).getTime()),
       };
     },
     async listActiveSharedByUserId(userId) {
       return [...journeysMap.values()]
         .filter((j) => j.userId === userId && j.status === 'active' && j.shareCodeHash
-          && (!j.expiresAt || Date.now() < new Date(j.expiresAt).getTime()))
+          && j.expiresAt && Date.now() < new Date(j.expiresAt).getTime())
         .map((j) => structuredClone(j));
     },
-    async update(journeyId, patch) {
+    async update(journeyId, patch, guard = undefined) {
       const record = journeysMap.get(journeyId);
       if (!record) return null;
+      // Chống PATCH đồng thời: trạng thái mã/hạn phải khớp lúc đọc, nếu một
+      // request khác đã thu hồi/đổi mã thì từ chối thay vì ghi đè hồi sinh mã.
+      if (guard) {
+        const sameHash = (record.shareCodeHash ?? null) === (guard.expectedShareCodeHash ?? null);
+        const recordExpiry = record.expiresAt ? new Date(record.expiresAt).getTime() : null;
+        const guardExpiry = guard.expectedExpiresAt
+          ? new Date(guard.expectedExpiresAt).getTime()
+          : null;
+        if (!sameHash || recordExpiry !== guardExpiry) return null;
+      }
+      const candidate = { ...record };
       for (const [k, v] of Object.entries(patch ?? {})) {
         if (v !== undefined) {
-          if (k === 'expiresAt') record.expiresAt = v ? new Date(v).toISOString() : null;
-          else if (k === 'recipientKeys') record.recipientKeys = v ? structuredClone(v) : null;
-          else record[k] = v;
+          if (k === 'expiresAt') candidate.expiresAt = v ? new Date(v).toISOString() : null;
+          else if (k === 'recipientKeys') candidate.recipientKeys = v ? structuredClone(v) : null;
+          else candidate[k] = v;
         }
       }
+      assertShareCodeUnique(candidate, journeyId);
+      Object.assign(record, candidate);
       record.updatedAt = new Date().toISOString();
       if (patch.status === 'completed') record.completedAt = record.updatedAt;
       if (patch.status === 'cancelled') record.cancelledAt = record.updatedAt;

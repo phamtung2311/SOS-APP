@@ -2,6 +2,13 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { httpError } from '../middleware/errorHandler.js';
 import { buildPublicGuestJourneyResponse } from '../services/guestJourneyPayload.js';
+import {
+  defaultShareExpiryIso,
+  isShareCodeExpired,
+  parseShareExpiresAtInput,
+  shareExpiryPolicyError,
+} from '../services/journeySharePolicy.js';
+import { createCodeAttemptRateLimit } from '../middleware/rateLimit.js';
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
 
@@ -31,17 +38,65 @@ function parseOptionalRecipientKeys(raw) {
   return raw;
 }
 
-function parseOptionalExpiresAt(raw) {
-  if (raw === undefined) return undefined;
-  if (raw === null || raw === '') return null;
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) {
-    throw httpError(400, 'BAD_REQUEST', 'expiresAt must be a valid ISO-8601 timestamp');
-  }
-  return d.toISOString();
+function shareExpiryError(code) {
+  const messages = {
+    SHARE_EXPIRY_REQUIRED:
+      'expiresAt is required while a journey share code is active',
+    SHARE_EXPIRY_INVALID: 'expiresAt must be a valid ISO-8601 timestamp',
+    SHARE_EXPIRY_IN_PAST: 'expiresAt must be in the future',
+    SHARE_EXPIRY_TOO_LONG: 'expiresAt exceeds the maximum share-code TTL (24 hours)',
+    SHARE_CODE_EXPIRED_ROTATE_REQUIRED:
+      'Share code has expired; create a new share code instead of reviving the old one',
+  };
+  return httpError(400, code, messages[code] ?? messages.SHARE_EXPIRY_INVALID);
 }
 
-export function createJourneysRouter({ repos, realtime }) {
+/**
+ * Xác định expiresAt cuối cùng cho create/update dựa trên trạng thái cuối.
+ * Phân biệt rõ ba trường hợp (H-01):
+ * - Mã MỚI (create, hoặc đổi sang hash khác): client bỏ trống hạn thì backend
+ *   cấp mặc định 60 phút; gửi tường minh thì kiểm tra chính sách.
+ * - GIA HẠN mã đang còn hiệu lực: giữ hạn cũ nếu hợp lệ, hoặc nhận mốc mới
+ *   trong trần 24 giờ.
+ * - Mã ĐÃ HẾT HẠN / legacy thiếu hạn: không hồi sinh cùng mã dưới bất kỳ hình
+ *   thức nào (kể cả gửi hạn mới hay kích hoạt lại hành trình) — phải đổi mã.
+ * Hạn cũ vượt trần 24 giờ không được giữ nguyên âm thầm.
+ */
+function resolveFinalShareExpiry({ finalShareCodeHash, rawExpiresAt, existing, nowMs }) {
+  if (!finalShareCodeHash) return null;
+  const parsed = parseShareExpiresAtInput(rawExpiresAt);
+  if (parsed.kind === 'null') throw shareExpiryError('SHARE_EXPIRY_REQUIRED');
+  if (parsed.kind === 'invalid') throw shareExpiryError('SHARE_EXPIRY_INVALID');
+
+  const sameCode = Boolean(existing && existing.shareCodeHash === finalShareCodeHash);
+  if (sameCode && isShareCodeExpired(existing, nowMs)) {
+    throw shareExpiryError('SHARE_CODE_EXPIRED_ROTATE_REQUIRED');
+  }
+
+  if (parsed.kind === 'value') {
+    const err = shareExpiryPolicyError(parsed.ms, nowMs);
+    if (err) throw shareExpiryError(err);
+    return parsed.iso;
+  }
+
+  // absent
+  if (sameCode) {
+    const existingMs = new Date(existing.expiresAt).getTime();
+    if (shareExpiryPolicyError(existingMs, nowMs)) {
+      throw shareExpiryError('SHARE_EXPIRY_TOO_LONG');
+    }
+    return new Date(existingMs).toISOString();
+  }
+  return defaultShareExpiryIso(nowMs);
+}
+
+export function createJourneysRouter({
+  repos,
+  realtime,
+  telemetry = null,
+  enableRateLimit = true,
+  byCodeRateLimitOptions = {},
+}) {
   const router = Router();
 
   router.get('/', async (req, res, next) => {
@@ -53,7 +108,18 @@ export function createJourneysRouter({ repos, realtime }) {
     }
   });
 
-  router.get('/by-code/:codeHash', async (req, res, next) => {
+  const byCodeLimiter = enableRateLimit
+    ? createCodeAttemptRateLimit({
+        limiterName: 'journey_by_code',
+        telemetry,
+        ...byCodeRateLimitOptions,
+      })
+    : null;
+
+  router.get(
+    '/by-code/:codeHash',
+    ...(byCodeLimiter ?? []),
+    async (req, res, next) => {
     try {
       const rawHash = String(req.params.codeHash ?? '').trim().toLowerCase();
       if (!SHA256_HEX_RE.test(rawHash)) {
@@ -63,12 +129,11 @@ export function createJourneysRouter({ repos, realtime }) {
       }
       const found = await repos.journeys.getByShareCodeHash(rawHash, req.uid);
       if (!found) {
-        return next(httpError(404, 'NOT_FOUND', 'Shared journey not found'));
+        return next(httpError(404, 'SHARE_CODE_NOT_FOUND', 'Shared journey not found'));
       }
       const journey = found.journey ?? found;
-      const isExpired =
-        found.isExpired ??
-        Boolean(journey.expiresAt && Date.now() >= new Date(journey.expiresAt).getTime());
+      // Fail-closed: mã cũ không có expiresAt cũng bị coi là đã hết hạn.
+      const isExpired = found.isExpired ?? isShareCodeExpired(journey);
 
       const allowed =
         found.authorized !== undefined
@@ -78,7 +143,10 @@ export function createJourneysRouter({ repos, realtime }) {
         return next(httpError(403, 'FORBIDDEN', 'Not in the same family'));
       }
       if (isExpired) {
-        return next(httpError(410, 'JOURNEY_EXPIRED', 'Journey share code has expired'));
+        return next(httpError(410, 'SHARE_CODE_EXPIRED', 'Journey share code has expired'));
+      }
+      if (journey.status !== 'active') {
+        return next(httpError(410, 'SHARE_JOURNEY_ENDED', 'Journey has ended'));
       }
       if (req.uid !== journey.userId && journey.familyId) {
         try {
@@ -96,7 +164,8 @@ export function createJourneysRouter({ repos, realtime }) {
     } catch (err) {
       next(err);
     }
-  });
+    },
+  );
 
   router.get('/:journeyId', async (req, res, next) => {
     try {
@@ -132,7 +201,12 @@ export function createJourneysRouter({ repos, realtime }) {
       const destinationName = encryptedDestination ? null : (body.destinationName ?? null);
       const shareCodeHash =
         body.shareCodeHash !== undefined ? parseShareCodeHash(body.shareCodeHash) : null;
-      const expiresAt = parseOptionalExpiresAt(body.expiresAt) ?? null;
+      const expiresAt = resolveFinalShareExpiry({
+        finalShareCodeHash: shareCodeHash,
+        rawExpiresAt: body.expiresAt,
+        existing: null,
+        nowMs: Date.now(),
+      });
       const recipientKeys = parseOptionalRecipientKeys(body.recipientKeys) ?? null;
 
       const familyId = await repos.families.resolveFamilyId(
@@ -142,7 +216,9 @@ export function createJourneysRouter({ repos, realtime }) {
         return next(httpError(409, 'FAMILY_REQUIRED',
           'Create or join a family before sharing a journey'));
       }
-      const journey = await repos.journeys.create({
+      let journey;
+      try {
+        journey = await repos.journeys.create({
         journeyId: String(body.id ?? body.journeyId ?? crypto.randomUUID()).trim(),
         familyId,
         userId: req.uid,
@@ -160,7 +236,16 @@ export function createJourneysRouter({ repos, realtime }) {
         recipientKeys,
         shareCodeHash,
         expiresAt,
-      });
+        });
+      } catch (err) {
+        if (err?.code === 'SHARE_CODE_IN_USE') {
+          return next(httpError(
+            409, 'SHARE_CODE_IN_USE',
+            'Share code is already in use by an active journey',
+          ));
+        }
+        throw err;
+      }
 
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'journey:updated', journey);
@@ -180,10 +265,38 @@ export function createJourneysRouter({ repos, realtime }) {
       const body = req.body ?? {};
       const shareCodeHash =
         body.shareCodeHash !== undefined ? parseShareCodeHash(body.shareCodeHash) : undefined;
-      const expiresAt = parseOptionalExpiresAt(body.expiresAt);
       const recipientKeys = parseOptionalRecipientKeys(body.recipientKeys);
 
-      const updated = await repos.journeys.update(existing.journeyId, {
+      // Kiểm tra theo trạng thái cuối cùng. Chỉ cưỡng chế khi request đụng tới
+      // mã/hạn hoặc kích hoạt lại hành trình; cập nhật vị trí/kết thúc hành
+      // trình đã hết hạn (kể cả bản ghi cũ không hạn) vẫn phải chạy được.
+      const finalShareCodeHash =
+        shareCodeHash !== undefined ? shareCodeHash : existing.shareCodeHash ?? null;
+      const touchesShare =
+        body.shareCodeHash !== undefined || body.expiresAt !== undefined;
+      const reactivates = body.status === 'active' && existing.status !== 'active';
+      let expiresAt;
+      if (touchesShare || reactivates) {
+        expiresAt = resolveFinalShareExpiry({
+          finalShareCodeHash,
+          rawExpiresAt: body.expiresAt,
+          existing,
+          nowMs: Date.now(),
+        });
+      }
+
+      // Thu hồi đúng phiên đang hiển thị: client gửi hash kỳ vọng, lệch thì
+      // 409 thay vì thu hồi nhầm mã mới đã rotate.
+      if (body.expectedShareCodeHash !== undefined &&
+          (existing.shareCodeHash ?? null) !== body.expectedShareCodeHash) {
+        return next(httpError(
+          409, 'JOURNEY_SHARE_CONFLICT',
+          'Share code changed since it was displayed; reload and retry',
+        ));
+      }
+      let updated;
+      try {
+        updated = await repos.journeys.update(existing.journeyId, {
         status: body.status,
         adaptiveIntervalSeconds: body.adaptiveIntervalSeconds,
         estimatedArrival: body.estimatedArrival,
@@ -197,24 +310,72 @@ export function createJourneysRouter({ repos, realtime }) {
         shareCodeHash,
         expiresAt,
         cancelReason: body.cancelReason,
-      });
+      }, (touchesShare || reactivates)
+        ? {
+            expectedShareCodeHash: existing.shareCodeHash ?? null,
+            expectedExpiresAt: existing.expiresAt ?? null,
+          }
+        : undefined);
+      } catch (err) {
+        if (err?.code === 'SHARE_CODE_IN_USE') {
+          return next(httpError(
+            409, 'SHARE_CODE_IN_USE',
+            'Share code is already in use by an active journey',
+          ));
+        }
+        throw err;
+      }
+      if (!updated) {
+        return next(httpError(
+          409,
+          'JOURNEY_SHARE_CONFLICT',
+          'Journey share state changed concurrently; reload and retry',
+        ));
+      }
+
+      // Thu hồi/đổi mã: guest của mã cũ phải rời phòng ngay, không nhận tiếp
+      // cập nhật của mã mới. Hủy/kết thúc hành trình cũng đóng phòng guest.
+      const codeRevokedOrRotated =
+        existing.shareCodeHash &&
+        updated?.shareCodeHash !== existing.shareCodeHash;
+      if (realtime && (codeRevokedOrRotated || (existing.shareCodeHash && updated?.status !== 'active'))) {
+        realtime.emitJourneyGuestEnded?.(updated.journeyId, {
+          journeyId: updated.journeyId,
+          status: codeRevokedOrRotated && updated?.status === 'active'
+            ? 'revoked'
+            : (updated?.status ?? 'ended'),
+          expiresAt: updated?.expiresAt ?? null,
+          endedAt: new Date().toISOString(),
+          updatedAt: updated?.updatedAt ?? null,
+        }, { expectedShareCodeHash: existing.shareCodeHash });
+      }
 
       const members = await repos.users.listCircleMemberUids(req.uid);
       realtime?.emitToUsers([req.uid, ...members], 'journey:updated', updated);
 
-      // Push Zero-Knowledge ciphertext + status update to public Guest room if shared
-      if (updated?.shareCodeHash && realtime) {
+      // Push guest: không fallback dữ liệu cũ, đối chiếu journeyId, chờ phát
+      // xong (hub xác thực lại quyền từng guest trước khi gửi).
+      if (updated?.shareCodeHash && updated?.status === 'active' && realtime) {
         const guestView = repos.journeys.getPublicGuestViewByCodeHash
           ? await repos.journeys.getPublicGuestViewByCodeHash(updated.shareCodeHash)
-          : { journey: updated, isExpired: false };
-        const guestPayload = buildPublicGuestJourneyResponse(
-          guestView ?? { journey: updated, isExpired: false },
-        );
-        if (guestPayload) {
+          : null;
+        const guestPayload = guestView
+          ? buildPublicGuestJourneyResponse(guestView)
+          : null;
+        if (guestPayload && guestPayload.journeyId === updated.journeyId) {
           if (guestPayload.status !== 'active') {
-            realtime.emitJourneyGuestEnded?.(updated.journeyId, guestPayload);
+            // Xác minh phiên hiện hành sau await lookup: PATCH cũ không được
+            // đóng guest phiên mới đã rotate trong lúc chờ.
+            const current = await repos.journeys.getById(updated.journeyId);
+            if (current?.shareCodeHash === updated.shareCodeHash) {
+              realtime.emitJourneyGuestEnded?.(
+                updated.journeyId, guestPayload,
+                { expectedShareCodeHash: updated.shareCodeHash },
+              );
+            }
           } else {
-            realtime.emitJourneyGuestUpdate?.(updated.journeyId, guestPayload);
+            await realtime.emitJourneyGuestUpdate?.(updated.journeyId, guestPayload,
+              { expectedShareCodeHash: updated.shareCodeHash });
           }
         }
       }

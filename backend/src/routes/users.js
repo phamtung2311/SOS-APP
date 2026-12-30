@@ -413,27 +413,28 @@ export function createUsersRouter({
     } catch (err) { next(err); }
   });
 
-  router.get('/me/fcm-token', async (req, res, next) => {
-    try {
-      const tokenRecord = await repos.users.getFcmToken(req.uid);
-      res.json({ fcmToken: tokenRecord?.fcmToken ?? null, updatedAt: tokenRecord?.updatedAt ?? null });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  router.put('/me/fcm-token', async (req, res, next) => {
-    try {
-      const fcmToken = String(req.body?.fcmToken ?? '').trim();
-      if (!fcmToken) {
-        return next(httpError(400, 'BAD_REQUEST', 'fcmToken is required'));
+  function fcmRegistration(revoke) {
+    return async (req, res, next) => {
+      try {
+        const { fcmToken, deviceId, expectedUid } = req.body ?? {};
+        if (expectedUid !== undefined && expectedUid !== req.uid) {
+          return next(httpError(409, 'SESSION_CHANGED', 'Account changed'));
+        }
+        if (typeof fcmToken !== 'string' || !/^[!-~]{1,2048}$/.test(fcmToken) ||
+            ((deviceId !== undefined || revoke) &&
+             (typeof deviceId !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(deviceId)))) {
+          return next(httpError(400, 'BAD_REQUEST', 'Invalid device or registration token'));
+        }
+        if (revoke) await repos.users.revokeFcmToken(req.uid, deviceId, fcmToken);
+        else await repos.users.saveFcmToken(req.uid, fcmToken, deviceId);
+        res.json({ ok: true });
+      } catch (err) {
+        next(err);
       }
-      await repos.users.saveFcmToken(req.uid, fcmToken);
-      res.json({ ok: true });
-    } catch (err) {
-      next(err);
-    }
-  });
+    };
+  }
+  router.put('/me/fcm-token', fcmRegistration(false));
+  router.post('/me/fcm-token/revoke', fcmRegistration(true));
 
   router.get('/:uid', async (req, res, next) => {
     try {

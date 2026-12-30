@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { notifyRecipients } from '../services/fcmService.js';
 import { httpError } from '../middleware/errorHandler.js';
 
 const IMMUTABLE_CALL_FIELDS = ['callerUid', 'receiverUid', 'callId', 'createdAt'];
 const ALLOWED_CALL_STATUSES = new Set(['ringing', 'connected', 'ended', 'rejected', 'busy']);
 
-export function createCallsRouter({ repos, realtime }) {
+export function createCallsRouter({ repos, realtime, fcmService }) {
   const router = Router();
 
   router.get('/incoming', async (req, res, next) => {
@@ -56,6 +57,8 @@ export function createCallsRouter({ repos, realtime }) {
 
       realtime?.emitToRoom(`call:${call.callId}`, 'call:updated', call);
       realtime?.emitToUsers([call.callerUid, call.receiverUid], 'call:updated', call);
+      void notifyRecipients(repos.users, [call.receiverUid], req.uid,
+        fcmService?.sendCallNotification, { callId: call.callId });
       res.status(201).json({ call });
     } catch (err) {
       next(err);

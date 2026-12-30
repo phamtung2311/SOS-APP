@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:sos_safe_family/data/models/sos_event.dart';
 import 'package:sos_safe_family/data/services/crypto_service.dart';
@@ -104,10 +105,16 @@ class NativeSqliteEncryptedDbBackend implements EncryptedLocalDbBackend {
     MethodChannel? channel,
     EncryptedLocalDbBackend? fallback,
   }) : _channel = channel ?? const MethodChannel('vn.atbm.sos/local_db'),
-       _fallback = fallback ?? InMemoryEncryptedDbBackend();
+       _memory = fallback ?? InMemoryEncryptedDbBackend();
 
   final MethodChannel _channel;
-  final EncryptedLocalDbBackend _fallback;
+  final EncryptedLocalDbBackend _memory;
+  EncryptedLocalDbBackend get _fallback {
+    if (!kDebugMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      throw StateError('Android encrypted database channel unavailable');
+    }
+    return _memory;
+  }
 
   @override
   Future<void> upsert({
@@ -125,7 +132,7 @@ class NativeSqliteEncryptedDbBackend implements EncryptedLocalDbBackend {
         'encryptedBlob': encryptedBlob,
         'updatedAt': updatedAtMs,
       });
-    } catch (_) {
+    } on MissingPluginException {
       await _fallback.upsert(
         table: table,
         recordId: recordId,
@@ -156,7 +163,7 @@ class NativeSqliteEncryptedDbBackend implements EncryptedLocalDbBackend {
           .whereType<Map<dynamic, dynamic>>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
-    } catch (_) {
+    } on MissingPluginException {
       return _fallback.query(table: table, ownerUid: ownerUid, limit: limit);
     }
   }
@@ -171,7 +178,7 @@ class NativeSqliteEncryptedDbBackend implements EncryptedLocalDbBackend {
         'getRawBlob',
         <String, dynamic>{'table': table, 'recordId': recordId},
       );
-    } catch (_) {
+    } on MissingPluginException {
       return _fallback.getRawBlob(table: table, recordId: recordId);
     }
   }
@@ -183,7 +190,7 @@ class NativeSqliteEncryptedDbBackend implements EncryptedLocalDbBackend {
         'deleteOwnerData',
         <String, dynamic>{'ownerUid': ownerUid},
       );
-    } catch (_) {
+    } on MissingPluginException {
       await _fallback.deleteOwnerData(ownerUid);
     }
   }
@@ -192,13 +199,13 @@ class NativeSqliteEncryptedDbBackend implements EncryptedLocalDbBackend {
   Future<void> wipeAll() async {
     try {
       await _channel.invokeMethod<void>('wipeAll');
-    } catch (_) {
+    } on MissingPluginException {
       await _fallback.wipeAll();
     }
   }
 }
 
-/// Dịch vụ Mã hóa Cơ sở dữ liệu cục bộ (SQLite + AES-256-GCM + Android Keystore DEK).
+/// Android dùng SQLCipher cho tệp SQLite và AES-256-GCM riêng cho mỗi bản ghi.
 ///
 /// Quy trình bảo vệ dữ liệu tĩnh (Data-at-Rest):
 /// 1. Khóa mã hóa CSDL (`DEK` 256-bit) được sinh bằng `Random.secure()` và lưu trong
@@ -230,49 +237,40 @@ class EncryptedLocalDbService {
   Future<Uint8List>? _pendingDekFuture;
 
   /// Lấy hoặc khởi tạo khóa DEK 256-bit được bảo vệ bởi Android Keystore.
-  Future<Uint8List> _getOrCreateDek() {
+  Future<Uint8List> _getOrCreateDek({bool allowCreate = true}) {
     if (_cachedKey != null && _cachedKey!.length == 32) {
       return Future<Uint8List>.value(_cachedKey!);
     }
     final existing = _pendingDekFuture;
     if (existing != null) return existing;
-    final future = _resolveOrCreateDekInternal();
-    _pendingDekFuture = future;
-    future.whenComplete(() {
+    late final Future<Uint8List> future;
+    future = _resolveOrCreateDekInternal(allowCreate).whenComplete(() {
       if (identical(_pendingDekFuture, future)) {
         _pendingDekFuture = null;
       }
     });
-    return future;
+    return _pendingDekFuture = future;
   }
 
-  Future<Uint8List> _resolveOrCreateDekInternal() async {
+  Future<Uint8List> _resolveOrCreateDekInternal(bool allowCreate) async {
     if (_cachedKey != null && _cachedKey!.length == 32) {
       return _cachedKey!;
     }
-    try {
-      final stored = await _secureStorage.getLocalDbKey();
-      if (stored != null && stored.isNotEmpty) {
-        final bytes = base64Decode(stored);
-        if (bytes.length == 32) {
-          _cachedKey = bytes;
-          return bytes;
-        }
-      }
-    } catch (_) {
-      // Bỏ qua lỗi plugin trên môi trường test không có platform channel.
+    final stored = await _secureStorage.getLocalDbKey();
+    if (stored != null) {
+      final bytes = base64Decode(stored);
+      if (bytes.length != 32) throw StateError('Invalid local record key');
+      _cachedKey = bytes;
+      return bytes;
     }
 
+    if (!allowCreate) throw StateError('Missing local record key');
     final rng = Random.secure();
     final freshKey = Uint8List.fromList(
       List<int>.generate(32, (_) => rng.nextInt(256)),
     );
+    await _secureStorage.saveLocalDbKey(base64Encode(freshKey));
     _cachedKey = freshKey;
-    try {
-      await _secureStorage.saveLocalDbKey(base64Encode(freshKey));
-    } catch (_) {
-      // Giữ khóa trong RAM khi chạy môi trường test offline.
-    }
     return freshKey;
   }
 
@@ -302,8 +300,8 @@ class EncryptedLocalDbService {
     required String expectedRecordId,
     required String encryptedBlob,
   }) async {
+    final key = await _getOrCreateDek(allowCreate: false);
     try {
-      final key = await _getOrCreateDek();
       final wire = EncryptedPayload.fromTransportBytes(
         base64Decode(encryptedBlob),
       );

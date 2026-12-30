@@ -1,225 +1,92 @@
-import { getApps } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { ensureFirebaseAdmin } from '../middleware/auth.js';
 
-const FCM_MULTICAST_BATCH_SIZE = 500;
+const DEAD = new Set(['messaging/registration-token-not-registered', 'messaging/invalid-registration-token']);
 
-export function createFcmService({ messagingFactory } = {}) {
-  let warnedNotConfigured = false;
-
-  async function sendSosNotification({ tokens, event, senderUid } = {}) {
-    const uniqueTokens = [
-      ...new Set(
-        (Array.isArray(tokens) ? tokens : [])
-          .filter((t) => typeof t === 'string')
-          .map((t) => t.trim())
-          .filter(Boolean),
-      ),
-    ];
-
-    if (uniqueTokens.length === 0) {
-      return { sent: 0, skipped: true };
-    }
-
-    if (!messagingFactory) {
-      const adminReady = ensureFirebaseAdmin() && getApps().length > 0;
-      if (!adminReady) {
-        if (!warnedNotConfigured) {
-          warnedNotConfigured = true;
-          console.warn(
-            '[fcm] Firebase Admin SDK is not configured; skipping SOS FCM push notification.',
-          );
-        }
-        return {
-          sent: 0,
-          skipped: true,
-          reason: 'firebase_admin_not_configured',
-        };
-      }
-    }
-
-    const safeEvent = event ?? {};
-    const senderName = String(safeEvent.senderName || '');
-    const bodySender = senderName || 'Thành viên';
-
+export function createFcmService({
+  messagingFactory, users, dryRun = !messagingFactory && process.env.FCM_DRY_RUN === 'true',
+} = {}) {
+  async function send(tokens, notification, data, channelId, tag, ttl = 3600000) {
+    if (dryRun) return { sent: 0, skipped: true, reason: 'fcm_dry_run' };
+    const unique = [...new Set((Array.isArray(tokens) ? tokens : [])
+      .filter(t => typeof t === 'string').map(t => t.trim()).filter(Boolean))];
+    if (!unique.length) return { sent: 0, skipped: true };
+    let messaging;
     try {
-      const messaging = messagingFactory ? messagingFactory() : getMessaging();
-      if (!messaging || typeof messaging.sendEachForMulticast !== 'function') {
-        return {
-          sent: 0,
-          skipped: true,
-          reason: 'fcm_messaging_unavailable',
-        };
+      if (!messagingFactory && !ensureFirebaseAdmin()) {
+        return { sent: 0, skipped: true, reason: 'firebase_admin_not_configured' };
       }
-
-      let totalSent = 0;
-      let totalFailed = 0;
-
-      for (let i = 0; i < uniqueTokens.length; i += FCM_MULTICAST_BATCH_SIZE) {
-        const batchTokens = uniqueTokens.slice(i, i + FCM_MULTICAST_BATCH_SIZE);
-        // Zero-Knowledge invariant: never include plaintext lat/lng in FCM payload.
-        const payload = {
-          tokens: batchTokens,
-          notification: {
-            title: '🚨 CẢNH BÁO KHẨN CẤP SOS',
-            body: `${bodySender} vừa phát tín hiệu SOS!`,
-          },
-          data: {
-            type: 'sos',
-            sosId: String(safeEvent.sosId ?? ''),
-            senderUid: String(senderUid ?? safeEvent.senderUid ?? ''),
-            senderName,
-            status: String(safeEvent.status || 'active'),
-          },
-          android: { priority: 'high' },
-        };
-
-        const response = await messaging.sendEachForMulticast(payload);
-        totalSent += Number(response?.successCount ?? batchTokens.length);
-        totalFailed += Number(response?.failureCount ?? 0);
-      }
-
-      return {
-        sent: totalSent,
-        failed: totalFailed,
-        skipped: false,
-      };
-    } catch (err) {
-      console.warn(
-        '[fcm] Failed to send SOS multicast notification:',
-        err?.message ?? err,
-      );
-      return {
-        sent: 0,
-        failed: uniqueTokens.length,
-        skipped: false,
-        error: err?.message ?? 'fcm_send_failed',
-      };
+      messaging = messagingFactory ? messagingFactory() : getMessaging();
+    } catch {
+      return { sent: 0, skipped: true, reason: 'firebase_admin_not_configured' };
     }
-  }
-
-  async function sendGeofenceExitNotification({ tokens, event, senderUid } = {}) {
-    const uniqueTokens = [
-      ...new Set(
-        (Array.isArray(tokens) ? tokens : [])
-          .filter((t) => typeof t === 'string')
-          .map((t) => t.trim())
-          .filter(Boolean),
-      ),
-    ];
-
-    if (uniqueTokens.length === 0) {
-      return { sent: 0, skipped: true };
+    if (!messaging?.sendEachForMulticast) {
+      return { sent: 0, skipped: true, reason: 'fcm_messaging_unavailable' };
     }
-
-    if (!messagingFactory) {
-      const adminReady = ensureFirebaseAdmin() && getApps().length > 0;
-      if (!adminReady) {
-        if (!warnedNotConfigured) {
-          warnedNotConfigured = true;
-          console.warn(
-            '[fcm] Firebase Admin SDK is not configured; skipping Geofence FCM push notification.',
-          );
-        }
-        return {
-          sent: 0,
-          skipped: true,
-          reason: 'firebase_admin_not_configured',
-        };
+    let sent = 0;
+    for (let i = 0; i < unique.length; i += 500) {
+      const batch = unique.slice(i, i + 500);
+      try {
+        const result = await messaging.sendEachForMulticast({
+          tokens: batch, notification,
+          data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
+          android: { priority: 'high', ttl, notification: {
+            channelId, visibility: 'private', ...(tag ? { tag } : {}),
+          } },
+        });
+        sent += result.successCount ?? 0;
+        const dead = batch.filter((_, j) => DEAD.has(result.responses?.[j]?.error?.code));
+        if (dead.length) await users?.removeInvalidFcmTokens?.(dead);
+      } catch {
+        // No raw provider errors: they can contain registration tokens.
+        console.warn('[fcm] Multicast or token cleanup failed');
       }
     }
-
-    const safeEvent = event ?? {};
-    const senderName = String(safeEvent.senderName || 'Người thân');
-    const fenceName = String(safeEvent.fenceName || 'vùng an toàn');
-
-    try {
-      const messaging = messagingFactory ? messagingFactory() : getMessaging();
-      if (!messaging || typeof messaging.sendEachForMulticast !== 'function') {
-        return {
-          sent: 0,
-          skipped: true,
-          reason: 'fcm_messaging_unavailable',
-        };
-      }
-
-      let totalSent = 0;
-      let totalFailed = 0;
-
-      for (let i = 0; i < uniqueTokens.length; i += FCM_MULTICAST_BATCH_SIZE) {
-        const batchTokens = uniqueTokens.slice(i, i + FCM_MULTICAST_BATCH_SIZE);
-        // Zero-Knowledge invariant: never include plaintext lat/lng in FCM payload.
-        const payload = {
-          tokens: batchTokens,
-          notification: {
-            title: '⚠️ Cảnh báo rời vùng an toàn',
-            body: `${senderName} đã rời vùng an toàn "${fenceName}" quá thời gian quy định.`,
-          },
-          data: {
-            type: 'geofence_exit',
-            eventId: String(safeEvent.eventId ?? ''),
-            zoneId: String(safeEvent.zoneId ?? ''),
-            fenceName,
-            senderUid: String(senderUid ?? safeEvent.senderUid ?? ''),
-            senderName,
-            action: String(safeEvent.action ?? 'exit_distance'),
-          },
-          android: { priority: 'high' },
-        };
-
-        const response = await messaging.sendEachForMulticast(payload);
-        totalSent += Number(response?.successCount ?? batchTokens.length);
-        totalFailed += Number(response?.failureCount ?? 0);
-      }
-
-      return {
-        sent: totalSent,
-        failed: totalFailed,
-        skipped: false,
-      };
-    } catch (err) {
-      console.warn(
-        '[fcm] Failed to send geofence exit multicast notification:',
-        err?.message ?? err,
-      );
-      return {
-        sent: 0,
-        failed: uniqueTokens.length,
-        skipped: false,
-        error: err?.message ?? 'fcm_send_failed',
-      };
-    }
-  }
-
-  async function sendFamilyAlertNotification({ tokens, title, body, data = {} } = {}) {
-    const uniqueTokens = [...new Set((Array.isArray(tokens) ? tokens : [])
-      .filter((t) => typeof t === 'string').map((t) => t.trim()).filter(Boolean))];
-    if (uniqueTokens.length === 0) return { sent: 0, skipped: true, reason: 'no_tokens' };
-    if (!messagingFactory) {
-      const adminReady = ensureFirebaseAdmin() && getApps().length > 0;
-      if (!adminReady) return { sent: 0, skipped: true, reason: 'firebase_admin_not_configured' };
-    }
-    try {
-      const messaging = messagingFactory ? messagingFactory() : getMessaging();
-      if (!messaging || typeof messaging.sendEachForMulticast !== 'function') {
-        return { sent: 0, skipped: true, reason: 'fcm_messaging_unavailable' };
-      }
-      const payload = {
-        tokens: uniqueTokens,
-        notification: { title: String(title ?? 'Cảnh báo gia đình'), body: String(body ?? '') },
-        data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
-        android: { priority: 'high' },
-      };
-      const response = await messaging.sendEachForMulticast(payload);
-      return { sent: Number(response?.successCount ?? 0), failed: Number(response?.failureCount ?? 0), skipped: false };
-    } catch (err) {
-      return { sent: 0, failed: uniqueTokens.length, skipped: false, error: err?.message ?? 'fcm_send_failed' };
-    }
+    return { sent, failed: unique.length - sent, skipped: false };
   }
 
   return {
-    sendSosNotification,
-    sendGeofenceExitNotification,
-    sendFamilyAlertNotification,
+    sendSosNotification({ tokens, event = {}, senderUid }) {
+      return send(tokens, { title: '🚨 CẢNH BÁO KHẨN CẤP SOS', body: 'Một thành viên vừa phát tín hiệu SOS!' },
+        { type: 'sos', sosId: event.sosId, senderUid: senderUid ?? event.senderUid, status: event.status || 'active' },
+        'sos_emergency_alerts', 'sos:' + event.sosId, 300000);
+    },
+    sendGeofenceExitNotification({ tokens, event = {}, senderUid }) {
+      return send(tokens, { title: 'Cảnh báo vùng an toàn', body: 'Một thành viên vừa rời vùng an toàn.' },
+        { type: 'geofence_exit', eventId: event.eventId, zoneId: event.zoneId, senderUid: senderUid ?? event.senderUid,
+          action: event.action ?? 'exit_distance' }, 'geofence_alerts', 'geo:' + event.eventId);
+    },
+    sendFamilyAlertNotification({ tokens, data = {} }) {
+      const geo = ['safe_zone_enter', 'safe_zone_exit'].includes(data.alertType);
+      const title = data.type === 'sos_drill' ? 'Diễn tập SOS' :
+        data.type === 'sos_ack' ? 'Có người đang tới hỗ trợ' :
+        geo ? (data.alertType === 'safe_zone_enter' ? 'Đã vào vùng an toàn' : 'Đã rời vùng an toàn') :
+        'Thông báo gia đình';
+      return send(tokens, { title, body: 'Mở ứng dụng để xem chi tiết.' }, data,
+        geo ? 'geofence_alerts' : 'family_alerts',
+        data.alertId ? 'family:' + data.alertId : undefined);
+    },
+    sendChatNotification({ tokens, chatId, messageId, senderUid, familyId }) {
+      return send(tokens, { title: 'Tin nhắn mới', body: 'Mở ứng dụng để đọc tin nhắn được mã hóa.' },
+        { type: 'chat', chatId, messageId, senderUid, familyId }, 'chat_notifications', 'chat:' + messageId);
+    },
+    sendCallNotification({ tokens, callId }) {
+      return send(tokens, { title: 'Cuộc gọi đến', body: 'Chạm để kiểm tra cuộc gọi trong ứng dụng.' },
+        { type: 'call', callId }, 'incoming_calls', 'call:' + callId, 45000);
+    },
   };
+}
+
+// Dispatch only after the authorized write, independently of the HTTP response.
+export async function notifyRecipients(users, uids, senderUid, send, event) {
+  if (!send) return;
+  try {
+    const recipients = [...new Set(uids)].filter(uid => uid && uid !== senderUid);
+    if (!recipients.length) return;
+    const rows = await users.getFcmTokensByUids(recipients);
+    const tokens = rows.filter(r => recipients.includes(r.uid)).map(r => r.fcmToken);
+    if (tokens.length) await send({ ...event, tokens, senderUid });
+  } catch {
+    console.warn('[fcm] Could not dispatch event');
+  }
 }

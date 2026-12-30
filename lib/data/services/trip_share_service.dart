@@ -37,10 +37,12 @@ class TripShare {
     return s < 0 ? 0 : s;
   }
 
+  // Chuẩn hóa UTC khi truyền/lưu: backend từ chối timestamp thiếu timezone,
+  // tránh lệch TTL theo múi giờ máy (UTC+7) và múi giờ máy chủ.
   Map<String, dynamic> toJson() => {
         'codeHash': codeHash,
-        'createdAt': createdAt.toIso8601String(),
-        'expiresAt': expiresAt.toIso8601String(),
+        'createdAt': createdAt.toUtc().toIso8601String(),
+        'expiresAt': expiresAt.toUtc().toIso8601String(),
         if (tripId != null) 'tripId': tripId,
       };
 

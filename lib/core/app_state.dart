@@ -48,6 +48,7 @@ import 'package:sos_safe_family/data/services/location_foreground_task_service.d
 import 'package:sos_safe_family/data/services/location_share_service.dart';
 import 'package:sos_safe_family/data/services/native_security_service.dart';
 import 'package:sos_safe_family/core/backend_config.dart';
+import 'package:sos_safe_family/core/flag_secure_controller.dart';
 import 'package:sos_safe_family/data/services/notification_service.dart';
 import 'package:sos_safe_family/data/services/offline_sms_service.dart';
 import 'package:sos_safe_family/data/services/pickup_ping_service.dart';
@@ -329,6 +330,22 @@ class AuditLogLocationRef {
 /// Giữ vị trí GPS hiện tại, danh sách vùng an toàn, sự kiện SOS đang hoạt
 /// động và nhật ký kiểm toán — nhờ đó nút SOS ở `MainScreen` và màn hình
 /// `SecurityScreen` không phải truyền dữ liệu qua constructor.
+enum TripShareVerifyStatus { verified, notFound, unknown }
+
+class TripShareVerifyResult {
+  const TripShareVerifyResult.verified(this.share)
+      : status = TripShareVerifyStatus.verified;
+  const TripShareVerifyResult.notFound()
+      : status = TripShareVerifyStatus.notFound,
+        share = null;
+  const TripShareVerifyResult.unknown()
+      : status = TripShareVerifyStatus.unknown,
+        share = null;
+
+  final TripShareVerifyStatus status;
+  final TripShare? share;
+}
+
 class AppState extends ChangeNotifier {
   AppState({
     CryptoService? cryptoService,
@@ -570,7 +587,7 @@ class AppState extends ChangeNotifier {
     _locationShareService =
         locationShareService ??
         LocationShareService(cryptoService: _crypto, apiClient: apiClient);
-    _pushService = pushService ?? PushService(apiClient: apiClient);
+    _pushService = pushService ?? PushService(apiClient: apiClient, storage: _storage);
     _callService =
         callService ??
         CallService(apiClient: apiClient, realtimeService: realtimeService);
@@ -584,6 +601,11 @@ class AppState extends ChangeNotifier {
     try {
       _lifecycleListener = AppLifecycleListener(
         onResume: () {
+          if (!_isDisposed) {
+            unawaited(_flagSecure.reapply().then((_) {
+              if (!_isDisposed) notifyListeners();
+            }));
+          }
           if (!_isDisposed && _currentUserUid != null) {
             unawaited(refreshProtectionHealth());
           }
@@ -592,6 +614,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
     // Nạp biệt danh & cài đặt khóa nhạy cảm từ local storage (không chặn UI khởi động).
     unawaited(loadSensitiveDataLockSetting());
+    unawaited(loadFlagSecureSetting());
     unawaited(loadGrandparentModeSetting());
     loadMemberNicknames();
   }
@@ -626,6 +649,20 @@ class AppState extends ChangeNotifier {
   bool get isSosDrillEnabled => enableSosDrill;
 
   EncryptedLocalDbService get encryptedLocalDb => _encryptedLocalDb;
+  bool _localStorageFailed = false;
+  bool get localStorageFailed => _localStorageFailed;
+
+  // Local history writes must not interrupt SOS delivery. Do not log the data
+  // or try to persist an audit entry when the database itself is unavailable.
+  void _persistLocal(Future<void> write) {
+    unawaited(write.catchError((Object _) => _markLocalStorageFailure()));
+  }
+
+  void _markLocalStorageFailure() {
+    if (_isDisposed || _localStorageFailed) return;
+    _localStorageFailed = true;
+    notifyListeners();
+  }
   SosEvidenceService get sosEvidenceService => _sosEvidenceService;
   DeviceMdmService get deviceMdmService => _deviceMdm;
   DuressPinService get duressPinService => _duressPinService;
@@ -885,6 +922,7 @@ class AppState extends ChangeNotifier {
   JourneyStreamService get journeyStreamService => _journeyStreamService;
   JourneySession? _currentJourney;
   SecretKey? _currentJourneyKey;
+  DateTime? _currentJourneyServerExpiresAt;
   JourneySession? get currentJourney => _currentJourney;
   SecretKey? get currentJourneyKey => _currentJourneyKey;
   bool get isJourneyActive =>
@@ -1450,6 +1488,7 @@ class AppState extends ChangeNotifier {
       _socketConnectedSub = realtime.events('socket:connected').listen((data) {
         if (!_isDisposed) notifyListeners();
         if (data['connected'] == false) return;
+        unawaited(_pushService.syncAfterReconnect(_currentUserUid));
         unawaited(refreshSocialAndCircle());
         unawaited(refreshFamilyData());
         unawaited(syncCircleJourneys());
@@ -1465,6 +1504,8 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  VoidCallback? onPushTabRequested;
+
   void _handleFcmMessage(RemoteMessage message, {bool openedApp = false}) {
     if (_isDisposed) return;
     final title = message.notification?.title ?? 'Cảnh báo an toàn';
@@ -1473,6 +1514,30 @@ class AppState extends ChangeNotifier {
     addAuditLog('$hhmm - [THÔNG BÁO ĐẨY] $title: $body');
 
     final type = (message.data['type'] ?? '').toString().trim();
+    final sessionUid = _currentUserUid;
+    if (sessionUid == null) return;
+    if (openedApp) {
+      final tab = pushDestination(message.data);
+      if (tab != null) {
+        setSelectedNavIndex(tab);
+        onPushTabRequested?.call();
+      }
+    }
+    if (type == 'call') {
+      // Re-fetch authorized ringing calls, ignoring stale or ended sessions.
+      stopIncomingCallListener();
+      startIncomingCallListener();
+      return;
+    }
+    if (type == 'chat') {
+      unawaited(refreshSocialAndCircle());
+      return;
+    }
+    if (type == 'geofence_exit' || type == 'sos_ack') {
+      if (type == 'sos_ack') unawaited(refreshSosEventsFromServer());
+      if (type == 'geofence_exit') unawaited(refreshFamilyData());
+      return;
+    }
     if (type.startsWith('family')) {
       unawaited(refreshFamilyData());
     }
@@ -1497,16 +1562,16 @@ class AppState extends ChangeNotifier {
         if (api != null) {
           unawaited(
             api
-                .get('/api/sos-events/$sosId')
+                .get('/api/sos-events/${Uri.encodeComponent(sosId)}')
                 .then((resp) async {
-                  if (_isDisposed) return;
+                  if (_isDisposed || _currentUserUid != sessionUid) return;
                   final rawEvent = resp['event'];
                   if (rawEvent is Map) {
                     await _handleSosEventPayload(
                       Map<String, dynamic>.from(rawEvent),
                     );
                   }
-                  if (_isDisposed) return;
+                  if (_isDisposed || _currentUserUid != sessionUid) return;
                   if (openedApp) {
                     setSelectedNavIndex(2);
                     if (_activeSos != null &&
@@ -2536,7 +2601,12 @@ class AppState extends ChangeNotifier {
   bool _hasExplicitSensitiveLockUpdate = false;
 
   /// Cờ chống chụp màn hình (`FLAG_SECURE` native).
-  bool _flagSecureEnabled = true;
+  late final FlagSecureController _flagSecure = FlagSecureController(
+    loadPreference: () => _storage.getFlagSecureEnabled(),
+    savePreference: (enabled) => _storage.saveFlagSecureEnabled(enabled),
+    applyNative: (enabled) => _tamper.setFlagSecure(enabled),
+    defaultEnabled: kReleaseMode,
+  );
 
   /// Báo cáo toàn vẹn thiết bị (root / GPS giả / FLAG_SECURE).
   TamperReport? _tamperReport;
@@ -2975,7 +3045,7 @@ class AppState extends ChangeNotifier {
     _incomingSosEntries[event.sosId] = entry;
     _selectedIncomingSosId = event.sosId;
     _syncDisplayedActiveSos();
-    unawaited(
+    _persistLocal(
       _encryptedLocalDb.saveSosEvent(
         ownerUid: _currentUserUid ?? 'local_guest',
         event: event,
@@ -5078,7 +5148,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Cờ chống chụp màn hình đang bật hay không.
-  bool get flagSecureEnabled => _flagSecureEnabled;
+  bool get flagSecureEnabled => _flagSecure.desired;
+  bool get flagSecureApplied => _flagSecure.applied;
+  FlagSecureAppliedState get flagSecureAppliedState =>
+      _flagSecure.appliedState;
+  String? get flagSecureError => _flagSecure.error;
 
   /// Dịch vụ sinh trắc học (được dùng bởi `BiometricGate`).
   BiometricService get biometricService => _biometric;
@@ -5141,7 +5215,7 @@ class AppState extends ChangeNotifier {
       );
     }
 
-    unawaited(
+    _persistLocal(
       _encryptedLocalDb.saveLocationSnapshot(
         ownerUid: _currentUserUid ?? 'local_guest',
         memberUid: _currentUserUid ?? 'local_guest',
@@ -5329,7 +5403,7 @@ class AppState extends ChangeNotifier {
     final api = _tryGetApi();
     if (api != null) {
       try {
-        await api.post('/api/journeys', <String, dynamic>{
+        final resp = await api.post('/api/journeys', <String, dynamic>{
           'id': session.id,
           'userId': session.userId,
           'encryptedDestination': encryptedDestination,
@@ -5348,8 +5422,12 @@ class AppState extends ChangeNotifier {
           if (shareCodeHash != null && shareCodeHash.isNotEmpty)
             'shareCodeHash': shareCodeHash,
           if (shareExpiresAt != null)
-            'expiresAt': shareExpiresAt.toIso8601String(),
+            'expiresAt': shareExpiresAt.toUtc().toIso8601String(),
         });
+        // Hạn server trả về là chuẩn (POST đồng bộ expiresAt như PATCH).
+        _currentJourneyServerExpiresAt = DateTime.tryParse(
+          '${(resp['journey'] as Map?)?['expiresAt'] ?? ''}',
+        )?.toLocal();
       } catch (e) {
         debugPrint('[AppState] startJourney backend error: $e');
         rethrow;
@@ -5379,18 +5457,25 @@ class AppState extends ChangeNotifier {
     String destinationName = 'Chia sẻ hành trình 60 phút',
   }) async {
     final api = _tryGetApi();
+    if (api == null) {
+      // Không có backend thì mã khách không tồn tại phía máy chủ: báo lỗi rõ
+      // ràng thay vì để UI thông báo chia sẻ thành công.
+      throw StateError('Chưa kết nối được máy chủ để chia sẻ hành trình');
+    }
     if (_currentJourney != null && isJourneyActive) {
       final journeyId = _currentJourney!.id;
-      if (api != null) {
-        await api.patch('/api/journeys/$journeyId', <String, dynamic>{
-          'shareCodeHash': share.codeHash,
-          'expiresAt': share.expiresAt.toIso8601String(),
-        });
-      }
+      final resp = await api.patch('/api/journeys/$journeyId', <String, dynamic>{
+        'shareCodeHash': share.codeHash,
+        'expiresAt': share.expiresAt.toUtc().toIso8601String(),
+      });
+      // Hạn phía máy chủ là chuẩn cho đếm ngược UI.
+      final serverExpiry = DateTime.tryParse(
+        '${(resp['journey'] as Map?)?['expiresAt'] ?? ''}',
+      );
       return TripShare(
         codeHash: share.codeHash,
         createdAt: share.createdAt,
-        expiresAt: share.expiresAt,
+        expiresAt: serverExpiry?.toLocal() ?? share.expiresAt,
         tripId: journeyId,
       );
     }
@@ -5408,9 +5493,81 @@ class AppState extends ChangeNotifier {
     return TripShare(
       codeHash: share.codeHash,
       createdAt: share.createdAt,
-      expiresAt: share.expiresAt,
+      expiresAt: _currentJourneyServerExpiresAt ?? share.expiresAt,
       tripId: session.id,
     );
+  }
+
+  /// Thu hồi riêng quyền guest của mã chia sẻ hiện tại.
+  ///
+  /// Chỉ gỡ shareCodeHash phía backend; hành trình gia đình vẫn tiếp tục,
+  /// không hủy/kết thúc hành trình ngoài ý muốn.
+  Future<void> revokeTripShare({String? journeyId, String? codeHash}) async {
+    final api = _tryGetApi();
+    // Không fallback _currentJourney: thiếu định danh phiên thì dừng, tránh
+    // thu hồi nhầm hành trình khác khi currentJourney đã đổi.
+    if (api == null || journeyId == null || codeHash == null) {
+      throw StateError('Thiếu định danh phiên chia sẻ để thu hồi');
+    }
+    final targetJourneyId = journeyId;
+    // Thu hồi đúng phiên đang hiển thị: backend đối chiếu expectedShareCodeHash,
+    // mã đã rotate thì 409 thay vì thu hồi nhầm mã mới.
+    await api.patch('/api/journeys/$targetJourneyId', <String, dynamic>{
+      'shareCodeHash': null,
+      'expectedShareCodeHash': codeHash,
+    });
+  }
+
+  /// Kiểm tra/truy hồi kết quả publish khi mất phản hồi: tra cứu theo codeHash
+  /// và xác nhận đúng hành trình + hạn phía server. Không tạo mã mới.
+  Future<TripShareVerifyResult> verifyTripSharePublished(
+    TripShare share,
+  ) async {
+    final api = _tryGetApi();
+    // Không có API/chưa xác định danh tính = chưa thể xác minh, không phải
+    // bằng chứng mã không tồn tại.
+    if (api == null || _currentUserUid == null) {
+      return const TripShareVerifyResult.unknown();
+    }
+    final Map<String, dynamic> resp;
+    try {
+      resp = await api.get('/api/journeys/by-code/${share.codeHash}');
+    } on BackendApiException catch (e) {
+      // Chỉ mã nghiệp vụ riêng của by-code mới là bằng chứng không tồn tại.
+      // 404 NOT_FOUND chung (không phân biệt endpoint) và 410
+      // REMOVED_FAMILY_MODEL đều là unknown.
+      if ((e.statusCode == 404 && e.code == 'SHARE_CODE_NOT_FOUND') ||
+          (e.statusCode == 410 &&
+              (e.code == 'SHARE_CODE_EXPIRED' ||
+                  e.code == 'SHARE_JOURNEY_ENDED'))) {
+        return const TripShareVerifyResult.notFound();
+      }
+      return const TripShareVerifyResult.unknown();
+    } catch (_) {
+      return const TripShareVerifyResult.unknown();
+    }
+    final journey = resp['journey'] as Map?;
+    if (journey == null) return const TripShareVerifyResult.unknown();
+    // Verified chỉ khi response chứng minh đúng phiên: journeyId hợp lệ,
+    // đúng hash + owner (+ tripId nếu đã biết), đang active và hạn phía
+    // server parse được, còn ở tương lai. Thiếu/sai bất kỳ bằng chứng nào
+    // đều là UNKNOWN, không tự tạo mã mới.
+    final serverExpiry = DateTime.tryParse('${journey['expiresAt'] ?? ''}');
+    if ('${journey['journeyId'] ?? ''}'.trim().isEmpty ||
+        '${journey['shareCodeHash'] ?? ''}' != share.codeHash ||
+        '${journey['userId'] ?? ''}' != _currentUserUid ||
+        (share.tripId != null && '${journey['journeyId']}' != share.tripId) ||
+        '${journey['status'] ?? ''}' != 'active' ||
+        serverExpiry == null ||
+        !serverExpiry.isAfter(DateTime.now())) {
+      return const TripShareVerifyResult.unknown();
+    }
+    return TripShareVerifyResult.verified(TripShare(
+      codeHash: share.codeHash,
+      createdAt: share.createdAt,
+      expiresAt: serverExpiry.toLocal(),
+      tripId: '${journey['journeyId']}',
+    ));
   }
 
   /// Tạo liên kết Web Guest Live-Tracking E2EE (`<WEB_PORTAL_URL>/track/<code>#key=<base64url>`).
@@ -6274,7 +6431,7 @@ class AppState extends ChangeNotifier {
         battery: decrypted.battery,
         lastUpdated: 'Cập nhật $hhmm',
       );
-      unawaited(
+      _persistLocal(
         _encryptedLocalDb.saveLocationSnapshot(
           ownerUid: _currentUserUid ?? 'local_guest',
           memberUid: docUid,
@@ -6491,6 +6648,7 @@ class AppState extends ChangeNotifier {
           unawaited(
             NotificationService.instance.showGeofenceExitNotification(
               id: geoEvent.eventId.hashCode,
+              eventId: geoEvent.eventId,
               childName: member?.displayName ?? geoEvent.senderName,
               zoneName: geoEvent.fenceName,
               distanceKm: distKm,
@@ -6614,8 +6772,8 @@ class AppState extends ChangeNotifier {
         }
       }
       if (!_isDisposed) notifyListeners();
-    } catch (e) {
-      debugPrint('[AppState] loadLocalEncryptedCaches skipped: $e');
+    } catch (_) {
+      _markLocalStorageFailure();
     }
   }
 
@@ -7410,9 +7568,6 @@ class AppState extends ChangeNotifier {
       timestamp: DateTime.now(),
     );
 
-    debugPrint(
-      '[AppState] 🚀 Decrypted: sender=$senderName text="$textPreview". Posting Messenger banner & notification',
-    );
     _activeChatNotification = notification;
     notifyListeners();
 
@@ -7423,6 +7578,7 @@ class AppState extends ChangeNotifier {
     final notificationId = msgId.hashCode & 0x7FFFFFFF;
     await NotificationService.instance.showChatNotification(
       id: notificationId,
+      messageId: msgId,
       title: senderName,
       body: textPreview,
       payload: senderUid.isNotEmpty ? senderUid : member.id,
@@ -7583,7 +7739,7 @@ class AppState extends ChangeNotifier {
     );
 
     // Lưu bản ghi SOS đã mã hóa AES-256-GCM vào SQLite cục bộ (Data-at-Rest).
-    unawaited(
+    _persistLocal(
       _encryptedLocalDb.saveSosEvent(
         ownerUid: _currentUserUid ?? 'local_guest',
         event: event,
@@ -7720,7 +7876,7 @@ class AppState extends ChangeNotifier {
         if (_activeSos?.sosId == sosId) {
           _activeSos = _myActiveSos;
         }
-        unawaited(
+        _persistLocal(
           _encryptedLocalDb.saveSosEvent(
             ownerUid: _currentUserUid ?? 'local_guest',
             event: _myActiveSos!,
@@ -7966,7 +8122,7 @@ class AppState extends ChangeNotifier {
         isSosActive: false,
       ),
     );
-    unawaited(
+    _persistLocal(
       _encryptedLocalDb.saveSosEvent(
         ownerUid: _currentUserUid ?? 'local_guest',
         event: resolvedEvent,
@@ -8206,7 +8362,7 @@ class AppState extends ChangeNotifier {
       _syncActiveIncomingSosFromQueue();
     }
     unawaited(
-      NotificationService.instance.cancelNotification(targetId.hashCode),
+      NotificationService.instance.cancelNotification(targetId.hashCode, tag: 'sos:$targetId'),
     );
     final String hhmm = DateTime.now().toIso8601String().substring(11, 16);
     addAuditLog('$hhmm - Bạn đã xác nhận hỗ trợ sự kiện SOS của "$senderName"');
@@ -8228,7 +8384,7 @@ class AppState extends ChangeNotifier {
       final eventToResolve = removedEntry?.event ?? _activeSos!;
       final resolvedEvent = eventToResolve.resolve();
       final senderName = resolvedEvent.senderName;
-      unawaited(
+      _persistLocal(
         _encryptedLocalDb.saveSosEvent(
           ownerUid: _currentUserUid ?? 'local_guest',
           event: resolvedEvent,
@@ -8241,7 +8397,7 @@ class AppState extends ChangeNotifier {
         _syncActiveIncomingSosFromQueue();
       }
       unawaited(
-        NotificationService.instance.cancelNotification(cleanId.hashCode),
+        NotificationService.instance.cancelNotification(cleanId.hashCode, tag: 'sos:$cleanId'),
       );
       final String hhmm = DateTime.now().toIso8601String().substring(11, 16);
       addAuditLog('$hhmm - "$senderName" đã an toàn (Cảnh báo SOS kết thúc)');
@@ -8296,7 +8452,7 @@ class AppState extends ChangeNotifier {
             isSosActive: false,
           ),
         );
-        unawaited(
+        _persistLocal(
           _encryptedLocalDb.saveSosEvent(ownerUid: myUid, event: resolvedEvent),
         );
         notifyListeners();
@@ -8652,7 +8808,7 @@ class AppState extends ChangeNotifier {
               audioMimeType: audioMime ?? 'audio/mp4',
             );
             _syncActiveIncomingSosFromQueue();
-            unawaited(
+            _persistLocal(
               _encryptedLocalDb.saveSosEvent(
                 ownerUid: _currentUserUid ?? 'local_guest',
                 event: targetEntry.event,
@@ -8794,7 +8950,7 @@ class AppState extends ChangeNotifier {
     if (_auditLogLocations.length > 50) {
       _auditLogLocations.removeLast();
     }
-    unawaited(
+    _persistLocal(
       _encryptedLocalDb.appendSecurityLog(
         ownerUid: _currentUserUid ?? 'local_guest',
         logId:
@@ -9898,20 +10054,25 @@ class AppState extends ChangeNotifier {
 
   /// Bật/tắt cờ chống chụp màn hình (gọi native FLAG_SECURE).
   Future<void> setFlagSecure(bool enabled) async {
-    _flagSecureEnabled = enabled;
-    await _tamper.setFlagSecure(enabled);
+    await _flagSecure.setEnabled(enabled);
+    if (_isDisposed) return;
     await refreshTamperReport();
-    notifyListeners();
+    if (!_isDisposed) notifyListeners();
+  }
+
+  Future<void> loadFlagSecureSetting() async {
+    await _flagSecure.initialize();
+    if (!_isDisposed) notifyListeners();
   }
 
   /// Làm mới báo cáo toàn vẹn thiết bị (root, GPS giả lập, FLAG_SECURE).
   Future<TamperReport> refreshTamperReport() async {
     final report = await _tamper.inspect(
       position: _lastPosition,
-      screenCaptureProtected: _flagSecureEnabled,
+      screenCaptureProtected: _flagSecure.applied,
     );
     _tamperReport = report;
-    notifyListeners();
+    if (!_isDisposed) notifyListeners();
     return report;
   }
 
@@ -9943,6 +10104,10 @@ class AppState extends ChangeNotifier {
   Future<void> signOut() async {
     final email = _userProfile?.email ?? 'Người dùng';
     final prevUid = _currentUserUid;
+    if (prevUid != null) {
+      await _pushService.unregister(prevUid);
+      await NotificationService.instance.clearSessionAlerts();
+    }
     unawaited(_sosAudioService.cancelRecording());
     unawaited(_sosAudioService.stopPlayback());
     _isRecordingSosAudio = false;
@@ -9950,7 +10115,7 @@ class AppState extends ChangeNotifier {
     _incomingSosAudioBytes = null;
     _incomingSosAudioDurationSec = null;
     if (prevUid != null && prevUid.isNotEmpty) {
-      unawaited(_encryptedLocalDb.clearOwnerData(prevUid));
+      _persistLocal(_encryptedLocalDb.clearOwnerData(prevUid));
     }
     _deviceMdm.resetSessionState();
     _protectionHealthService.clearSession();
@@ -10068,6 +10233,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _flagSecure.dispose();
     try {
       FlutterForegroundTask.removeTaskDataCallback(_onForegroundTaskData);
     } catch (_) {}

@@ -11,6 +11,7 @@ import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Debug
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -61,6 +62,26 @@ class MainActivity : FlutterFragmentActivity() {
     private var sensorStreamHandler: SensorStreamHandler? = null
     private var medicalCardHandler: MedicalCardHandler? = null
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Áp FLAG_SECURE sớm trước splash/nội dung đầu tiên và khi recreate.
+        // Release luôn bật ngay tại onCreate để mirror/lựa chọn cũ (có thể
+        // lệch do app bị đóng giữa hai lần ghi) không tạo khoảng hở lúc lạnh
+        // khởi động; Dart áp lựa chọn đã lưu (kể cả OFF chủ ý) trước runApp.
+        // Debug giữ mirror/mặc định tắt để chụp ảnh kiểm thử.
+        val prefs = getSharedPreferences("flag_secure_mirror", Context.MODE_PRIVATE)
+        val desired = if (BuildConfig.DEBUG) {
+            if (prefs.contains("enabled")) {
+                prefs.getBoolean("enabled", false)
+            } else {
+                false
+            }
+        } else {
+            true
+        }
+        applyFlagSecure(desired)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         encryptedDbHelper = EncryptedLocalDatabaseHelper(applicationContext)
@@ -85,8 +106,9 @@ class MainActivity : FlutterFragmentActivity() {
                 when (call.method) {
                     "setFlagSecure" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
-                        applyFlagSecure(enabled)
-                        result.success(enabled)
+                        getSharedPreferences("flag_secure_mirror", Context.MODE_PRIVATE)
+                            .edit().putBoolean("enabled", enabled).apply()
+                        result.success(applyFlagSecure(enabled))
                     }
 
                     "checkDeviceIntegrity" -> {
@@ -200,7 +222,9 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, localDbChannelName)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, localDbChannelName, io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue())
             .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
                 try {
                     when (call.method) {
@@ -244,7 +268,9 @@ class MainActivity : FlutterFragmentActivity() {
                         else -> result.notImplemented()
                     }
                 } catch (e: Exception) {
-                    result.error("LOCAL_DB_ERROR", e.message, null)
+                    result.error("LOCAL_DB_ERROR", "Không thể truy cập dữ liệu cục bộ được mã hóa.", null)
+                } catch (e: LinkageError) {
+                    result.error("LOCAL_DB_ERROR", "Không tải được thư viện SQLCipher.", null)
                 }
             }
     }
@@ -470,14 +496,15 @@ class MainActivity : FlutterFragmentActivity() {
      *
      * @param enabled true để chống chụp/quay màn hình, false để cho phép.
      */
-    private fun applyFlagSecure(enabled: Boolean) {
-        runOnUiThread {
-            if (enabled) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
+    private fun applyFlagSecure(enabled: Boolean): Boolean {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
+        val applied =
+            (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        return applied == enabled
     }
 
     companion object {

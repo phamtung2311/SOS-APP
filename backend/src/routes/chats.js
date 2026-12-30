@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { notifyRecipients } from '../services/fcmService.js';
 import { httpError } from '../middleware/errorHandler.js';
 
 /**
@@ -8,7 +9,7 @@ import { httpError } from '../middleware/errorHandler.js';
  * POST { familyId } hoặc { peerUid } (peer phải cùng gia đình) đều trả về
  * nhóm chat của gia đình đó. Tin nhắn chỉ lưu ciphertext E2EE.
  */
-export function createChatsRouter({ repos, realtime }) {
+export function createChatsRouter({ repos, realtime, fcmService }) {
   const router = Router();
 
   const ensureChatMember = async (chatId, uid) => {
@@ -166,6 +167,8 @@ export function createChatsRouter({ repos, realtime }) {
       });
       realtime?.emitToRoom(`chat:${chat.chatId}`, 'chat:message', message);
       realtime?.emitToUsers(chat.members, 'chat:message', message);
+      void notifyRecipients(repos.users, chat.members, req.uid, fcmService?.sendChatNotification,
+        { chatId: chat.chatId, messageId: message.id, familyId: chat.familyId });
       res.status(201).json({ message });
     } catch (err) { next(err); }
   });

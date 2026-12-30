@@ -29,15 +29,18 @@ void main() {
 
     test('AppState tracks active chat peer and clears notification correctly', () {
       final state = AppState();
+      try {
+        expect(state.activeChatNotification, isNull);
+        expect(state.activeChatPeerUid, isNull);
 
-      expect(state.activeChatNotification, isNull);
-      expect(state.activeChatPeerUid, isNull);
+        state.setActiveChatPeerUid('uid_peer_456');
+        expect(state.activeChatPeerUid, 'uid_peer_456');
 
-      state.setActiveChatPeerUid('uid_peer_456');
-      expect(state.activeChatPeerUid, 'uid_peer_456');
-
-      state.setActiveChatPeerUid(null);
-      expect(state.activeChatPeerUid, isNull);
+        state.setActiveChatPeerUid(null);
+        expect(state.activeChatPeerUid, isNull);
+      } finally {
+        state.dispose();
+      }
     });
   });
 
@@ -45,54 +48,61 @@ void main() {
     testWidgets('renders floating card with sender name and message text',
         (tester) async {
       final state = AppState();
-
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: MaterialApp(
-            navigatorKey: navigatorKey,
-            home: const MessengerNotificationOverlay(
-              child: Scaffold(
-                body: Center(child: Text('Trang chủ')),
+      try {
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              navigatorKey: navigatorKey,
+              home: const MessengerNotificationOverlay(
+                child: Scaffold(
+                  body: Center(child: Text('Trang chủ')),
+                ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      expect(find.text('Trang chủ'), findsOneWidget);
-      expect(find.text('• Vừa xong'), findsNothing);
+        expect(find.text('Trang chủ'), findsOneWidget);
+        expect(find.text('• Vừa xong'), findsNothing);
 
-      // Verify notification model instantiation
-      final notification = IncomingChatNotification(
-        messageId: 'msg_999',
-        senderUid: 'uid_peer_789',
-        senderName: 'Tùng Phạm Văn',
-        senderPhotoUrl: null,
-        peerEmail: 'peer@gmail.com',
-        text: 'Tin nhắn thử nghiệm Messenger',
-        timestamp: DateTime.now(),
-      );
-      expect(notification.text, contains('thử nghiệm Messenger'));
+        // Verify notification model instantiation
+        final notification = IncomingChatNotification(
+          messageId: 'msg_999',
+          senderUid: 'uid_peer_789',
+          senderName: 'Tùng Phạm Văn',
+          senderPhotoUrl: null,
+          peerEmail: 'peer@gmail.com',
+          text: 'Tin nhắn thử nghiệm Messenger',
+          timestamp: DateTime.now(),
+        );
+        expect(notification.text, contains('thử nghiệm Messenger'));
 
-      // Trigger notification in AppState
-      // ignore: invalid_use_of_protected_member
-      state.notifyListeners(); // baseline
-      // Set active notification through internal behavior or testing helper
-      // Using AppScope directly
-      await tester.pumpWidget(
-        AppScope(
-          state: state,
-          child: MaterialApp(
-            navigatorKey: navigatorKey,
-            home: const MessengerNotificationOverlay(
-              child: Scaffold(
-                body: Center(child: Text('Trang chủ')),
+        // Trigger notification in AppState
+        // ignore: invalid_use_of_protected_member
+        state.notifyListeners(); // baseline
+        // Set active notification through internal behavior or testing helper
+        // Using AppScope directly
+        await tester.pumpWidget(
+          AppScope(
+            state: state,
+            child: MaterialApp(
+              navigatorKey: navigatorKey,
+              home: const MessengerNotificationOverlay(
+                child: Scaffold(
+                  body: Center(child: Text('Trang chủ')),
+                ),
               ),
             ),
           ),
-        ),
-      );
+        );
+
+        expect(find.text('Trang chủ'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        state.dispose();
+      }
     });
   });
 }

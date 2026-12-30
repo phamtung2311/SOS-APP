@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { httpError } from '../middleware/errorHandler.js';
 import { createSosAbuseGuard, createSosRateLimit } from '../middleware/rateLimit.js';
 import { buildPublicGuestJourneyResponse } from '../services/guestJourneyPayload.js';
+import { isShareCodeExpired } from '../services/journeySharePolicy.js';
 import { createFcmService } from '../services/fcmService.js';
 import { createFamilyAlert } from '../services/familyAlerts.js';
 import {
@@ -465,11 +466,12 @@ export function createSosEventsRouter({
           for (const j of activeShared) {
             if (!j.shareCodeHash) continue;
             const guestView = await repos.journeys.getPublicGuestViewByCodeHash?.(j.shareCodeHash);
-            const guestPayload = buildPublicGuestJourneyResponse(
-              guestView ?? { journey: j, hasActiveSos: true, isExpired: false },
-            );
-            if (guestPayload && guestPayload.status === 'active') {
-              realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload);
+            if (!guestView) continue;
+            const guestPayload = buildPublicGuestJourneyResponse(guestView);
+            if (guestPayload && guestPayload.status === 'active' &&
+                guestPayload.journeyId === j.journeyId) {
+              await realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload,
+                { expectedShareCodeHash: j.shareCodeHash });
             }
           }
         } catch {
@@ -693,11 +695,12 @@ export function createSosEventsRouter({
           for (const j of activeShared) {
             if (!j.shareCodeHash) continue;
             const guestView = await repos.journeys.getPublicGuestViewByCodeHash?.(j.shareCodeHash);
-            const guestPayload = buildPublicGuestJourneyResponse(
-              guestView ?? { journey: j, hasActiveSos: status === 'active', isExpired: false },
-            );
-            if (guestPayload && guestPayload.status === 'active') {
-              realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload);
+            if (!guestView) continue;
+            const guestPayload = buildPublicGuestJourneyResponse(guestView);
+            if (guestPayload && guestPayload.status === 'active' &&
+                guestPayload.journeyId === j.journeyId) {
+              await realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload,
+                { expectedShareCodeHash: j.shareCodeHash });
             }
           }
         } catch {

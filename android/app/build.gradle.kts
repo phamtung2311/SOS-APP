@@ -21,6 +21,10 @@ android {
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
@@ -87,6 +91,8 @@ flutter {
 }
 
 dependencies {
+    implementation("net.zetetic:sqlcipher-android:4.22.0@aar")
+    implementation("androidx.sqlite:sqlite:2.6.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // Bắt buộc cho BiometricPrompt (plugin local_auth): cung cấp các theme
     // AppCompat mà MainActivity kế thừa qua Theme.AppCompat.DayNight.

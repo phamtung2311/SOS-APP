@@ -266,15 +266,15 @@ test('POST /api/sos-events dispatches Zero-Knowledge FCM multicast excluding sen
   assert.ok(!sent.tokens.includes('fcm-token-eve'));
 
   assert.equal(sent.notification.title, '🚨 CẢNH BÁO KHẨN CẤP SOS');
-  assert.equal(sent.notification.body, 'Alice vừa phát tín hiệu SOS!');
+  assert.equal(sent.notification.body, 'Một thành viên vừa phát tín hiệu SOS!');
   assert.deepEqual(sent.data, {
     type: 'sos',
     sosId: 'sos-fcm-1',
     senderUid: 'AliceUid00000000000001',
-    senderName: 'Alice',
     status: 'active',
   });
-  assert.deepEqual(sent.android, { priority: 'high' });
+  assert.deepEqual(sent.android, { priority: 'high', ttl: 300000,
+    notification: { channelId: 'sos_emergency_alerts', visibility: 'private', tag: 'sos:sos-fcm-1' } });
 
   // Zero-Knowledge invariant: no plaintext lat/lng anywhere in FCM payload
   const serialized = JSON.stringify(sent).toLowerCase();
@@ -338,8 +338,10 @@ test('FCM service deduplicates tokens and excludes sender rows defensively', asy
 });
 
 test('POST /api/sos-events succeeds gracefully when Firebase Admin is not configured or messaging throws', async () => {
-  // 1. Unconfigured Firebase Admin (default fcmService without messagingFactory)
-  const unconfiguredService = createFcmService();
+  // Simulate initialization failure independently of the developer's credentials.
+  const unconfiguredService = createFcmService({
+    messagingFactory() { throw new Error('Firebase unavailable'); },
+  });
   const skipResult = await unconfiguredService.sendSosNotification({
     tokens: ['fcm-token-bob'],
     event: { sosId: 'sos-skip-unit', senderName: 'Alice', status: 'active' },

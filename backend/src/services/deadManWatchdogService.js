@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { createFcmService } from './fcmService.js';
 import { buildPublicGuestJourneyResponse } from './guestJourneyPayload.js';
+import { isShareCodeExpired } from './journeySharePolicy.js';
 import { buildSignedWatchdogEvidence } from './evidenceLedgerService.js';
 import { createFamilyAlert } from './familyAlerts.js';
 
@@ -205,11 +206,12 @@ export function createDeadManWatchdogService({
         for (const j of activeShared) {
           if (!j.shareCodeHash) continue;
           const guestView = await repos.journeys.getPublicGuestViewByCodeHash?.(j.shareCodeHash);
-          const guestPayload = buildPublicGuestJourneyResponse(
-            guestView ?? { journey: j, hasActiveSos: true, isExpired: false },
-          );
-          if (guestPayload && guestPayload.status === 'active') {
-            realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload);
+          if (!guestView) continue;
+            const guestPayload = buildPublicGuestJourneyResponse(guestView);
+          if (guestPayload && guestPayload.status === 'active' &&
+              guestPayload.journeyId === j.journeyId) {
+            await realtime.emitJourneyGuestUpdate(j.journeyId, guestPayload,
+              { expectedShareCodeHash: j.shareCodeHash });
           }
         }
       } catch {

@@ -61,3 +61,4 @@
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn com.google.android.play.core.**
 -dontwarn java.lang.invoke.StringConcatFactory
+-keep class net.zetetic.database.** { *; }

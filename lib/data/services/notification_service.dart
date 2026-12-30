@@ -9,6 +9,84 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  Future<bool?>? _permission;
+
+  Future<bool?> requestAndroidPermission() {
+    final pending = _permission;
+    if (pending != null) return pending;
+    final android = _notifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (android == null) return Future.value(null);
+    return _permission = android.requestNotificationsPermission().whenComplete(
+      () => _permission = null,
+    );
+  }
+
+  static const channels = [
+    AndroidNotificationChannel(
+      'sos_emergency_alerts',
+      'Cảnh báo khẩn cấp SOS',
+      importance: Importance.max,
+    ),
+    AndroidNotificationChannel(
+      'geofence_alerts',
+      'Cảnh báo vùng an toàn',
+      importance: Importance.max,
+    ),
+    AndroidNotificationChannel(
+      'family_alerts',
+      'Thông báo gia đình',
+      importance: Importance.high,
+    ),
+    AndroidNotificationChannel('chat_notifications', 'Tin nhắn gia đình'),
+    AndroidNotificationChannel(
+      'incoming_calls',
+      'Cuộc gọi đến',
+      importance: Importance.high,
+    ),
+  ];
+
+  // Android displays notification+data messages itself in the background.
+  // Keep separate local IDs for tap intents, reconcile by the shared event tag.
+  Future<bool> _systemHas(String? tag) async {
+    if (tag == null) return false;
+    try {
+      return (await _notifications.getActiveNotifications()).any(
+        (n) => n.tag == tag && n.id == 0,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> reconcile(String? tag) async {
+    if (tag == null || tag.isEmpty) return;
+    try {
+      final matches = (await _notifications.getActiveNotifications())
+          .where((n) => n.tag == tag)
+          .toList();
+      if (!matches.any((n) => n.id == 0)) return;
+      for (final n in matches) {
+        if (n.id != null && n.id != 0) {
+          await _notifications.cancel(n.id!, tag: tag);
+        }
+      }
+    } catch (_) {
+      // Never remove the sole local alert if Android cannot confirm delivery.
+    }
+  }
+
+  Future<void> clearSessionAlerts() async {
+    try {
+      for (final n in await _notifications.getActiveNotifications()) {
+        if (n.id != null && channels.any((c) => c.id == n.channelId)) {
+          await _notifications.cancel(n.id!, tag: n.tag);
+        }
+      }
+    } catch (_) {}
+  }
 
   /// Khởi tạo kênh thông báo và lắng nghe khi người dùng bấm vào thông báo
   Future<void> initialize({
@@ -25,9 +103,6 @@ class NotificationService {
       await _notifications.initialize(
         initSettings,
         onDidReceiveNotificationResponse: (NotificationResponse response) {
-          debugPrint(
-            '[NotificationService] Notification tapped: ${response.payload}',
-          );
           onSelectNotification?.call(response.payload);
         },
       );
@@ -36,7 +111,10 @@ class NotificationService {
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
           >();
-      await androidPlugin?.requestNotificationsPermission();
+      for (final channel in channels) {
+        await androidPlugin?.createNotificationChannel(channel);
+      }
+      await requestAndroidPermission();
 
       _initialized = true;
       debugPrint('[NotificationService] Initialized successfully');
@@ -59,9 +137,12 @@ class NotificationService {
     String? payload,
   }) async {
     try {
-      const details = AndroidNotificationDetails(
+      if (await _systemHas(payload)) return;
+      final details = AndroidNotificationDetails(
         'sos_emergency_alerts',
         'Cảnh báo khẩn cấp SOS',
+        tag: payload,
+        onlyAlertOnce: true,
         channelDescription:
             'Thông báo khẩn cấp ưu tiên tối đa khi người thân kích hoạt SOS',
         importance: Importance.max,
@@ -79,17 +160,22 @@ class NotificationService {
         id,
         '🆘 KHẨN CẤP: $senderName đang cần giúp đỡ!',
         'Vị trí: ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}$batteryPart$audioPart — Chạm để xem bản đồ',
-        const NotificationDetails(android: details),
+        NotificationDetails(android: details),
         payload: payload,
       );
+      await reconcile(payload);
     } catch (e) {
       debugPrint('[NotificationService] showSosAlertNotification error: $e');
     }
   }
 
   /// Hủy một thông báo hệ thống theo [id] (ví dụ khi sự kiện SOS đã kết thúc an toàn).
-  Future<void> cancelNotification(int id) async {
+  Future<void> cancelNotification(int id, {String? tag}) async {
     try {
+      if (tag != null) {
+        await _notifications.cancel(0, tag: tag);
+        await _notifications.cancel(id, tag: tag);
+      }
       await _notifications.cancel(id);
     } catch (e) {
       debugPrint('[NotificationService] cancelNotification error: $e');
@@ -102,12 +188,17 @@ class NotificationService {
     required String childName,
     required String zoneName,
     required double distanceKm,
+    String? eventId,
     String? payload,
   }) async {
     try {
-      const details = AndroidNotificationDetails(
+      final tag = eventId == null ? null : 'geo:$eventId';
+      if (await _systemHas(tag)) return;
+      final details = AndroidNotificationDetails(
         'geofence_alerts',
         'Cảnh báo vùng an toàn',
+        tag: tag,
+        onlyAlertOnce: true,
         channelDescription: 'Cảnh báo E2EE khi thành viên rời vùng an toàn',
         importance: Importance.max,
         priority: Priority.high,
@@ -120,9 +211,10 @@ class NotificationService {
         id,
         'Cảnh báo rời vùng an toàn',
         '$childName đã rời khỏi $zoneName (cách ${distanceKm.toStringAsFixed(1)} km)',
-        const NotificationDetails(android: details),
+        NotificationDetails(android: details),
         payload: payload,
       );
+      await reconcile(tag);
     } catch (e) {
       debugPrint(
         '[NotificationService] showGeofenceExitNotification error: $e',
@@ -137,11 +229,16 @@ class NotificationService {
     required String body,
     String? payload,
     bool maskPreview = false,
+    String? messageId,
   }) async {
     try {
-      const androidDetails = AndroidNotificationDetails(
+      final tag = messageId == null ? null : 'chat:$messageId';
+      if (await _systemHas(tag)) return;
+      final androidDetails = AndroidNotificationDetails(
         'chat_notifications',
         'Tin nhắn gia đình',
+        tag: tag,
+        onlyAlertOnce: true,
         channelDescription:
             'Thông báo tin nhắn trò chuyện an toàn được mã hóa đầu cuối',
         importance: Importance.defaultImportance,
@@ -152,7 +249,7 @@ class NotificationService {
         icon: '@mipmap/ic_launcher',
         visibility: NotificationVisibility.private,
       );
-      const notificationDetails = NotificationDetails(android: androidDetails);
+      final notificationDetails = NotificationDetails(android: androidDetails);
 
       await _notifications.show(
         id,
@@ -161,6 +258,7 @@ class NotificationService {
         notificationDetails,
         payload: payload,
       );
+      await reconcile(tag);
     } catch (e) {
       debugPrint('[NotificationService] showChatNotification error: $e');
     }
@@ -211,11 +309,16 @@ class NotificationService {
     String? payload,
   }) async {
     try {
-      const androidDetails = AndroidNotificationDetails(
+      final tag = payload?.startsWith('family_alert:') == true
+          ? payload!.replaceFirst('family_alert:', 'family:')
+          : null;
+      if (await _systemHas(tag)) return;
+      final androidDetails = AndroidNotificationDetails(
         'family_alerts',
         'Thông báo gia đình',
-        channelDescription:
-            'Thông báo thành viên gia nhập, việc nhà, vùng an toàn và trạng thái an toàn',
+        tag: tag,
+        onlyAlertOnce: true,
+        channelDescription: 'Thông báo thành viên gia nhập, việc nhà, vùng an toàn và trạng thái an toàn',
         importance: Importance.high,
         priority: Priority.high,
         showWhen: true,
@@ -224,7 +327,7 @@ class NotificationService {
         icon: '@mipmap/ic_launcher',
         visibility: NotificationVisibility.private,
       );
-      const notificationDetails = NotificationDetails(android: androidDetails);
+      final notificationDetails = NotificationDetails(android: androidDetails);
 
       await _notifications.show(
         id,
@@ -233,6 +336,7 @@ class NotificationService {
         notificationDetails,
         payload: payload,
       );
+      await reconcile(tag);
     } catch (e) {
       debugPrint('[NotificationService] showFamilyAlertNotification error: $e');
     }

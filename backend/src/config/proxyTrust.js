@@ -1,4 +1,5 @@
 import proxyAddr from 'proxy-addr';
+import { isIP } from 'node:net';
 
 const FORBIDDEN_TRUST_PROXY_KEYWORDS = new Set([
   '*',
@@ -268,4 +269,85 @@ export function isRequestSecureViaTrustedProxy(req, peerTrustEvaluator) {
 
   // Hop cuối cùng bên phải là giá trị do reverse proxy trực tiếp gắn vào (chống client chèn `X-Forwarded-Proto: https` giả phía trước).
   return hops[hops.length - 1] === 'https';
+}
+
+/**
+ * Xác định IP client tin cậy cho REST/Socket.IO theo cùng một chính sách:
+ * - Chỉ đọc X-Forwarded-For khi TCP peer trực tiếp là reverse proxy tin cậy;
+ *   khi đó IP client là phần tử CUỐI của XFF (do proxy tin cậy gắn vào),
+ *   không phải phần tử đầu do client tự chèn.
+ * - Peer không tin cậy: bỏ qua hoàn toàn XFF, dùng địa chỉ TCP trực tiếp.
+ */
+export function resolveTrustedClientIp(req, peerTrustEvaluator) {
+  const peerAddress =
+    req?.socket?.remoteAddress ?? req?.connection?.remoteAddress ?? '';
+  if (peerAddress && peerTrustEvaluator?.isPeerTrusted?.(peerAddress)) {
+    const raw = req?.headers?.['x-forwarded-for'];
+    const joined = Array.isArray(raw) ? raw.join(',') : String(raw ?? '');
+    const hops = joined.split(',').map((part) => part.trim()).filter(Boolean);
+    if (hops.length) {
+      const clientIp = normalizeIpAddress(hops[hops.length - 1]);
+      if (clientIp) return clientIp;
+    }
+  }
+  return normalizeIpAddress(peerAddress) || 'anonymous';
+}
+
+/**
+ * Chuẩn hóa địa chỉ IP để làm khóa rate limit nhất quán REST/Socket.IO:
+ * gỡ tiền tố IPv4-mapped IPv6 (::ffff:1.2.3.4 -> 1.2.3.4), bỏ zone id,
+ * chữ thường cho IPv6. Địa chỉ không hợp lệ trả về null.
+ */
+export function normalizeIpAddress(raw) {
+  let addr = String(raw ?? '').trim().toLowerCase();
+  if (!addr) return null;
+  if (addr.startsWith('[') && addr.endsWith(']')) addr = addr.slice(1, -1);
+  const zoneIdx = addr.indexOf('%');
+  if (zoneIdx !== -1) addr = addr.slice(0, zoneIdx);
+  if (addr.startsWith('::ffff:')) {
+    const v4 = addr.slice('::ffff:'.length);
+    if (isIP(v4) === 4) return v4;
+  }
+  const version = isIP(addr);
+  if (!version) return null;
+  if (version === 4) return addr;
+  // Chuẩn hóa IPv6 tương đương (2001:0db8::1 == 2001:db8:0:0:0:0:0:1):
+  // mở rộng 8 nhóm rồi nén dãy 0 dài nhất.
+  let head = addr;
+  let tail = '';
+  if (addr.includes('.')) {
+    const lastColon = addr.lastIndexOf(':');
+    const v4 = addr.slice(lastColon + 1);
+    if (isIP(v4) !== 4) return null;
+    const [a, b, c, d] = v4.split('.').map(Number);
+    head = `${addr.slice(0, lastColon)}:${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [left, right] = head.split('::');
+  const leftGroups = left ? left.split(':') : [];
+  const rightGroups = right ? right.split(':') : [];
+  const missing = 8 - leftGroups.length - rightGroups.length;
+  if (missing < 0) return null;
+  const groups = [
+    ...leftGroups,
+    ...Array(head.includes('::') ? missing : 0).fill('0'),
+    ...rightGroups,
+  ].map((g) => parseInt(g || '0', 16));
+  if (groups.length !== 8 || groups.some((g) => Number.isNaN(g) || g > 0xffff)) {
+    return null;
+  }
+  let bestStart = -1;
+  let bestLen = 0;
+  for (let i = 0; i < 8;) {
+    if (groups[i] !== 0) { i += 1; continue; }
+    let j = i;
+    while (j < 8 && groups[j] === 0) j += 1;
+    if (j - i > bestLen) { bestLen = j - i; bestStart = i; }
+    i = j;
+  }
+  const hex = groups.map((g) => g.toString(16));
+  if (bestLen < 2) return hex.join(':');
+  const before = hex.slice(0, bestStart).join(':');
+  const after = hex.slice(bestStart + bestLen).join(':');
+  return `${before}::${after}`;
+
 }

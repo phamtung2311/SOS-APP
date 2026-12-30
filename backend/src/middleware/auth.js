@@ -133,11 +133,8 @@ export function ensureFirebaseAdmin() {
         projectId: env.firebaseProjectId,
       });
       return true;
-    } catch (err) {
-      console.warn(
-        '[auth] Failed to initialize Firebase Admin from service account:',
-        err?.message ?? err,
-      );
+    } catch {
+      console.warn('[auth] Failed to initialize Firebase Admin from service account');
       return false;
     }
   }

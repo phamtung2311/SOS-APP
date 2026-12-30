@@ -116,9 +116,12 @@ void main() {
       final json = share.toJson();
       final restored = TripShare.fromJson(json);
 
+      // Đợt 2.1.1: JSON chuẩn hóa UTC (hậu tố Z) để backend không lệch TTL
+      // theo múi giờ; instant được bảo toàn.
+      expect(json['expiresAt'], endsWith('Z'));
       expect(restored.codeHash, share.codeHash);
-      expect(restored.createdAt, share.createdAt);
-      expect(restored.expiresAt, share.expiresAt);
+      expect(restored.createdAt.isAtSameMomentAs(share.createdAt), isTrue);
+      expect(restored.expiresAt.isAtSameMomentAs(share.expiresAt), isTrue);
       expect(restored.tripId, share.tripId);
     });
   });

@@ -7,6 +7,7 @@ import { createSecurityTelemetryService } from './services/securityTelemetryServ
 import { createDeadManWatchdogService } from './services/deadManWatchdogService.js';
 import { createFamilyWatchdogService } from './services/familyWatchdogService.js';
 import { createApp } from './app.js';
+import { createFcmService } from './services/fcmService.js';
 
 // Xác minh chính sách TLS Fail-Closed ngay khi khởi động trước khi mở cổng mạng.
 const { server, policy } = createTransportServer();
@@ -38,15 +39,18 @@ const realtime = createRealtimeHub({
   trustProxySetting: policy.trustProxyPolicy ?? policy.trustProxySetting,
 });
 const telemetryService = createSecurityTelemetryService({ repos, realtime });
+const fcmService = createFcmService({ users: repos.users });
 const deadManWatchdog = createDeadManWatchdogService({
+  fcmService,
   repos,
   realtime,
   telemetry: telemetryService,
 });
 deadManWatchdog.startWatchdog({ intervalMs: 15000, runImmediately: true });
-const familyWatchdog = createFamilyWatchdogService({ repos, realtime });
+const familyWatchdog = createFamilyWatchdogService({ repos, realtime, fcmService });
 familyWatchdog.startWatchdog({ intervalMs: 30000 });
 appHandler = createApp({
+  fcmService,
   repos,
   realtime,
   telemetryService,
